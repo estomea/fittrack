@@ -1,16 +1,16 @@
 <!DOCTYPE html>
-<html lang="uk" data-theme="dark">
+<html lang="uk" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
   <meta name="referrer" content="no-referrer">
   <meta name="description" content="FitTrack — щоденник силових тренувань з гантелями: підходи, рекорди, прогрес і карта навантаження м’язів. Працює офлайн.">
-  <meta name="theme-color" content="#000000">
-  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light dark">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="FitTrack">
   <title>FitTrack — щоденник тренувань</title>
   <link rel="manifest" href="manifest.webmanifest">
@@ -20,17 +20,14 @@
   <script type="module" src="js/app.js"></script>
 </head>
 <body>
-  <header class="app-header">
-    <div class="brand"><span class="brand-dot" aria-hidden="true"></span>FitTrack</div>
-    <div class="header-status" id="net-status" aria-live="polite"></div>
-  </header>
+  <div class="status-bar-bg" aria-hidden="true"></div>
+  <div class="header-status" id="net-status" aria-live="polite"></div>
 
   <main id="views">
     <section class="view" id="view-workout" data-view="workout" aria-label="Тренування"></section>
-    <section class="view" id="view-calendar" data-view="calendar" aria-label="Календар" hidden></section>
-    <section class="view" id="view-library" data-view="library" aria-label="Бібліотека" hidden></section>
-    <section class="view" id="view-progress" data-view="progress" aria-label="Прогрес" hidden></section>
-    <section class="view" id="view-profile" data-view="profile" aria-label="Профіль" hidden></section>
+    <section class="view" id="view-library" data-view="library" aria-label="Вправи" hidden></section>
+    <section class="view" id="view-progress" data-view="progress" aria-label="Аналітика" hidden></section>
+    <section class="view" id="view-profile" data-view="profile" aria-label="Заміри" hidden></section>
     <noscript><p class="card">Для роботи FitTrack увімкніть JavaScript.</p></noscript>
   </main>
 
@@ -50,17 +47,14 @@
     <button class="tab" type="button" role="tab" data-action="tab" data-tab="workout" aria-selected="true">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5v11M3.5 9v6M17.5 6.5v11M20.5 9v6M6.5 12h11"/></svg>Тренування
     </button>
-    <button class="tab" type="button" role="tab" data-action="tab" data-tab="calendar" aria-selected="false">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>Календар
-    </button>
     <button class="tab" type="button" role="tab" data-action="tab" data-tab="library" aria-selected="false">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h11a3 3 0 0 1 3 3v12.5H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11M9 8h6"/></svg>Бібліотека
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3.5" width="16" height="17" rx="3"/><path d="M8 8.5h8M8 12h8M8 15.5h5"/></svg>Вправи
     </button>
     <button class="tab" type="button" role="tab" data-action="tab" data-tab="progress" aria-selected="false">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V11M10 20V5M16 20v-6M22 20H2"/></svg>Прогрес
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 20.5h17M6.5 16.5v-4M11 16.5V8M15.5 16.5v-6M20 16.5V5"/></svg>Аналітика
     </button>
     <button class="tab" type="button" role="tab" data-action="tab" data-tab="profile" aria-selected="false">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="4"/><path d="M4 20.5c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>Профіль
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 8.5l5-5 12 12-5 5z"/><path d="M7.5 7.5l2 2M10.5 4.5l1.5 1.5M10.5 10.5l2 2M13.5 7.5l1.5 1.5M13.5 13.5l2 2M16.5 10.5l1.5 1.5"/></svg>Заміри
     </button>
   </nav>
 

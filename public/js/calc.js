@@ -416,6 +416,88 @@ export function dayStatus(key, workoutDates, schedule, todayKey, firstKey) {
   return 'rest';
 }
 
+// ------------------------------------------------------- weekly plan
+
+/** Default weekday → program day mapping: scheduled weekdays (Mon first) rotate through the days. */
+function rotationDay(dow, schedule, program) {
+  if (!program || !program.days.length) return null;
+  const order = [...(schedule || [])].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7));
+  const idx = order.indexOf(dow);
+  return program.days[(idx < 0 ? 0 : idx) % program.days.length];
+}
+
+/**
+ * What is planned for a date: { train: boolean, day: programDay|null, source: 'override'|'week' }.
+ * One-off overrides win over the weekday plan; the weekday plan falls back to rotation.
+ */
+export function planForDate(key, settings, program) {
+  const overrides = settings.planOverrides || {};
+  const findDay = (id) => (program ? program.days.find((d) => d.id === id) || null : null);
+  const dow = parseDateKey(key).getDay();
+  if (Object.prototype.hasOwnProperty.call(overrides, key)) {
+    const v = overrides[key];
+    if (v === 'rest') return { train: false, day: null, source: 'override' };
+    return { train: true, day: findDay(v) || rotationDay(dow, settings.schedule, program), source: 'override' };
+  }
+  if (!(settings.schedule || []).includes(dow)) return { train: false, day: null, source: 'week' };
+  const planned = settings.dayPlan && settings.dayPlan[String(dow)];
+  return { train: true, day: findDay(planned) || rotationDay(dow, settings.schedule, program), source: 'week' };
+}
+
+/** Monday-first list of the 7 date keys of the week containing todayKey. */
+export function weekKeys(todayKey) {
+  const start = weekStart(todayKey);
+  return Array.from({ length: 7 }, (_, i) => addDays(start, i));
+}
+
+/**
+ * Status of each day of the current week for the home screen strip:
+ * 'done' (workout logged), 'rest', 'planned' (today or later), 'missed' (past planned day).
+ */
+export function weekStrip(workouts, settings, program, todayKey) {
+  const byDate = new Map();
+  for (const w of workouts) if (!w.deletedAt && !byDate.has(w.date)) byDate.set(w.date, w);
+  return weekKeys(todayKey).map((key) => {
+    const plan = planForDate(key, settings, program);
+    const workout = byDate.get(key) || null;
+    let status;
+    if (workout) status = 'done';
+    else if (!plan.train) status = 'rest';
+    else status = key >= todayKey ? 'planned' : 'missed';
+    return { key, status, plan, workout, isToday: key === todayKey };
+  });
+}
+
+/** Share of planned days this month (up to yesterday, plus today once trained) that were trained: { done, planned, pct|null }. */
+export function monthConsistency(workouts, settings, program, todayKey) {
+  const monthStart = `${todayKey.slice(0, 8)}01`;
+  const trained = new Set(workouts.filter((w) => !w.deletedAt && w.date >= monthStart && w.date <= todayKey).map((w) => w.date));
+  let planned = 0;
+  let done = 0;
+  for (let key = monthStart; key <= todayKey; key = addDays(key, 1)) {
+    const plan = planForDate(key, settings, program);
+    // Today only counts once it has been trained — the day is not over yet.
+    if (key === todayKey && !trained.has(key)) continue;
+    if (plan.train) {
+      planned += 1;
+      if (trained.has(key)) done += 1;
+    }
+  }
+  if (!planned) return { done: trained.size, planned: 0, pct: trained.size ? 100 : null };
+  return { done, planned, pct: Math.round((done / planned) * 100) };
+}
+
+/** Next planned training day from today (inclusive unless already trained today), within 14 days. */
+export function nextPlannedDay(workouts, settings, program, todayKey) {
+  const trainedToday = workouts.some((w) => !w.deletedAt && w.date === todayKey);
+  for (let i = trainedToday ? 1 : 0; i < 15; i += 1) {
+    const key = addDays(todayKey, i);
+    const plan = planForDate(key, settings, program);
+    if (plan.train) return { key, ...plan };
+  }
+  return null;
+}
+
 /** Month grid starting on Monday; padding cells are null. */
 export function monthGrid(year, month0) {
   const first = new Date(year, month0, 1, 12);

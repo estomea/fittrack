@@ -25,7 +25,8 @@ const MAX_RECORDS_PER_STORE = 20000;
 
 export const DEFAULT_SETTINGS = Object.freeze({
   units: 'kg',
-  theme: 'dark',
+  theme: 'light',
+  themeChosen: false,
   dumbbellInputMode: 'single',
   dumbbellStepKg: 2.5,
   barbellKg: 20,
@@ -36,6 +37,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   vibration: true,
   wakeLock: true,
   schedule: Object.freeze([1, 3, 5]),
+  dayPlan: Object.freeze({}),
+  planOverrides: Object.freeze({}),
   activeProgramId: 'tpl-fullbody-db',
   serverToken: '',
 });
@@ -308,9 +311,28 @@ export function sanitizeSettings(s) {
   const schedule = Array.isArray(src.schedule)
     ? [...new Set(src.schedule.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))].sort()
     : [...DEFAULT_SETTINGS.schedule];
+  // Weekday → program day id (permanent plan for that weekday).
+  const dayPlan = {};
+  if (isPlainObject(src.dayPlan)) {
+    for (const [k, v] of Object.entries(src.dayPlan)) {
+      if (/^[0-6]$/.test(k) && idOk(v)) dayPlan[k] = v;
+    }
+  }
+  // One-off changes: 'YYYY-MM-DD' → 'rest' | program day id. Only the 120 latest are kept.
+  const planOverrides = {};
+  if (isPlainObject(src.planOverrides)) {
+    const entries = Object.entries(src.planOverrides)
+      .filter(([k, v]) => isDateKey(k) && (v === 'rest' || idOk(v)))
+      .sort((a, b) => (a[0] < b[0] ? 1 : -1))
+      .slice(0, 120);
+    for (const [k, v] of entries) planOverrides[k] = v;
+  }
+  // Light theme is the default; a dark theme is kept only if the user picked it.
+  const themeChosen = src.themeChosen === true;
   return {
     units: enumOf(src.units, ['kg', 'lbs'], DEFAULT_SETTINGS.units),
-    theme: enumOf(src.theme, ['dark', 'light'], DEFAULT_SETTINGS.theme),
+    theme: themeChosen ? enumOf(src.theme, ['dark', 'light'], DEFAULT_SETTINGS.theme) : DEFAULT_SETTINGS.theme,
+    themeChosen,
     dumbbellInputMode: enumOf(src.dumbbellInputMode, ['single', 'total'], DEFAULT_SETTINGS.dumbbellInputMode),
     dumbbellStepKg: [1, 2, 2.5].includes(src.dumbbellStepKg) ? src.dumbbellStepKg : DEFAULT_SETTINGS.dumbbellStepKg,
     barbellKg: num(src.barbellKg, 0, 50, DEFAULT_SETTINGS.barbellKg),
@@ -321,6 +343,8 @@ export function sanitizeSettings(s) {
     vibration: typeof src.vibration === 'boolean' ? src.vibration : DEFAULT_SETTINGS.vibration,
     wakeLock: typeof src.wakeLock === 'boolean' ? src.wakeLock : DEFAULT_SETTINGS.wakeLock,
     schedule,
+    dayPlan,
+    planOverrides,
     activeProgramId: idOk(src.activeProgramId) ? src.activeProgramId : DEFAULT_SETTINGS.activeProgramId,
     serverToken: str(src.serverToken, 200),
   };

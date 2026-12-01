@@ -626,7 +626,7 @@ describe('Front-end integrity audit', () => {
     assert.doesNotMatch(indexHtml, /\sstyle="/);
     assert.doesNotMatch(indexHtml, /\son[a-z]+="/);
     assert.doesNotMatch(indexHtml, /<script(?![^>]*\bsrc=)[^>]*>/);
-    for (const label of ['Тренування', 'Календар', 'Бібліотека', 'Прогрес', 'Профіль']) assert.match(indexHtml, new RegExp(label));
+    for (const label of ['Тренування', 'Вправи', 'Аналітика', 'Заміри']) assert.match(indexHtml, new RegExp(label));
   });
 });
 
@@ -1053,17 +1053,29 @@ describe('Native mobile shell (iOS HIG / Material 3)', () => {
     return m[2];
   };
 
-  test('safe areas, translucent tab bar and system fonts', () => {
+  test('safe areas, clean 4-tab bar, light-first palette and system fonts', () => {
     assert.match(html, /viewport-fit=cover/);
     assert.match(css, /env\(safe-area-inset-top/);
     assert.match(css, /env\(safe-area-inset-bottom/);
-    assert.match(rule('.tabbar'), /backdrop-filter: saturate\(180%\) blur\(20px\)/);
-    assert.match(css, /-apple-system, BlinkMacSystemFont, 'SF Pro Text'.*Roboto/);
-    assert.match(rule(':root'), /--bg: #000000/);
-    assert.match(rule(':root'), /--card: #1c1c1e/);
+    assert.match(rule('.tabbar'), /grid-template-columns: repeat\(4, 1fr\)/);
+    assert.match(css, /-apple-system, BlinkMacSystemFont, 'SF Pro Display'.*Roboto/);
+    // light theme by default …
+    assert.match(rule(':root'), /--bg: #ffffff/);
+    assert.match(rule(':root'), /--card: #f4f6f9/);
+    assert.match(rule(':root'), /--text: #111827/);
+    assert.match(rule(':root'), /--muted: #6b7280/);
+    assert.match(rule(':root'), /--accent: #2563eb/);
+    assert.match(html, /<html lang="uk" data-theme="light">/);
+    // … and a dark theme for dim gyms
+    assert.match(rule(":root[data-theme='dark']"), /--bg: #000000/);
+    assert.match(rule(":root[data-theme='dark']"), /--card: #1c1c1e/);
+    assert.match(rule(":root[data-theme='dark']"), /--accent: #3b82f6/);
+    // content never slides under the tab bar
+    assert.match(rule('main#views'), /calc\(84px \+ env\(safe-area-inset-bottom\)\)/);
     assert.match(rule('.card'), /border: 0; border-radius: var\(--radius\)/);
     const tabs = [...html.matchAll(/data-tab="[a-z]+" aria-selected="(true|false)">\s*<svg[^]*?<\/svg>([^<]+)</g)].map((m) => m[2].trim());
-    assert.equal(tabs.length, 5);
+    assert.equal(tabs.length, 4);
+    assert.deepEqual(tabs, ['Тренування', 'Вправи', 'Аналітика', 'Заміри']);
     for (const label of tabs) assert.doesNotMatch(label, /\s/, `tab label "${label}" is one word`);
   });
 
@@ -1084,5 +1096,149 @@ describe('Native mobile shell (iOS HIG / Material 3)', () => {
     for (const block of css.match(/@media \(max-width: 370px\) \{[^@]*\}/g) || []) {
       for (const m of block.matchAll(/\.sf-input \{ font-size: (\d+)px/g)) assert.ok(Number(m[1]) >= 16);
     }
+  });
+});
+
+// =========================================== v1.4: light home dashboard
+
+describe('Weekly plan, stability and home dashboard', async () => {
+  const ui = await import('../public/js/ui.js');
+  const program = PROGRAM_TEMPLATES.find((p) => p.id === 'tpl-upper-lower-db'); // Верх A, Низ A, Верх B, Низ B
+  // 2026-11-30 is a Monday, 2026-12-01 (today) a Tuesday
+  const today = '2026-12-01';
+  const settings = (over = {}) => schema.sanitizeSettings({ schedule: [1, 3, 5], activeProgramId: program.id, ...over });
+
+  test('settings: light theme by default, dark only when chosen; plan maps are validated', () => {
+    assert.equal(schema.sanitizeSettings({}).theme, 'light');
+    assert.equal(schema.sanitizeSettings({ theme: 'dark' }).theme, 'light', 'old implicit dark default migrates to light');
+    assert.equal(schema.sanitizeSettings({ theme: 'dark', themeChosen: true }).theme, 'dark');
+    const s = schema.sanitizeSettings({
+      dayPlan: { 1: 'tpl-ul-l1', 9: 'x', 3: '<bad id>', __proto__: { 2: 'evil' } },
+      planOverrides: { '2026-12-02': 'rest', '2026-12-03': 'tpl-ul-u2', '2026-13-40': 'rest', 'x': 'rest', '2026-12-04': '<b>' },
+    });
+    assert.deepEqual(s.dayPlan, { 1: 'tpl-ul-l1' });
+    assert.deepEqual(s.planOverrides, { '2026-12-03': 'tpl-ul-u2', '2026-12-02': 'rest' });
+    const many = {};
+    for (let i = 0; i < 200; i += 1) many[calc.addDays('2026-01-01', i)] = 'rest';
+    assert.equal(Object.keys(schema.sanitizeSettings({ planOverrides: many }).planOverrides).length, 120);
+  });
+
+  test('planForDate: rotation by weekday, permanent weekday plan and one-off overrides', () => {
+    const base = settings();
+    assert.equal(calc.planForDate('2026-11-30', base, program).day.name, 'Верх A'); // Mon → 1st day
+    assert.equal(calc.planForDate('2026-12-02', base, program).day.name, 'Низ A'); // Wed → 2nd day
+    assert.equal(calc.planForDate('2026-12-04', base, program).day.name, 'Верх B'); // Fri → 3rd day
+    assert.equal(calc.planForDate('2026-12-01', base, program).train, false); // Tue → rest
+    const weekly = settings({ dayPlan: { 3: 'tpl-ul-l2' } });
+    assert.equal(calc.planForDate('2026-12-02', weekly, program).day.name, 'Низ B');
+    const once = settings({ planOverrides: { '2026-12-01': 'tpl-ul-u2', '2026-12-02': 'rest' } });
+    const tue = calc.planForDate('2026-12-01', once, program);
+    assert.equal(tue.train, true);
+    assert.equal(tue.day.name, 'Верх B');
+    assert.equal(tue.source, 'override');
+    assert.equal(calc.planForDate('2026-12-02', once, program).train, false);
+    assert.equal(calc.planForDate('2026-12-09', once, program).day.name, 'Низ A', 'override applies to one date only');
+  });
+
+  test('weekStrip marks done, rest, planned and missed days; monthConsistency counts done / planned', () => {
+    const workouts = [makeWorkout('2026-11-30', [])]; // Monday trained
+    const strip = calc.weekStrip(workouts, settings(), program, today);
+    assert.deepEqual(strip.map((d) => d.status), ['done', 'rest', 'planned', 'rest', 'planned', 'rest', 'rest']);
+    assert.equal(strip[1].isToday, true);
+    const missed = calc.weekStrip([], settings(), program, today);
+    assert.equal(missed[0].status, 'missed');
+    // December so far: Tue 1st is a rest day → nothing planned yet
+    assert.deepEqual(calc.monthConsistency([], settings(), program, today), { done: 0, planned: 0, pct: null });
+    const mid = '2026-12-12'; // planned: 2, 4, 7, 9, 11 → 5 days
+    const done = ['2026-12-02', '2026-12-04', '2026-12-07', '2026-12-10'].map((d) => makeWorkout(d, []));
+    assert.deepEqual(calc.monthConsistency(done, settings(), program, mid), { done: 3, planned: 5, pct: 60 });
+    // a planned day that is still today does not count as missed until it is over
+    const tueSchedule = settings({ schedule: [2] });
+    assert.deepEqual(calc.monthConsistency([], tueSchedule, program, today), { done: 0, planned: 0, pct: null });
+    assert.deepEqual(calc.monthConsistency([makeWorkout(today, [])], tueSchedule, program, today), { done: 1, planned: 1, pct: 100 });
+  });
+
+  test('nextPlannedDay skips today once trained', () => {
+    const s = settings({ schedule: [2, 4] }); // Tue, Thu
+    assert.equal(calc.nextPlannedDay([], s, program, today).key, today);
+    assert.equal(calc.nextPlannedDay([makeWorkout(today, [])], s, program, today).key, '2026-12-03');
+    assert.equal(calc.nextPlannedDay([], settings({ schedule: [] }), program, today), null);
+  });
+
+  const ctx = (over = {}) => ({
+    settings: settings(), getEx: (id) => getBuiltinExercise(id), allExercises: EXERCISES, workouts: [makeWorkout('2026-11-30', [], { name: '<b>x</b>' })],
+    measurements: [], programs: PROGRAM_TEMPLATES, favorites: new Set(), notes: new Map(), noteEdit: null, noteDraft: '', hold: null,
+    draft: null, editing: null, prSet: new Set(), folds: new Set(), library: { sub: 'exercises', equip: 'all', group: 'all', query: '' }, builder: null,
+    calendar: { year: 2026, month: 11, selected: null }, progress: { exerciseId: null, muscle: null, point: null }, picker: null, cx: null,
+    phaseMode: 'auto', serverAvailable: false, lastExport: null, today, workoutScreen: 'home', analytics: 'overview', ...over,
+  });
+  const clean = (html) => {
+    const structure = html.replace(/"[^"]*"/g, '""');
+    assert.doesNotMatch(structure, /<[^>]*\sstyle=/);
+    assert.doesNotMatch(structure, /<[^>]*\son[a-z]+=/);
+  };
+
+  test('home screen: title with date, settings button, schedule card, legend and next workout', () => {
+    const html = ui.renderWorkout(ctx());
+    clean(html);
+    assert.match(html, /<h1>Тренування<\/h1><p class="screen-date">Вівторок, 1 грудня<\/p>/);
+    assert.match(html, /data-tab="profile" data-anchor="settings" aria-label="Налаштування"/);
+    assert.match(html, /Мій розклад і стабільність/);
+    assert.match(html, /🔥 0 тиж\./);
+    assert.equal((html.match(/data-action="day-plan"/g) || []).length, 7);
+    assert.match(html, /class="wd today"/);
+    for (const cls of ['done', 'rest', 'planned']) assert.match(html, new RegExp(`wd-dot ${cls}`));
+    assert.match(html, /<span class="wd-label">Відпочинок<\/span>/);
+    assert.match(html, /План<\/span>.*Виконано<\/span>.*Відпочинок<\/span>/s);
+    assert.match(html, /Натисніть на день, щоб змінити/);
+    assert.match(html, /Серія поспіль без пропусків/);
+    assert.match(html, /Стабільність за місяць/);
+    assert.match(html, /Наступне тренування · завтра/);
+    assert.match(html, /<div class="hero-title">Низ A<\/div>/);
+    assert.match(html, /Виконано підходів: 0 з 21/);
+    assert.match(html, /data-action="start-day" data-program="tpl-upper-lower-db" data-day="tpl-ul-l1"/);
+    assert.match(html, /class="hero-play"/);
+  });
+
+  test('home screen shows the active workout with progress and «Продовжити»', () => {
+    const s = (done) => ({ id: schema.uid(), type: 'N', weight: 10, reps: 10, completed: done, inputMode: 'single', dumbbellMode: 'pair' });
+    const draft = makeWorkout(today, [{ uid: 'a', exerciseId: 'db-hammer', sets: [s(true), s(true), s(false)] }], { name: 'Верх A', finishedAt: null });
+    const home = ui.renderWorkout(ctx({ draft }));
+    assert.match(home, /Йде тренування/);
+    assert.match(home, /Виконано підходів: 2 з 3/);
+    assert.match(home, /data-action="open-active"/);
+    assert.match(home, /hero-fill w65/);
+    const active = ui.renderWorkout(ctx({ draft, workoutScreen: 'active' }));
+    assert.match(active, /data-action="workout-home"/);
+    assert.match(active, /data-action="set-done"/);
+  });
+
+  test('day-plan sheet offers every program day and rest, once or every week', () => {
+    const html = ui.modalDayPlan(ctx(), { date: '2026-12-02', choice: 'tpl-ul-l1', scope: 'once' });
+    clean(html);
+    assert.match(html, /Середа, 2 грудня/);
+    for (const d of program.days) assert.match(html, new RegExp(`data-value="${d.id}"`));
+    assert.match(html, /data-value="rest"/);
+    assert.match(html, /plan-opt selected" data-action="plan-choice" data-value="tpl-ul-l1"/);
+    assert.match(html, /Лише цей день/);
+    assert.match(html, /Кожну середу/);
+    const overridden = ui.modalDayPlan(ctx({ settings: settings({ planOverrides: { '2026-12-02': 'rest' } }) }), { date: '2026-12-02', choice: 'rest', scope: 'once' });
+    assert.match(overridden, /data-action="plan-reset"/);
+  });
+
+  test('Аналітика combines progress and calendar; Заміри holds measurements and the dark-theme switch', () => {
+    const overview = ui.renderAnalytics(ctx());
+    clean(overview);
+    assert.match(overview, /<h1>Аналітика<\/h1>/);
+    assert.match(overview, /Карта навантаження/);
+    assert.match(ui.renderAnalytics(ctx({ analytics: 'calendar' })), /cal-day/);
+    const profile = ui.renderProfile(ctx());
+    clean(profile);
+    assert.match(profile, /<h1>Заміри<\/h1>/);
+    assert.match(profile, /Заміри тіла/);
+    assert.match(profile, /id="settings"/);
+    assert.match(profile, /data-change="theme-dark"/);
+    assert.doesNotMatch(profile, /data-change="theme-dark" checked/);
+    assert.match(ui.renderProfile(ctx({ settings: settings({ theme: 'dark', themeChosen: true }) })), /data-change="theme-dark" checked/);
   });
 });

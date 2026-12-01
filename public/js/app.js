@@ -12,7 +12,6 @@ import { phaseFrame, exerciseLoad } from './svg-anatomy.js';
 /** Static element ids of index.html (verified by the test suite). */
 export const VIEW_IDS = {
   workout: 'view-workout',
-  calendar: 'view-calendar',
   library: 'view-library',
   progress: 'view-progress',
   profile: 'view-profile',
@@ -24,14 +23,16 @@ const qsa = (selector, root = document) => [...root.querySelectorAll(selector)];
 
 const RENDERERS = {
   workout: ui.renderWorkout,
-  calendar: ui.renderCalendar,
   library: ui.renderLibrary,
-  progress: ui.renderProgress,
+  progress: ui.renderAnalytics,
   profile: ui.renderProfile,
 };
 
 const state = {
   tab: 'workout',
+  workoutScreen: 'home', // 'home' dashboard or 'active' workout
+  analytics: 'overview', // 'overview' (progress) or 'calendar'
+  dayEdit: null, // { date, choice, scope } while the day-plan sheet is open
   settings: null,
   raw: { workouts: [], measurements: [], customExercises: [], programs: [], favorites: [], notes: [] },
   workouts: [],
@@ -112,6 +113,8 @@ function ctx() {
     editing: state.editing,
     prSet: state.prSet,
     folds: state.folds,
+    workoutScreen: state.workoutScreen,
+    analytics: state.analytics,
     library: state.library,
     builder: state.builder,
     calendar: state.calendar,
@@ -135,7 +138,7 @@ function renderView(tab = state.tab) {
 
 function renderEditor() {
   const el = byId('set-editor');
-  const html = state.tab === 'workout' ? ui.renderSetEditor(ctx()) : '';
+  const html = state.tab === 'workout' && state.workoutScreen === 'active' ? ui.renderSetEditor(ctx()) : '';
   el.innerHTML = html;
   el.hidden = !html;
   document.body.classList.toggle('editor-on', Boolean(html));
@@ -162,14 +165,14 @@ function switchTab(tab) {
 function applyTheme() {
   document.documentElement.dataset.theme = state.settings.theme;
   const meta = qs('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', state.settings.theme === 'light' ? '#f2f2f7' : '#000000');
+  if (meta) meta.setAttribute('content', state.settings.theme === 'dark' ? '#000000' : '#ffffff');
 }
 
 function updateNetStatus() {
-  const parts = [];
-  if (!navigator.onLine) parts.push('● офлайн');
-  if (state.serverAvailable) parts.push('сервер ✓');
-  byId('net-status').textContent = parts.join(' · ');
+  // Shown discreetly next to each screen's date (CSS), announced via the live region.
+  const offline = !navigator.onLine;
+  document.body.classList.toggle('offline', offline);
+  byId('net-status').textContent = offline ? 'Офлайн — дані зберігаються на пристрої' : '';
 }
 
 // ============================================================== toast
@@ -187,11 +190,13 @@ function toast(text, ms = 2400) {
 
 function openModal(html, kind) {
   const el = byId('modal');
+  const refresh = !el.hidden && state.modal === kind; // same sheet re-rendered: no slide-in again
   el.innerHTML = html;
   el.hidden = false;
+  if (refresh) { const sheet = qs('.modal-sheet', el); if (sheet) sheet.classList.add('no-anim'); }
   state.modal = kind;
   const first = qs('.modal-body input, .modal-body button, .modal-foot button', el);
-  if (first && kind !== 'tech') first.focus({ preventScroll: true });
+  if (first && kind !== 'tech' && !refresh) first.focus({ preventScroll: true });
 }
 
 function closeModal() {
@@ -245,6 +250,57 @@ function initSheetDrag() {
   modal.addEventListener('pointercancel', end);
 }
 
+// ========================================================= weekly plan
+
+function activeProgramObj() {
+  const programs = allPrograms();
+  return programs.find((p) => p.id === state.settings.activeProgramId) || programs[0] || null;
+}
+
+function openDayPlan(key) {
+  const plan = calc.planForDate(key, state.settings, activeProgramObj());
+  state.dayEdit = { date: key, choice: plan.train ? (plan.day ? plan.day.id : 'rest') : 'rest', scope: 'once' };
+  openModal(ui.modalDayPlan(ctx(), state.dayEdit), 'dayplan');
+}
+
+function saveDayPlan() {
+  const edit = state.dayEdit;
+  if (!edit) return;
+  const s = state.settings;
+  const dow = calc.parseDateKey(edit.date).getDay();
+  const overrides = { ...s.planOverrides };
+  if (edit.scope === 'always') {
+    const dayPlan = { ...s.dayPlan };
+    let schedule = s.schedule.filter((x) => x !== dow);
+    if (edit.choice === 'rest') delete dayPlan[String(dow)];
+    else { dayPlan[String(dow)] = edit.choice; schedule = schedule.concat(dow); }
+    delete overrides[edit.date];
+    saveSettings({ schedule, dayPlan, planOverrides: overrides });
+    toast('Розклад на кожен тиждень оновлено');
+  } else {
+    delete overrides[edit.date];
+    const base = calc.planForDate(edit.date, { ...s, planOverrides: overrides }, activeProgramObj());
+    const baseChoice = base.train ? (base.day ? base.day.id : 'rest') : 'rest';
+    if (edit.choice !== baseChoice) overrides[edit.date] = edit.choice;
+    saveSettings({ planOverrides: overrides });
+    toast('План на цей день змінено');
+  }
+  state.dayEdit = null;
+  closeModal();
+  renderView(state.tab);
+}
+
+function resetDayPlan() {
+  const edit = state.dayEdit;
+  if (!edit) return;
+  const overrides = { ...state.settings.planOverrides };
+  delete overrides[edit.date];
+  saveSettings({ planOverrides: overrides });
+  state.dayEdit = null;
+  closeModal();
+  renderView(state.tab);
+}
+
 function confirmModal(opts, fn) {
   openModal(ui.modalConfirm(opts), 'confirm');
   state.confirmFn = fn;
@@ -292,6 +348,7 @@ function beginDraft(draft) {
   persistDraft();
   requestWakeLock();
   state.tab = 'workout';
+  state.workoutScreen = 'active';
   render();
   window.scrollTo(0, 0);
 }
@@ -452,6 +509,7 @@ async function finishWorkout() {
       storage.clearDraft();
       state.draft = null;
       state.editing = null;
+      state.workoutScreen = 'home';
       state.prSet = new Set();
       stopRest();
       releaseWakeLock();
@@ -469,6 +527,7 @@ function discardWorkout() {
     storage.clearDraft();
     state.draft = null;
     state.editing = null;
+    state.workoutScreen = 'home';
     state.prSet = new Set();
     stopRest();
     releaseWakeLock();
@@ -481,6 +540,7 @@ function addExerciseToDraft(ex) {
   state.draft.exercises.push(buildExerciseEntry(ex));
   persistDraft();
   state.tab = 'workout';
+  state.workoutScreen = 'active';
   render();
   toast(`Додано: ${ex.name}`);
 }
@@ -1022,7 +1082,7 @@ async function saveCustomExercise() {
 // ======================================================= measurements
 
 async function saveMeasurement() {
-  const view = byId(VIEW_IDS.progress);
+  const view = byId(VIEW_IDS.profile);
   const rec = { id: uid(), date: todayKey(), deletedAt: null };
   let any = false;
   for (const input of qsa('[data-meas]', view)) {
@@ -1035,7 +1095,7 @@ async function saveMeasurement() {
   try {
     await storage.saveRecord('measurements', rec);
     await refreshData();
-    renderView('progress');
+    renderView('profile');
     toast('Замір збережено');
   } catch (err) {
     toast(err.message, 4000);
@@ -1057,8 +1117,22 @@ async function onClick(e) {
     // ----- navigation
     case 'tab':
       if (d.sub) state.library.sub = d.sub;
+      if (d.tab === 'workout' && state.tab === 'workout' && state.workoutScreen === 'active') {
+        // Tapping the current tab returns to its root screen (iOS / Android convention).
+        state.workoutScreen = 'home';
+        state.editing = null;
+      }
       switchTab(d.tab);
+      if (d.anchor) { const target = byId(d.anchor); if (target) target.scrollIntoView({ block: 'start' }); }
       break;
+    case 'open-active': state.workoutScreen = 'active'; render(); window.scrollTo(0, 0); break;
+    case 'workout-home': stopHold(false); state.editing = null; state.workoutScreen = 'home'; render(); window.scrollTo(0, 0); break;
+    case 'analytics-sub': state.analytics = d.value === 'calendar' ? 'calendar' : 'overview'; renderView('progress'); break;
+    case 'day-plan': openDayPlan(d.date); break;
+    case 'plan-choice': state.dayEdit.choice = d.value; openModal(ui.modalDayPlan(ctx(), state.dayEdit), 'dayplan'); break;
+    case 'plan-scope': state.dayEdit.scope = d.value; openModal(ui.modalDayPlan(ctx(), state.dayEdit), 'dayplan'); break;
+    case 'plan-save': saveDayPlan(); break;
+    case 'plan-reset': resetDayPlan(); break;
     case 'modal-close': closeModal(); break;
     case 'confirm-yes': {
       const fn = state.confirmFn;
@@ -1223,15 +1297,15 @@ async function onClick(e) {
       const m = c.month + (a === 'cal-next' ? 1 : -1);
       c.year += Math.floor(m / 12);
       c.month = ((m % 12) + 12) % 12;
-      renderView('calendar');
+      renderView('progress');
       break;
     }
-    case 'cal-day': state.calendar.selected = state.calendar.selected === d.date ? null : d.date; renderView('calendar'); break;
+    case 'cal-day': state.calendar.selected = state.calendar.selected === d.date ? null : d.date; renderView('progress'); break;
     case 'delete-workout':
       confirmModal({ title: 'Видалити тренування', text: 'Тренування буде видалено з історії. Продовжити?', confirmLabel: 'Видалити', danger: true }, async () => {
         await storage.softDelete('workouts', d.id);
         await refreshData();
-        renderView('calendar');
+        renderView('progress');
         toast('Тренування видалено');
       });
       break;
@@ -1320,7 +1394,7 @@ async function onClick(e) {
     case 'meas-del':
       await storage.softDelete('measurements', d.id);
       await refreshData();
-      renderView('progress');
+      renderView('profile');
       break;
 
     // ----- profile & settings
@@ -1454,6 +1528,7 @@ function onChange(e) {
     case 'token': saveSettings({ serverToken: el.value }); break;
     case 'progress-ex': state.progress.exerciseId = el.value; state.progress.point = null; renderView('progress'); break;
     case 'cx-group': state.cx.group = el.value; break;
+    case 'theme-dark': saveSettings({ theme: el.checked ? 'dark' : 'light', themeChosen: true }); break;
     case 'cx-bool': state.cx[el.dataset.key] = el.checked; break;
     default: break;
   }
