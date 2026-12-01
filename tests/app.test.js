@@ -693,7 +693,7 @@ describe('UI rendering', async () => {
     }
     assert.match(outputs[1], /PR/);
     assert.match(outputs[2], /= 36 кг разом/);
-    assert.match(outputs[1], /Минулий раз: 16 кг × 10/);
+    assert.match(outputs[1], /Минулого разу: 16 кг × 10/);
   });
 
   test('library filters by equipment, group, favourites and search', () => {
@@ -882,5 +882,162 @@ describe('Gym UX rendering', async () => {
     const html = ui.modalTechnique(base, getEx('db-hammer'));
     clean(html);
     assert.match(html, /Повернутися до тренування/);
+  });
+});
+
+// ============================================ v1.2: minimal UI & YouTube
+
+describe('YouTube links', () => {
+  test('sanitizeYoutubeUrl accepts only https links on official YouTube hosts', () => {
+    const ok = [
+      'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      'https://youtube.com/watch?v=abc',
+      'https://m.youtube.com/watch?v=abc&t=30s',
+      'https://youtu.be/dQw4w9WgXcQ',
+      'https://www.youtube.com/shorts/abc123',
+      '  https://YouTube.com/watch?v=abc  ',
+    ];
+    for (const url of ok) assert.ok(schema.sanitizeYoutubeUrl(url).startsWith('https://'), url);
+    assert.equal(schema.sanitizeYoutubeUrl('https://youtu.be/xyz'), 'https://youtu.be/xyz');
+
+    const bad = [
+      'http://www.youtube.com/watch?v=abc', // not https
+      'javascript:alert(1)',
+      'data:text/html,<script>alert(1)</script>',
+      'https://youtube.com.evil.com/watch?v=abc', // look-alike host
+      'https://evilyoutube.com/watch?v=abc',
+      'https://www.youtube.com@evil.com/',
+      'https://user:pass@www.youtube.com/watch?v=abc', // credentials
+      'https://www.youtube.com:8443/watch?v=abc', // custom port
+      'https://music.youtube.com/watch?v=abc', // host not whitelisted
+      'https://www.youtube.com/watch?v=a b',
+      'www.youtube.com/watch?v=abc', // no scheme
+      'not a url',
+      '',
+      null,
+      42,
+      { href: 'https://youtu.be/x' },
+      `https://youtu.be/${'a'.repeat(600)}`,
+    ];
+    for (const url of bad) assert.equal(schema.sanitizeYoutubeUrl(url), '', String(url));
+
+    assert.equal(schema.isValidYoutubeInput(''), true);
+    assert.equal(schema.isValidYoutubeInput('   '), true);
+    assert.equal(schema.isValidYoutubeInput('https://youtu.be/x'), true);
+    assert.equal(schema.isValidYoutubeInput('http://youtu.be/x'), false);
+  });
+
+  test('youtubeUrl is kept on custom exercises and survives backup sanitising', () => {
+    const base = { id: 'cx-yt', name: 'Тест', equipment: 'dumbbells', group: 'chest', primary: ['chestUpper'] };
+    assert.equal(schema.cleanCustomExercise({ ...base, youtubeUrl: 'https://youtu.be/abc' }).youtubeUrl, 'https://youtu.be/abc');
+    assert.equal(schema.cleanCustomExercise({ ...base, youtubeUrl: 'javascript:alert(1)' }).youtubeUrl, '');
+    assert.equal(schema.cleanCustomExercise(base).youtubeUrl, '');
+    const backup = schema.sanitizeBackup({
+      app: 'FitTrack', schemaVersion: 1, exportedAt: '2026-12-01T10:00:00Z',
+      data: { customExercises: [{ ...base, youtubeUrl: 'https://www.youtube.com/watch?v=abc' }, { ...base, id: 'cx-bad', youtubeUrl: 'https://evil.com/x' }] },
+    });
+    assert.equal(backup.ok, true);
+    const byId = new Map(backup.value.data.customExercises.map((x) => [x.id, x]));
+    // full round-trip through a backup file
+    const again = schema.sanitizeBackup(schema.safeParse(JSON.stringify(backup.value)));
+    assert.equal(again.value.data.customExercises.find((x) => x.id === 'cx-yt').youtubeUrl, 'https://www.youtube.com/watch?v=abc');
+    assert.equal(byId.get('cx-yt').youtubeUrl, 'https://www.youtube.com/watch?v=abc');
+    assert.equal(byId.get('cx-bad').youtubeUrl, '');
+  });
+
+  test('youtubeLink uses the saved link or falls back to a YouTube search', () => {
+    assert.equal(schema.youtubeLink({ name: 'Жим', youtubeUrl: 'https://youtu.be/abc' }), 'https://youtu.be/abc');
+    const search = schema.youtubeLink({ name: 'Жим гантелей лежачи', youtubeUrl: 'http://evil.com' });
+    assert.ok(search.startsWith('https://www.youtube.com/results?search_query='));
+    assert.equal(decodeURIComponent(search.split('=')[1]), 'техніка виконання Жим гантелей лежачи');
+    const tricky = schema.youtubeLink({ name: 'A&B "x" <y>' });
+    assert.ok(!/[ "<>&]/.test(tricky.split('?')[1].replace('search_query=', '')), 'query is encoded');
+  });
+});
+
+describe('Minimal workout UI (v1.2)', async () => {
+  const ui = await import('../public/js/ui.js');
+  const exMap = new Map(EXERCISES.map((e) => [e.id, e]));
+  const s = (over = {}) => ({ id: schema.uid(), type: 'N', weight: 15, reps: 10, completed: false, inputMode: 'single', dumbbellMode: 'pair', ...over });
+  const past = makeWorkout('2026-11-28', [{ uid: 'p', exerciseId: 'db-hammer', sets: [s({ weight: 14, reps: 12, completed: true })] }]);
+  const draft = makeWorkout('2026-12-01', [
+    { uid: 'a', exerciseId: 'db-hammer', sets: [s({ type: 'W', weight: 8 }), s()] },
+    { uid: 'b', exerciseId: 'bw-pushup', sets: [s({ weight: 0, dumbbellMode: null })] },
+    { uid: 'c', exerciseId: 'bw-plank', sets: [s({ weight: 0, reps: 45, dumbbellMode: null })] },
+  ], { finishedAt: null });
+  const custom = schema.cleanCustomExercise({ id: 'cx-y', name: 'Моя вправа', equipment: 'dumbbells', group: 'chest', primary: ['chestUpper'], youtubeUrl: 'https://youtu.be/abc' });
+  exMap.set(custom.id, custom);
+  const base = {
+    settings: schema.sanitizeSettings({}), getEx: (id) => exMap.get(id) || null, allExercises: [...EXERCISES, custom], workouts: [past], measurements: [],
+    programs: PROGRAM_TEMPLATES, favorites: new Set(), notes: new Map(), noteEdit: null, noteDraft: '', hold: null,
+    draft, editing: null, prSet: new Set(), folds: new Set(), library: { sub: 'exercises', equip: 'all', group: 'all', query: '' }, builder: null,
+    calendar: { year: 2026, month: 11, selected: null }, progress: { exerciseId: null, muscle: null, point: null }, picker: null,
+    cx: { id: null, name: '', equipment: 'dumbbells', group: 'chest', primary: [], dumbbellMode: 'pair', compound: false, perSide: false, time: false, steps: '', youtubeUrl: '' },
+    phaseMode: 'auto', serverAvailable: false, lastExport: null, today: '2026-12-01',
+  };
+  const cardOf = (html, title) => html.split('class="card ex-card').find((c) => c.includes(title));
+
+  test('exercise card shows only the name, ? and ••• — other actions live in the menu', () => {
+    const html = ui.renderWorkout(base);
+    const card = cardOf(html, 'data-uid="a"');
+    for (const hidden of ['ex-replace', 'warmup', 'ss-link', 'ex-remove', 'note-edit']) {
+      assert.doesNotMatch(card, new RegExp(`data-action="${hidden}"`), hidden);
+    }
+    assert.match(card, /data-action="tech"/);
+    assert.match(card, /data-action="ex-menu"/);
+    const menu = ui.modalExerciseMenu(base, 'a');
+    for (const label of ['\\+ Розминка', 'Замінити вправу', 'Нотатка', 'Суперсет', 'Видалити']) assert.match(menu, new RegExp(label));
+  });
+
+  test('set rows have type badge, grey previous result, weight & reps inputs, one −/+ pair and a check', () => {
+    const card = cardOf(ui.renderWorkout(base), 'data-uid="a"');
+    const rows = card.split('class="set-row').slice(1);
+    assert.equal(rows.length, 2);
+    assert.match(rows[0], /class="set-type t-W"[^>]*>W</);
+    assert.match(rows[1], />1</);
+    for (const row of rows) {
+      assert.equal((row.match(/data-input="row-weight"/g) || []).length, 1);
+      assert.equal((row.match(/data-input="row-reps"/g) || []).length, 1);
+      assert.equal((row.match(/data-action="row-step"/g) || []).length, 2);
+      assert.equal((row.match(/data-action="set-done"/g) || []).length, 1);
+    }
+    assert.match(rows[0], /class="set-prev"[^>]*>Минулого разу: 14 кг × 12/);
+    assert.match(rows[1], /value="15"/);
+  });
+
+  test('bodyweight rows step reps; timed rows open the countdown', () => {
+    const html = ui.renderWorkout(base);
+    const push = cardOf(html, 'data-uid="b"');
+    assert.doesNotMatch(push, /data-input="row-weight"/);
+    assert.match(push, /data-action="row-step" data-field="reps"/);
+    const plank = cardOf(html, 'data-uid="c"');
+    assert.doesNotMatch(plank, /data-action="row-step"/);
+    assert.match(plank, /aria-label="Відкрити таймер"/);
+  });
+
+  test('technique modal links to YouTube safely', () => {
+    const builtIn = ui.modalTechnique(base, exMap.get('db-hammer'));
+    assert.match(builtIn, /href="https:\/\/www\.youtube\.com\/results\?search_query=[^"]+" target="_blank" rel="noopener noreferrer"/);
+    assert.match(builtIn, /Дивитись техніку на YouTube/);
+    const own = ui.modalTechnique(base, custom);
+    assert.match(own, /href="https:\/\/youtu\.be\/abc"/);
+    assert.match(own, /data-action="custom-edit"/);
+  });
+
+  test('custom exercise editor has the optional YouTube field with validation hint', () => {
+    const html = ui.modalCustomExercise(base);
+    assert.match(html, /Посилання на YouTube \(необовʼязково\)/);
+    assert.match(html, /data-input="cx-youtube"/);
+    const invalid = ui.modalCustomExercise({ ...base, cx: { ...base.cx, youtubeUrl: 'http://evil.com' } });
+    assert.match(invalid, /class="input invalid"/);
+    assert.match(ui.modalCustomExercise({ ...base, cx: { ...base.cx, id: 'cx-y' } }), /Редагувати вправу/);
+  });
+
+  test('profile groups secondary settings into collapsible sections', () => {
+    const closed = ui.renderProfile(base);
+    for (const id of ['plates', 'backup', 'sync']) assert.match(closed, new RegExp(`<details class="card fold" data-fold="${id}">`));
+    assert.match(closed, /<summary>/);
+    const open = ui.renderProfile({ ...base, folds: new Set(['backup']) });
+    assert.match(open, /data-fold="backup" open>/);
   });
 });

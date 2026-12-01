@@ -4,7 +4,7 @@
 
 import * as calc from './calc.js';
 import { EXERCISES, PROGRAM_TEMPLATES, MUSCLES } from './data.js';
-import { uid, nowISO, countLive } from './schema.js';
+import { uid, nowISO, countLive, sanitizeYoutubeUrl, isValidYoutubeInput } from './schema.js';
 import * as storage from './storage.js';
 import * as ui from './ui.js';
 import { phaseFrame, exerciseLoad } from './svg-anatomy.js';
@@ -65,6 +65,7 @@ const state = {
   audio: null,
   serverAvailable: false,
   lastExport: null,
+  folds: new Set(),
 };
 
 // ================================================================ data
@@ -110,6 +111,7 @@ function ctx() {
     draft: state.draft,
     editing: state.editing,
     prSet: state.prSet,
+    folds: state.folds,
     library: state.library,
     builder: state.builder,
     calendar: state.calendar,
@@ -350,11 +352,37 @@ function completeSet(we, set) {
   }
 }
 
+function stepSetField(set, field, delta) {
+  if (field === 'weight') {
+    const cur = calc.toDisplay(set.weight || 0, state.settings.units);
+    set.weight = Math.max(0, Math.min(1000, calc.fromDisplay(calc.round(cur + delta, 2), state.settings.units)));
+    set.inputMode = set.inputMode || state.settings.dumbbellInputMode;
+  } else {
+    set.reps = Math.max(0, Math.min(3600, (Number(set.reps) || 0) + delta));
+  }
+}
+
+/** Patch the sticky header numbers without re-rendering (keeps input focus). */
+function refreshWorkoutStats() {
+  if (!state.draft) return;
+  const stats = calc.workoutStats(state.draft, getEx);
+  const box = qs(`#${VIEW_IDS.workout} .wk-stats`);
+  if (!box) return;
+  const vals = qsa('.wk-stat b', box);
+  if (vals[0]) vals[0].textContent = calc.fmtTonnage(stats.tonnage, state.settings.units);
+  if (vals[1]) vals[1].textContent = String(stats.sets);
+  if (vals[2]) vals[2].textContent = String(state.prSet.size);
+}
+
 function commitEditing() {
   const { we, set } = currentEditing();
   if (!we || !set) { state.editing = null; renderEditor(); return; }
   if (!set.completed) completeSet(we, set);
-  state.editing = calc.nextSetTarget(state.draft.exercises, we.uid, we.sets.indexOf(set));
+  const ex = getEx(we.exerciseId);
+  // Reps are logged inline in the set rows; only timed holds chain to the next set's timer.
+  state.editing = ex && ex.measure === 'time'
+    ? calc.nextSetTarget(state.draft.exercises, we.uid, we.sets.indexOf(set))
+    : null;
   afterDraftChange();
 }
 
@@ -918,21 +946,27 @@ async function saveCustomExercise() {
   const c = state.cx;
   if (!c.name.trim()) { toast('Вкажіть назву вправи'); return; }
   if (!c.primary.length) { toast('Оберіть хоча б один основний м’яз'); return; }
+  if (!isValidYoutubeInput(c.youtubeUrl || '')) {
+    toast('Посилання на YouTube має починатися з https:// і вести на youtube.com або youtu.be', 4500);
+    return;
+  }
+  const existing = c.id ? state.raw.customExercises.find((x) => x.id === c.id) : null;
   try {
     await storage.saveRecord('customExercises', {
-      id: `cx-${uid()}`,
+      id: existing ? existing.id : `cx-${uid()}`,
       name: c.name,
       equipment: c.equipment,
       group: c.group,
       primary: c.primary,
-      secondary: [],
+      secondary: existing ? existing.secondary : [],
       dumbbellMode: c.equipment === 'dumbbells' ? c.dumbbellMode : null,
       perSide: c.perSide,
       compound: c.compound,
       measure: c.time ? 'time' : 'reps',
-      anim: 'generic',
+      anim: existing ? existing.anim : 'generic',
       steps: c.steps.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
-      alternatives: [],
+      alternatives: existing ? existing.alternatives : [],
+      youtubeUrl: sanitizeYoutubeUrl(c.youtubeUrl || ''),
       deletedAt: null,
     });
     state.cx = null;
@@ -941,7 +975,7 @@ async function saveCustomExercise() {
     state.library.equip = 'all';
     state.library.group = 'all';
     renderView('library');
-    toast('Власну вправу створено');
+    toast(existing ? 'Вправу оновлено' : 'Власну вправу створено');
   } catch (err) {
     toast(err.message, 4000);
   }
@@ -1043,7 +1077,6 @@ async function onClick(e) {
       const last = entry.sets[entry.sets.length - 1];
       const s = newSet(ex, last ? { weight: calc.weightInMode(last, state.settings.dumbbellInputMode), reps: last.reps } : { reps: 10 });
       entry.sets.push(s);
-      state.editing = { uid: entry.uid, setId: s.id };
       afterDraftChange();
       break;
     }
@@ -1074,18 +1107,18 @@ async function onClick(e) {
     case 'step': {
       const { set } = currentEditing();
       if (!set) break;
-      const delta = Number(d.delta) || 0;
-      if (d.field === 'weight') {
-        const cur = calc.toDisplay(set.weight || 0, state.settings.units);
-        set.weight = Math.max(0, calc.fromDisplay(calc.round(cur + delta, 2), state.settings.units));
-        set.inputMode = set.inputMode || state.settings.dumbbellInputMode;
-      } else {
-        set.reps = Math.max(0, Math.min(3600, (Number(set.reps) || 0) + delta));
-      }
+      stepSetField(set, d.field, Number(d.delta) || 0);
       afterDraftChange();
       break;
     }
     case 'input-mode': setDumbbellMode(d.value); afterDraftChange(); break;
+    case 'row-step': {
+      const { set } = findSet(d.uid, d.set);
+      if (!set) break;
+      stepSetField(set, d.field, Number(d.delta) || 0);
+      afterDraftChange();
+      break;
+    }
 
     // ----- exercises in workout
     case 'ex-up': case 'ex-down': {
@@ -1170,9 +1203,20 @@ async function onClick(e) {
     case 'lib-equip': state.library.equip = d.value; renderView('library'); break;
     case 'lib-group': state.library.group = d.value; renderView('library'); break;
     case 'custom-new':
-      state.cx = { name: '', equipment: 'dumbbells', group: 'chest', primary: [], dumbbellMode: 'pair', compound: false, perSide: false, time: false, steps: '' };
+      state.cx = { id: null, name: '', equipment: 'dumbbells', group: 'chest', primary: [], dumbbellMode: 'pair', compound: false, perSide: false, time: false, steps: '', youtubeUrl: '' };
       openModal(ui.modalCustomExercise(ctx()), 'cx');
       break;
+    case 'custom-edit': {
+      const x = getEx(d.ex);
+      if (!x || !x.custom) break;
+      state.cx = {
+        id: x.id, name: x.name, equipment: x.equipment, group: x.group, primary: x.primary.slice(),
+        dumbbellMode: x.dumbbellMode || 'pair', compound: x.compound, perSide: x.perSide,
+        time: x.measure === 'time', steps: x.steps.join('\n'), youtubeUrl: x.youtubeUrl || '',
+      };
+      openModal(ui.modalCustomExercise(ctx()), 'cx');
+      break;
+    }
     case 'cx-set': state.cx[d.key] = d.value; openModal(ui.modalCustomExercise(ctx()), 'cx'); break;
     case 'cx-muscle': {
       const list = state.cx.primary;
@@ -1299,6 +1343,35 @@ function onInput(e) {
       if (startBtn) startBtn.textContent = `▶ Старт · ${calc.fmtClock(set.reps)}`;
       break;
     }
+    case 'row-weight': case 'row-reps': {
+      const { set } = findSet(el.dataset.uid, el.dataset.set);
+      if (!set) return;
+      const raw = el.value.replace(',', '.').trim();
+      const v = raw === '' ? 0 : Number(raw);
+      if (!Number.isFinite(v) || v < 0) return;
+      if (key === 'row-weight') {
+        set.weight = Math.min(1000, calc.fromDisplay(v, state.settings.units));
+        set.inputMode = set.inputMode || state.settings.dumbbellInputMode;
+      } else {
+        set.reps = Math.min(3600, Math.round(v));
+      }
+      persistDraft();
+      refreshWorkoutStats();
+      break;
+    }
+    case 'cx-youtube': {
+      state.cx.youtubeUrl = el.value.slice(0, 500);
+      const bad = !isValidYoutubeInput(state.cx.youtubeUrl);
+      el.classList.toggle('invalid', bad);
+      const hint = qs('#modal [data-role="cx-yt-hint"]');
+      if (hint) {
+        hint.textContent = bad
+          ? 'Потрібне посилання https:// на youtube.com або youtu.be'
+          : 'Лише https:// посилання на youtube.com або youtu.be. Без посилання кнопка відкриє пошук на YouTube.';
+        hint.classList.toggle('danger-text', bad);
+      }
+      break;
+    }
     case 'lib-search': {
       state.library.query = el.value.slice(0, 60);
       const box = qs('[data-role="lib-results"]');
@@ -1353,6 +1426,11 @@ function onKeyDown(e) {
     if (state.modal) closeModal();
     else if (state.editing) { state.editing = null; afterDraftChange(); }
   }
+  if (e.key === 'Enter' && e.target.matches && e.target.matches('.sf-input')) {
+    e.preventDefault();
+    e.target.blur();
+    return;
+  }
   if (e.key === 'Enter' && e.target.closest && e.target.closest('#set-editor') && e.target.matches('input')) {
     e.preventDefault();
     e.target.blur();
@@ -1401,6 +1479,16 @@ async function boot() {
   document.addEventListener('input', onInput);
   document.addEventListener('change', onChange);
   document.addEventListener('keydown', onKeyDown);
+  // Select the whole number on focus so a new value can be typed straight away.
+  document.addEventListener('focusin', (e) => {
+    if (e.target.matches && e.target.matches('.sf-input')) setTimeout(() => { try { e.target.select(); } catch { /* ignore */ } }, 0);
+  });
+  // Remember which collapsible Profile sections are open across re-renders.
+  document.addEventListener('toggle', (e) => {
+    const id = e.target && e.target.dataset && e.target.dataset.fold;
+    if (!id) return;
+    if (e.target.open) state.folds.add(id); else state.folds.delete(id);
+  }, true);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') { requestWakeLock(); tickRest(); tickHold(); }
   });

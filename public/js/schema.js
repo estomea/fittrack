@@ -125,6 +125,40 @@ function idList(v, max, allowed) {
   return out;
 }
 
+// ------------------------------------------------------------ YouTube links
+
+export const YOUTUBE_HOSTS = Object.freeze(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be']);
+const YOUTUBE_SEARCH = 'https://www.youtube.com/results?search_query=';
+
+/**
+ * Strict validation of a user-supplied YouTube link. Only https: URLs on the
+ * official YouTube hosts are accepted (no credentials, no custom port).
+ * Returns the normalised href, or '' when the value is empty or invalid.
+ */
+export function sanitizeYoutubeUrl(value) {
+  if (typeof value !== 'string') return '';
+  const raw = value.trim();
+  if (!raw || raw.length > 500 || /[\s\u0000-\u001f\u007f]/.test(raw)) return '';
+  let url;
+  try { url = new URL(raw); } catch { return ''; }
+  if (url.protocol !== 'https:') return '';
+  if (!YOUTUBE_HOSTS.includes(url.hostname.toLowerCase())) return '';
+  if (url.username || url.password || url.port) return '';
+  return url.href;
+}
+
+/** True when the value is empty (field left blank) or a valid YouTube link. */
+export function isValidYoutubeInput(value) {
+  return typeof value === 'string' && (value.trim() === '' || sanitizeYoutubeUrl(value) !== '');
+}
+
+/** Link for the «Дивитись техніку на YouTube» button: saved link or a search. */
+export function youtubeLink(ex) {
+  const saved = ex ? sanitizeYoutubeUrl(ex.youtubeUrl) : '';
+  if (saved) return saved;
+  return YOUTUBE_SEARCH + encodeURIComponent(`техніка виконання ${ex && ex.name ? ex.name : ''}`.trim());
+}
+
 // --------------------------------------------------------- record sanitisers
 
 function cleanSet(s) {
@@ -201,6 +235,7 @@ export function cleanCustomExercise(x) {
     anim: typeof x.anim === 'string' && /^[a-z-]{1,30}$/.test(x.anim) ? x.anim : 'generic',
     steps: Array.isArray(x.steps) ? x.steps.slice(0, 8).map((s) => str(s, 300)).filter(Boolean) : [],
     alternatives: idList(x.alternatives, 8),
+    youtubeUrl: sanitizeYoutubeUrl(x.youtubeUrl),
     custom: true,
     updatedAt: iso(x.updatedAt, new Date(0).toISOString()),
     deletedAt: optISO(x.deletedAt),
