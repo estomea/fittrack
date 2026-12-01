@@ -1,0 +1,1424 @@
+// FitTrack — app.js
+// Entry point: state, routing between the 5 tabs, event delegation, rest timer
+// (Web Audio API + vibration), Screen Wake Lock and Service Worker registration.
+
+import * as calc from './calc.js';
+import { EXERCISES, PROGRAM_TEMPLATES, MUSCLES } from './data.js';
+import { uid, nowISO, countLive } from './schema.js';
+import * as storage from './storage.js';
+import * as ui from './ui.js';
+import { phaseFrame, exerciseLoad } from './svg-anatomy.js';
+
+/** Static element ids of index.html (verified by the test suite). */
+export const VIEW_IDS = {
+  workout: 'view-workout',
+  calendar: 'view-calendar',
+  library: 'view-library',
+  progress: 'view-progress',
+  profile: 'view-profile',
+};
+
+const byId = (id) => document.getElementById(id);
+const qs = (selector, root = document) => root.querySelector(selector);
+const qsa = (selector, root = document) => [...root.querySelectorAll(selector)];
+
+const RENDERERS = {
+  workout: ui.renderWorkout,
+  calendar: ui.renderCalendar,
+  library: ui.renderLibrary,
+  progress: ui.renderProgress,
+  profile: ui.renderProfile,
+};
+
+const state = {
+  tab: 'workout',
+  settings: null,
+  raw: { workouts: [], measurements: [], customExercises: [], programs: [], favorites: [], notes: [] },
+  workouts: [],
+  measurements: [],
+  customPrograms: [],
+  favorites: new Set(),
+  notes: new Map(),
+  noteEdit: null,
+  noteDraft: '',
+  hold: null,
+  exMap: new Map(),
+  allExercises: [],
+  draft: null,
+  editing: null,
+  prSet: new Set(),
+  library: { sub: 'exercises', equip: 'dumbbells', group: 'all', query: '' },
+  builder: null,
+  calendar: { year: 2026, month: 0, selected: null },
+  progress: { exerciseId: null, muscle: null, point: null },
+  picker: null,
+  cx: null,
+  plate: null,
+  pendingImport: null,
+  confirmFn: null,
+  modal: null,
+  techEx: null,
+  phaseMode: 'auto',
+  phaseRaf: 0,
+  timer: { endsAt: 0, total: 0, running: false, tick: 0, hideTimeout: 0 },
+  wakeLock: null,
+  audio: null,
+  serverAvailable: false,
+  lastExport: null,
+};
+
+// ================================================================ data
+
+function getEx(id) {
+  return state.exMap.get(id) || null;
+}
+
+function todayKey() {
+  return calc.dateKey(new Date());
+}
+
+async function refreshData() {
+  state.raw = await storage.loadAll();
+  const live = (arr) => arr.filter((r) => !r.deletedAt);
+  state.workouts = live(state.raw.workouts).sort((a, b) => (calc.workoutSortKey(a) < calc.workoutSortKey(b) ? 1 : -1));
+  state.measurements = live(state.raw.measurements).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  state.customPrograms = live(state.raw.programs).sort((a, b) => a.name.localeCompare(b.name, 'uk'));
+  state.favorites = new Set(live(state.raw.favorites).map((f) => f.exerciseId));
+  state.notes = new Map(live(state.raw.notes || []).filter((n) => n.text).map((n) => [n.exerciseId, n.text]));
+  state.exMap = new Map(EXERCISES.map((e) => [e.id, e]));
+  for (const c of state.raw.customExercises) state.exMap.set(c.id, c);
+  state.allExercises = EXERCISES.concat(live(state.raw.customExercises));
+}
+
+function allPrograms() {
+  return PROGRAM_TEMPLATES.concat(state.customPrograms);
+}
+
+function ctx() {
+  return {
+    settings: state.settings,
+    getEx,
+    allExercises: state.allExercises,
+    workouts: state.workouts,
+    measurements: state.measurements,
+    programs: allPrograms(),
+    favorites: state.favorites,
+    notes: state.notes,
+    noteEdit: state.noteEdit,
+    noteDraft: state.noteDraft,
+    hold: state.hold,
+    draft: state.draft,
+    editing: state.editing,
+    prSet: state.prSet,
+    library: state.library,
+    builder: state.builder,
+    calendar: state.calendar,
+    progress: state.progress,
+    picker: state.picker,
+    cx: state.cx,
+    phaseMode: state.phaseMode,
+    serverAvailable: state.serverAvailable,
+    lastExport: state.lastExport,
+    today: todayKey(),
+  };
+}
+
+// ============================================================= render
+
+function renderView(tab = state.tab) {
+  const el = byId(VIEW_IDS[tab]);
+  if (!el) return;
+  el.innerHTML = RENDERERS[tab](ctx());
+}
+
+function renderEditor() {
+  const el = byId('set-editor');
+  const html = state.tab === 'workout' ? ui.renderSetEditor(ctx()) : '';
+  el.innerHTML = html;
+  el.hidden = !html;
+  document.body.classList.toggle('editor-on', Boolean(html));
+}
+
+function render() {
+  for (const [tab, id] of Object.entries(VIEW_IDS)) {
+    const el = byId(id);
+    el.hidden = tab !== state.tab;
+  }
+  for (const btn of qsa('#tabbar [data-tab]')) btn.setAttribute('aria-selected', String(btn.dataset.tab === state.tab));
+  renderView();
+  renderEditor();
+  tickElapsed();
+}
+
+function switchTab(tab) {
+  if (!VIEW_IDS[tab]) return;
+  state.tab = tab;
+  render();
+  window.scrollTo(0, 0);
+}
+
+function applyTheme() {
+  document.documentElement.dataset.theme = state.settings.theme;
+  const meta = qs('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', state.settings.theme === 'light' ? '#f3f4f6' : '#0f1115');
+}
+
+function updateNetStatus() {
+  const parts = [];
+  if (!navigator.onLine) parts.push('● офлайн');
+  if (state.serverAvailable) parts.push('сервер ✓');
+  byId('net-status').textContent = parts.join(' · ');
+}
+
+// ============================================================== toast
+
+let toastTimer = 0;
+function toast(text, ms = 2400) {
+  const el = byId('toast');
+  el.textContent = text;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, ms);
+}
+
+// ============================================================== modal
+
+function openModal(html, kind) {
+  const el = byId('modal');
+  el.innerHTML = html;
+  el.hidden = false;
+  state.modal = kind;
+  const first = qs('.modal-body input, .modal-body button, .modal-foot button', el);
+  if (first && kind !== 'tech') first.focus({ preventScroll: true });
+}
+
+function closeModal() {
+  const el = byId('modal');
+  el.hidden = true;
+  el.innerHTML = '';
+  state.modal = null;
+  state.picker = null;
+  state.plate = null;
+  state.techEx = null;
+  state.confirmFn = null;
+  cancelAnimationFrame(state.phaseRaf);
+  state.phaseRaf = 0;
+}
+
+function confirmModal(opts, fn) {
+  openModal(ui.modalConfirm(opts), 'confirm');
+  state.confirmFn = fn;
+}
+
+// ============================================================== draft
+
+function newSet(ex, base = {}) {
+  return {
+    id: uid(),
+    type: base.type || 'N',
+    weight: base.weight || 0,
+    reps: base.reps || 0,
+    completed: false,
+    inputMode: state.settings.dumbbellInputMode,
+    dumbbellMode: ex ? ex.dumbbellMode : null,
+  };
+}
+
+/** Weight of a past set expressed in the current dumbbell input mode. */
+function carryWeight(prevSet, ex) {
+  if (!prevSet) return 0;
+  return calc.weightInMode(prevSet, ex && ex.dumbbellMode === 'pair' ? state.settings.dumbbellInputMode : prevSet.inputMode);
+}
+
+function buildExerciseEntry(ex, setsCount = 3, repsTarget = 10) {
+  const prev = calc.lastPerformance(state.workouts, ex.id, null);
+  const prevWorking = prev ? prev.sets.filter((s) => s.type !== 'W') : [];
+  const sets = [];
+  for (let i = 0; i < setsCount; i += 1) {
+    const p = prevWorking[i] || prevWorking[prevWorking.length - 1] || null;
+    sets.push(newSet(ex, { weight: carryWeight(p, ex), reps: p ? p.reps : repsTarget }));
+  }
+  return { uid: uid(), exerciseId: ex.id, ss: null, sets };
+}
+
+function makeDraft(name, exercises, programId = null, dayId = null) {
+  const ts = nowISO();
+  return { id: uid(), date: todayKey(), name, startedAt: ts, finishedAt: null, programId, dayId, notes: '', exercises, updatedAt: ts, deletedAt: null };
+}
+
+function beginDraft(draft) {
+  state.draft = draft;
+  state.editing = null;
+  persistDraft();
+  requestWakeLock();
+  state.tab = 'workout';
+  render();
+  window.scrollTo(0, 0);
+}
+
+function withDraftCheck(fn) {
+  if (!state.draft) { fn(); return; }
+  confirmModal({ title: 'Активне тренування', text: 'У вас уже є незавершене тренування. Замінити його новим? Поточні дані буде втрачено.', confirmLabel: 'Замінити', danger: true }, () => {
+    storage.clearDraft();
+    state.draft = null;
+    fn();
+  });
+}
+
+function startEmpty(firstEx = null) {
+  withDraftCheck(() => beginDraft(makeDraft('Тренування', firstEx ? [buildExerciseEntry(firstEx)] : [])));
+}
+
+function startProgramDay(programId, dayId) {
+  const program = allPrograms().find((p) => p.id === programId);
+  const day = program && program.days.find((d) => d.id === dayId);
+  if (!day) return;
+  withDraftCheck(() => {
+    const exercises = day.exercises.map((x) => {
+      const ex = getEx(x.exerciseId);
+      return ex ? buildExerciseEntry(ex, x.sets, x.repsMax) : null;
+    }).filter(Boolean);
+    beginDraft(makeDraft(`${program.name}: ${day.name}`, exercises, program.id, day.id));
+  });
+}
+
+function repeatWorkout(id) {
+  const src = state.workouts.find((w) => w.id === id);
+  if (!src) return;
+  withDraftCheck(() => {
+    const exercises = src.exercises.map((we) => {
+      const ex = getEx(we.exerciseId);
+      if (!ex) return null;
+      return {
+        uid: uid(),
+        exerciseId: we.exerciseId,
+        ss: we.ss || null,
+        sets: we.sets.map((s) => newSet(ex, { type: s.type, weight: carryWeight(s, ex), reps: s.reps })),
+      };
+    }).filter(Boolean);
+    beginDraft(makeDraft(src.name, exercises, src.programId, src.dayId));
+  });
+}
+
+function persistDraft() {
+  if (!state.draft) return;
+  state.draft.exercises = calc.normalizeSupersets(state.draft.exercises);
+  state.draft.updatedAt = nowISO();
+  storage.saveDraft(state.draft);
+  state.prSet = calc.detectPRs(state.draft, state.workouts, getEx);
+}
+
+function findSet(uidValue, setId) {
+  const we = state.draft && state.draft.exercises.find((e) => e.uid === uidValue);
+  const set = we && we.sets.find((s) => s.id === setId);
+  return { we, set };
+}
+
+function currentEditing() {
+  if (!state.editing) return { we: null, set: null };
+  return findSet(state.editing.uid, state.editing.setId);
+}
+
+function prevSetFor(we, set) {
+  const prev = calc.lastPerformance(state.workouts, we.exerciseId, state.draft.id);
+  return prev ? prev.sets[we.sets.indexOf(set)] || null : null;
+}
+
+function afterDraftChange({ editor = true } = {}) {
+  persistDraft();
+  renderView('workout');
+  if (editor) renderEditor();
+}
+
+const SET_CYCLE = { W: 'N', N: 'D', D: 'F', F: 'W' };
+
+function completeSet(we, set) {
+  const before = state.prSet.has(set.id);
+  set.completed = true;
+  persistDraft();
+  const ex = getEx(we.exerciseId);
+  if (calc.shouldStartRest(state.draft.exercises, we.uid)) {
+    startRest(calc.restSeconds(ex, state.settings));
+  } else {
+    const info = calc.supersetInfo(state.draft.exercises, we.uid);
+    const nextEx = getEx(state.draft.exercises[info.start + info.position + 1].exerciseId);
+    toast(`Суперсет: далі ${nextEx ? nextEx.name : 'наступна вправа'}`, 1800);
+  }
+  if (!before && state.prSet.has(set.id)) {
+    toast('🏆 Новий особистий рекорд!');
+    vibrate([60, 40, 60]);
+  }
+}
+
+function commitEditing() {
+  const { we, set } = currentEditing();
+  if (!we || !set) { state.editing = null; renderEditor(); return; }
+  if (!set.completed) completeSet(we, set);
+  state.editing = calc.nextSetTarget(state.draft.exercises, we.uid, we.sets.indexOf(set));
+  afterDraftChange();
+}
+
+async function finishWorkout() {
+  const d = state.draft;
+  if (!d) return;
+  const completedSets = d.exercises.reduce((n, e) => n + e.sets.filter((s) => s.completed).length, 0);
+  if (!completedSets) {
+    toast('Немає виконаних підходів — позначте хоча б один ✓');
+    return;
+  }
+  const pending = d.exercises.reduce((n, e) => n + e.sets.filter((s) => !s.completed).length, 0);
+  const text = pending
+    ? `Невиконані підходи (${pending}) не буде збережено. Завершити тренування?`
+    : 'Зберегти тренування в історію?';
+  confirmModal({ title: 'Завершити тренування', text, confirmLabel: 'Завершити' }, async () => {
+    const w = {
+      ...d,
+      finishedAt: nowISO(),
+      exercises: d.exercises.map((e) => ({ ...e, sets: e.sets.filter((s) => s.completed) })).filter((e) => e.sets.length),
+    };
+    try {
+      const prs = calc.detectPRs(w, state.workouts, getEx);
+      const prNames = [];
+      for (const e of w.exercises) {
+        if (e.sets.some((s) => prs.has(s.id))) prNames.push((getEx(e.exerciseId) || { name: e.exerciseId }).name);
+      }
+      const saved = await storage.saveRecord('workouts', w);
+      storage.clearDraft();
+      state.draft = null;
+      state.editing = null;
+      state.prSet = new Set();
+      stopRest();
+      releaseWakeLock();
+      await refreshData();
+      render();
+      openModal(ui.modalFinish(ctx(), saved, prNames), 'finish');
+    } catch (err) {
+      toast(`Не вдалося зберегти: ${err.message}`, 5000);
+    }
+  });
+}
+
+function discardWorkout() {
+  confirmModal({ title: 'Скасувати тренування', text: 'Усі дані поточного тренування буде видалено. Продовжити?', confirmLabel: 'Видалити', danger: true }, () => {
+    storage.clearDraft();
+    state.draft = null;
+    state.editing = null;
+    state.prSet = new Set();
+    stopRest();
+    releaseWakeLock();
+    render();
+  });
+}
+
+function addExerciseToDraft(ex) {
+  if (!state.draft) { startEmpty(ex); return; }
+  state.draft.exercises.push(buildExerciseEntry(ex));
+  persistDraft();
+  state.tab = 'workout';
+  render();
+  toast(`Додано: ${ex.name}`);
+}
+
+function replaceSuggestions(ex) {
+  const list = [];
+  const push = (e) => { if (e && e.id !== ex.id && !list.includes(e)) list.push(e); };
+  ex.alternatives.forEach((id) => push(getEx(id)));
+  state.allExercises.filter((e) => e.group === ex.group && e.primary.some((m) => ex.primary.includes(m))).forEach(push);
+  return list.slice(0, 8);
+}
+
+// ========================================================= rest timer
+
+function ensureAudio() {
+  if (state.audio) {
+    if (state.audio.state === 'suspended') state.audio.resume().catch(() => {});
+    return state.audio;
+  }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return null;
+  try { state.audio = new AC(); } catch { state.audio = null; }
+  return state.audio;
+}
+
+function beep() {
+  if (!state.settings.sound) return;
+  const ac = ensureAudio();
+  if (!ac) return;
+  const t0 = ac.currentTime + 0.02;
+  [0, 0.28, 0.56].forEach((offset, i) => {
+    const osc = ac.createOscillator();
+    const gain = ac.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = i === 2 ? 1320 : 880;
+    gain.gain.setValueAtTime(0.0001, t0 + offset);
+    gain.gain.exponentialRampToValueAtTime(0.35, t0 + offset + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + offset + 0.2);
+    osc.connect(gain).connect(ac.destination);
+    osc.start(t0 + offset);
+    osc.stop(t0 + offset + 0.22);
+  });
+}
+
+function vibrate(pattern) {
+  if (state.settings.vibration && navigator.vibrate) {
+    try { navigator.vibrate(pattern); } catch { /* unsupported */ }
+  }
+}
+
+function startRest(seconds) {
+  const t = state.timer;
+  clearTimeout(t.hideTimeout);
+  t.total = seconds;
+  t.endsAt = Date.now() + seconds * 1000;
+  t.running = true;
+  byId('rest-timer').hidden = false;
+  byId('rest-timer').classList.remove('done');
+  byId('rt-label').textContent = 'Відпочинок';
+  document.body.classList.add('timer-on');
+  clearInterval(t.tick);
+  t.tick = setInterval(tickRest, 250);
+  tickRest();
+}
+
+function tickRest() {
+  const t = state.timer;
+  if (!t.running) return;
+  const left = Math.max(0, (t.endsAt - Date.now()) / 1000);
+  byId('rt-time').textContent = calc.fmtClock(Math.ceil(left));
+  byId('rt-fill').style.width = `${t.total ? Math.min(100, (left / t.total) * 100) : 0}%`;
+  if (left <= 0) {
+    t.running = false;
+    clearInterval(t.tick);
+    byId('rest-timer').classList.add('done');
+    byId('rt-label').textContent = 'Час! Наступний підхід';
+    beep();
+    vibrate([200, 100, 200, 100, 300]);
+    t.hideTimeout = setTimeout(stopRest, 6000);
+  }
+}
+
+function adjustRest(delta) {
+  const t = state.timer;
+  if (!t.running) { startRest(Math.max(15, delta)); return; }
+  t.endsAt += delta * 1000;
+  t.total = Math.max(1, t.total + delta);
+  tickRest();
+}
+
+function stopRest() {
+  const t = state.timer;
+  t.running = false;
+  clearInterval(t.tick);
+  clearTimeout(t.hideTimeout);
+  byId('rest-timer').hidden = true;
+  document.body.classList.remove('timer-on');
+}
+
+function tickElapsed() {
+  const el = qs('[data-role="elapsed"]');
+  if (!el || !state.draft || !state.draft.startedAt) return;
+  const sec = (Date.now() - Date.parse(state.draft.startedAt)) / 1000;
+  const h = Math.floor(sec / 3600);
+  el.textContent = h ? `${h}:${calc.fmtClock(sec % 3600).padStart(5, '0')}` : calc.fmtClock(sec);
+}
+
+// ========================================================== wake lock
+
+async function requestWakeLock() {
+  if (!state.draft || !state.settings.wakeLock || !('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+  if (state.wakeLock && !state.wakeLock.released) return;
+  try {
+    state.wakeLock = await navigator.wakeLock.request('screen');
+  } catch { state.wakeLock = null; }
+}
+
+function releaseWakeLock() {
+  if (state.wakeLock) {
+    state.wakeLock.release().catch(() => {});
+    state.wakeLock = null;
+  }
+}
+
+// ======================================================= phase animation
+
+function startPhaseLoop() {
+  cancelAnimationFrame(state.phaseRaf);
+  let last = 0;
+  const frame = (time) => {
+    if (state.modal !== 'tech' || !state.techEx) return;
+    if (time - last > 33) {
+      last = time;
+      const t = state.phaseMode === 'auto' ? (1 - Math.cos((time / 1000) * Math.PI * 0.7)) / 2 : Number(state.phaseMode);
+      const g = qs('#modal .phase-frame');
+      if (g) g.innerHTML = phaseFrame(state.techEx.anim, t, { load: exerciseLoad(state.techEx) });
+    }
+    if (state.phaseMode === 'auto') state.phaseRaf = requestAnimationFrame(frame);
+  };
+  state.phaseRaf = requestAnimationFrame(frame);
+}
+
+function openTechnique(ex) {
+  state.techEx = ex;
+  openModal(ui.modalTechnique(ctx(), ex), 'tech');
+  qs('#modal .modal-body').scrollTop = 0;
+  startPhaseLoop();
+}
+
+// =========================================================== pickers
+
+function openPicker(purpose, extra = {}) {
+  state.picker = { purpose, query: '', equip: 'all', ...extra };
+  openModal(ui.modalPicker(ctx()), 'picker');
+}
+
+function refreshPickResults() {
+  const box = qs('#modal [data-role="pick-results"]');
+  if (box) box.innerHTML = ui.renderPickResults(ctx());
+}
+
+async function handlePick(exId) {
+  const ex = getEx(exId);
+  const p = state.picker;
+  if (!ex || !p) return;
+  if (p.purpose === 'add') {
+    closeModal();
+    addExerciseToDraft(ex);
+  } else if (p.purpose === 'replace') {
+    const entry = state.draft && state.draft.exercises.find((e) => e.uid === p.uid);
+    if (entry) {
+      const fresh = buildExerciseEntry(ex, Math.max(1, entry.sets.length));
+      entry.exerciseId = ex.id;
+      entry.sets = entry.sets.map((s, i) => (s.completed ? { ...s, dumbbellMode: ex.dumbbellMode } : fresh.sets[i]));
+      state.editing = null;
+      persistDraft();
+    }
+    closeModal();
+    render();
+    toast(`Замінено на: ${ex.name}`);
+  } else if (p.purpose === 'builder' && state.builder) {
+    const day = state.builder.days[p.day];
+    if (day) day.exercises.push({ exerciseId: ex.id, sets: 3, repsMin: 8, repsMax: 12 });
+    closeModal();
+    renderView('library');
+  }
+}
+
+// ============================================== warm-up, notes, supersets
+
+function addWarmup(uidValue) {
+  const entry = state.draft && state.draft.exercises.find((e) => e.uid === uidValue);
+  const ex = entry && getEx(entry.exerciseId);
+  if (!ex) return;
+  const mode = state.settings.dumbbellInputMode;
+  const sample = { dumbbellMode: ex.dumbbellMode, inputMode: mode };
+  const ref = entry.sets.find((s) => s.type !== 'W' && Number(s.weight) > 0);
+  let base = ref ? calc.weightInMode(ref, ex.dumbbellMode === 'pair' ? mode : ref.inputMode) : 0;
+  if (!base) {
+    const prev = calc.lastPerformance(state.workouts, ex.id, state.draft.id);
+    const best = prev ? prev.sets.filter((s) => s.type !== 'W').sort((a, b) => calc.effectiveWeight(b) - calc.effectiveWeight(a))[0] : null;
+    base = carryWeight(best, ex);
+  }
+  if (!(base > 0)) { toast('Спочатку вкажіть робочу вагу в підході'); return; }
+  const step = calc.gymStepKg(ex, sample, state.settings);
+  const minWeight = ex.equipment === 'barbell' ? state.settings.barbellKg : 0;
+  const ladder = calc.warmupSets(base, step, minWeight);
+  if (!ladder.length) { toast('Робоча вага занадто мала для розминки'); return; }
+  entry.sets = ladder.map((w) => newSet(ex, { type: 'W', weight: w.weight, reps: w.reps }))
+    .concat(entry.sets.filter((s) => s.type !== 'W'));
+  afterDraftChange();
+  toast(`Розминка: ${ladder.map((w) => `${calc.fmtNum(calc.toDisplay(w.weight, state.settings.units), 1)}×${w.reps}`).join(' → ')}`, 3000);
+}
+
+function startNoteEdit(uidValue, exId) {
+  state.noteEdit = uidValue;
+  state.noteDraft = state.notes.get(exId) || '';
+  renderView('workout');
+  const ta = qs(`#${VIEW_IDS.workout} [data-input="note-text"]`);
+  if (ta) ta.focus();
+}
+
+async function saveNote(exId) {
+  try {
+    await storage.saveNote(exId, state.noteDraft);
+    state.noteEdit = null;
+    state.noteDraft = '';
+    await refreshData();
+    renderView('workout');
+    toast('Нотатку збережено — вона з’явиться і в наступних тренуваннях', 2500);
+  } catch (err) {
+    toast(err.message, 4000);
+  }
+}
+
+function linkSuperset(uidValue) {
+  const list = state.draft.exercises;
+  const i = list.findIndex((e) => e.uid === uidValue);
+  const next = list[i + 1];
+  if (i < 0 || !next) return;
+  const tag = list[i].ss || next.ss || `ss-${uid().slice(0, 12)}`;
+  const old = next.ss;
+  for (const e of list) if (old && e.ss === old) e.ss = tag;
+  list[i].ss = tag;
+  next.ss = tag;
+  afterDraftChange();
+  toast('Суперсет створено: відпочинок — після останньої вправи', 2500);
+}
+
+function unlinkSuperset(uidValue) {
+  const entry = state.draft.exercises.find((e) => e.uid === uidValue);
+  if (!entry) return;
+  const info = calc.supersetInfo(state.draft.exercises, uidValue);
+  entry.ss = null;
+  // splitting a chain in the middle: the tail gets its own tag
+  if (info && info.inSuperset && info.position > 0 && !info.isLast) {
+    const newTag = `ss-${uid().slice(0, 12)}`;
+    for (let k = info.start + info.position + 1; k <= info.end; k += 1) state.draft.exercises[k].ss = newTag;
+  }
+  afterDraftChange();
+}
+
+// ============================================ countdown for static holds
+
+function startHold() {
+  const { we, set } = currentEditing();
+  if (!we || !set) return;
+  const total = Math.max(5, Math.min(3600, Number(set.reps) || 45));
+  set.reps = total;
+  stopHold(false);
+  stopRest();
+  state.hold = { uid: we.uid, setId: set.id, total, endsAt: Date.now() + total * 1000, running: true, tick: 0 };
+  state.hold.tick = setInterval(tickHold, 200);
+  persistDraft();
+  renderEditor();
+  tickHold();
+}
+
+function tickHold() {
+  const h = state.hold;
+  if (!h || !h.running) return;
+  const left = (h.endsAt - Date.now()) / 1000;
+  const el = qs('#set-editor [data-role="hold-time"]');
+  if (el) el.textContent = calc.fmtClock(Math.max(0, Math.ceil(left)));
+  const fill = qs('#set-editor [data-role="hold-fill"]');
+  if (fill) fill.style.width = `${Math.max(0, Math.min(100, (left / h.total) * 100))}%`;
+  if (left <= 0) finishHold(h.total);
+}
+
+/** Stop the countdown. When `record` is true the elapsed time is saved and the set completed. */
+function stopHold(record) {
+  const h = state.hold;
+  if (!h) return;
+  clearInterval(h.tick);
+  state.hold = null;
+  if (record) finishHold(Math.round(h.total - Math.max(0, (h.endsAt - Date.now()) / 1000)), h);
+}
+
+function finishHold(seconds, held = state.hold) {
+  const h = held;
+  if (state.hold) { clearInterval(state.hold.tick); state.hold = null; }
+  if (!h) return;
+  beep();
+  vibrate([300, 120, 300]);
+  const { set } = findSet(h.uid, h.setId);
+  if (!set) { renderEditor(); return; }
+  set.reps = Math.max(0, Math.round(seconds));
+  if (set.reps > 0) {
+    state.editing = { uid: h.uid, setId: h.setId };
+    commitEditing();
+  } else {
+    afterDraftChange();
+  }
+}
+
+// ============================================================ plates
+
+function openPlates(uidValue) {
+  const entry = state.draft && state.draft.exercises.find((e) => e.uid === uidValue);
+  if (!entry) return;
+  const { set: editingSet } = currentEditing();
+  const ref = (editingSet && entry.sets.includes(editingSet) ? editingSet : null) || entry.sets.find((s) => !s.completed) || entry.sets[entry.sets.length - 1];
+  const target = ref && ref.weight > 0 ? calc.effectiveWeight(ref) : state.settings.barbellKg + 40;
+  state.plate = { uid: uidValue, setId: ref ? ref.id : null, targetKg: target };
+  openModal(ui.modalPlates(ctx(), target), 'plates');
+}
+
+function updatePlates(targetKg, rerenderInput) {
+  state.plate.targetKg = Math.max(0, Math.min(1000, targetKg));
+  const box = qs('#modal [data-role="plate-result"]');
+  if (box) box.innerHTML = ui.renderPlateResult(ctx(), state.plate.targetKg);
+  if (rerenderInput) {
+    const input = qs('#modal [data-input="plate-target"]');
+    if (input) input.value = String(calc.round(calc.toDisplay(state.plate.targetKg, state.settings.units), 2));
+  }
+  const r = calc.calcPlates(state.plate.targetKg, state.settings.barbellKg, state.settings.plates);
+  const btn = qs('#modal [data-action="plates-apply"]');
+  if (btn) btn.textContent = `Записати ${calc.fmtWeight(r.achievedKg, state.settings.units)} у підхід`;
+}
+
+function applyPlates() {
+  const p = state.plate;
+  if (!p) return;
+  const r = calc.calcPlates(p.targetKg, state.settings.barbellKg, state.settings.plates);
+  const { set } = findSet(p.uid, p.setId);
+  if (set) {
+    set.weight = r.achievedKg;
+    persistDraft();
+  }
+  closeModal();
+  render();
+}
+
+// ========================================================= backups
+
+function downloadJSON(obj, filename) {
+  const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+async function doExport() {
+  try {
+    const backup = await storage.exportBackup(state.settings);
+    downloadJSON(backup, `fittrack-backup-${todayKey()}.json`);
+    state.lastExport = backup.exportedAt;
+    await storage.setMeta('lastExport', backup.exportedAt);
+    renderView('profile');
+    toast('Резервну копію збережено');
+  } catch (err) {
+    toast(`Помилка експорту: ${err.message}`, 5000);
+  }
+}
+
+async function showImport(result, source) {
+  if (!result.ok) {
+    toast(`Файл не прийнято: ${result.errors.join('; ')}`, 6000);
+    return;
+  }
+  const stats = await storage.previewMerge(result.value);
+  state.pendingImport = result.value;
+  openModal(ui.modalImport({ stats, counts: countLive(result.value.data), exportedAt: result.value.exportedAt, source }), 'import');
+}
+
+async function onImportFile(file) {
+  if (!file) return;
+  if (file.size > 5 * 1024 * 1024) { toast('Файл завеликий (максимум 5 МБ)'); return; }
+  const text = await file.text();
+  await showImport(storage.parseBackupText(text), file.name);
+}
+
+async function applyImport(mode) {
+  const incoming = state.pendingImport;
+  if (!incoming) return;
+  try {
+    const res = await storage.applyBackup(incoming, mode);
+    if (mode === 'overwrite' && res.settings) {
+      const token = state.settings.serverToken;
+      state.settings = storage.saveSettings({ ...res.settings, serverToken: token });
+      applyTheme();
+    }
+    state.pendingImport = null;
+    closeModal();
+    await refreshData();
+    if (state.draft) persistDraft();
+    render();
+    toast(mode === 'merge' ? `Злиття виконано: +${res.stats.added}, оновлено ${res.stats.updated}` : 'Дані повністю відновлено з копії', 3500);
+  } catch (err) {
+    toast(`Помилка відновлення: ${err.message}`, 5000);
+  }
+}
+
+async function serverPush() {
+  try {
+    const backup = await storage.exportBackup(state.settings);
+    backup.settings.serverToken = '';
+    const res = await storage.serverPush(backup, state.settings.serverToken);
+    toast(`Надіслано на сервер: ${res.counts.workouts} тренувань`);
+  } catch (err) {
+    toast(err.name === 'AbortError' ? 'Сервер не відповідає' : err.message, 4500);
+  }
+}
+
+async function serverPull() {
+  try {
+    await showImport(await storage.serverPull(state.settings.serverToken), 'сервер FitTrack');
+  } catch (err) {
+    toast(err.name === 'AbortError' ? 'Сервер не відповідає' : err.message, 4500);
+  }
+}
+
+// ========================================================= settings
+
+function saveSettings(patch) {
+  state.settings = storage.saveSettings({ ...state.settings, ...patch });
+  applyTheme();
+}
+
+function setDumbbellMode(mode) {
+  if (state.draft) {
+    for (const e of state.draft.exercises) {
+      for (const s of e.sets) {
+        if (s.completed || s.dumbbellMode !== 'pair' || s.inputMode === mode) continue;
+        s.weight = calc.weightInMode(s, mode);
+        s.inputMode = mode;
+      }
+    }
+    persistDraft();
+  }
+  saveSettings({ dumbbellInputMode: mode });
+}
+
+// ============================================================ builder
+
+function cloneProgram(p, newName) {
+  return {
+    id: `p-${uid()}`,
+    name: newName || p.name,
+    description: p.description || '',
+    days: p.days.map((d) => ({ id: uid(), name: d.name, exercises: d.exercises.map((x) => ({ ...x })) })),
+  };
+}
+
+function moveItem(arr, index, delta) {
+  const j = index + delta;
+  if (j < 0 || j >= arr.length) return;
+  [arr[index], arr[j]] = [arr[j], arr[index]];
+}
+
+async function saveBuilder() {
+  const b = state.builder;
+  if (!b.name.trim()) { toast('Вкажіть назву програми'); return; }
+  if (!b.days.length) { toast('Додайте хоча б один день'); return; }
+  for (const d of b.days) {
+    for (const x of d.exercises) {
+      x.sets = Math.max(1, Math.min(20, Math.round(Number(x.sets) || 3)));
+      x.repsMin = Math.max(1, Math.min(100, Math.round(Number(x.repsMin) || 8)));
+      x.repsMax = Math.max(x.repsMin, Math.min(100, Math.round(Number(x.repsMax) || x.repsMin)));
+    }
+  }
+  try {
+    await storage.saveRecord('programs', { ...b, deletedAt: null });
+    state.builder = null;
+    await refreshData();
+    renderView('library');
+    toast('Програму збережено');
+  } catch (err) {
+    toast(err.message, 4000);
+  }
+}
+
+// ======================================================= custom exercise
+
+async function saveCustomExercise() {
+  const c = state.cx;
+  if (!c.name.trim()) { toast('Вкажіть назву вправи'); return; }
+  if (!c.primary.length) { toast('Оберіть хоча б один основний м’яз'); return; }
+  try {
+    await storage.saveRecord('customExercises', {
+      id: `cx-${uid()}`,
+      name: c.name,
+      equipment: c.equipment,
+      group: c.group,
+      primary: c.primary,
+      secondary: [],
+      dumbbellMode: c.equipment === 'dumbbells' ? c.dumbbellMode : null,
+      perSide: c.perSide,
+      compound: c.compound,
+      measure: c.time ? 'time' : 'reps',
+      anim: 'generic',
+      steps: c.steps.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
+      alternatives: [],
+      deletedAt: null,
+    });
+    state.cx = null;
+    closeModal();
+    await refreshData();
+    state.library.equip = 'all';
+    state.library.group = 'all';
+    renderView('library');
+    toast('Власну вправу створено');
+  } catch (err) {
+    toast(err.message, 4000);
+  }
+}
+
+// ======================================================= measurements
+
+async function saveMeasurement() {
+  const view = byId(VIEW_IDS.progress);
+  const rec = { id: uid(), date: todayKey(), deletedAt: null };
+  let any = false;
+  for (const input of qsa('[data-meas]', view)) {
+    const key = input.dataset.meas;
+    if (key === 'date') { if (input.value) rec.date = input.value; continue; }
+    const v = input.value.trim().replace(',', '.');
+    if (v !== '') { rec[key] = Number(v); any = true; }
+  }
+  if (!any) { toast('Заповніть хоча б одне поле'); return; }
+  try {
+    await storage.saveRecord('measurements', rec);
+    await refreshData();
+    renderView('progress');
+    toast('Замір збережено');
+  } catch (err) {
+    toast(err.message, 4000);
+  }
+}
+
+// ====================================================== event handling
+
+async function onClick(e) {
+  if (e.target === byId('modal')) { closeModal(); return; }
+  const el = e.target.closest('[data-action]');
+  if (!el || el.disabled) return;
+  if (e.isTrusted) ensureAudio(); // browsers only unlock audio on real user gestures
+  const a = el.dataset.action;
+  const d = el.dataset;
+  if (state.modal === 'exmenu' && a !== 'ex-menu') closeModal();
+
+  switch (a) {
+    // ----- navigation
+    case 'tab':
+      if (d.sub) state.library.sub = d.sub;
+      switchTab(d.tab);
+      break;
+    case 'modal-close': closeModal(); break;
+    case 'confirm-yes': {
+      const fn = state.confirmFn;
+      closeModal();
+      if (fn) await fn();
+      break;
+    }
+
+    // ----- workout lifecycle
+    case 'start-empty': startEmpty(); break;
+    case 'start-day': startProgramDay(d.program, d.day); break;
+    case 'repeat-workout': repeatWorkout(d.id); break;
+    case 'finish-workout': finishWorkout(); break;
+    case 'discard-workout': discardWorkout(); break;
+    case 'add-exercise': openPicker('add'); break;
+
+    // ----- sets
+    case 'set-edit': {
+      if (state.hold && state.hold.setId !== d.set) stopHold(false);
+      state.editing = { uid: d.uid, setId: d.set };
+      renderView('workout');
+      renderEditor();
+      break;
+    }
+    case 'set-type': {
+      const { set } = findSet(d.uid, d.set);
+      if (set) { set.type = SET_CYCLE[set.type] || 'N'; afterDraftChange(); }
+      break;
+    }
+    case 'set-done': {
+      const { we, set } = findSet(d.uid, d.set);
+      if (!set) break;
+      if (set.completed) { set.completed = false; persistDraft(); } else completeSet(we, set);
+      afterDraftChange();
+      break;
+    }
+    case 'set-copy': {
+      const { we, set } = findSet(d.uid, d.set);
+      if (!set) break;
+      const prevSet = prevSetFor(we, set);
+      if (prevSet) {
+        const ex = getEx(we.exerciseId);
+        set.inputMode = state.settings.dumbbellInputMode;
+        set.weight = carryWeight(prevSet, ex);
+        set.reps = prevSet.reps;
+        afterDraftChange();
+      }
+      break;
+    }
+    case 'set-add': {
+      const entry = state.draft.exercises.find((x) => x.uid === d.uid);
+      if (!entry) break;
+      const ex = getEx(entry.exerciseId);
+      const last = entry.sets[entry.sets.length - 1];
+      const s = newSet(ex, last ? { weight: calc.weightInMode(last, state.settings.dumbbellInputMode), reps: last.reps } : { reps: 10 });
+      entry.sets.push(s);
+      state.editing = { uid: entry.uid, setId: s.id };
+      afterDraftChange();
+      break;
+    }
+    case 'set-delete': {
+      const entry = state.draft.exercises.find((x) => x.uid === d.uid);
+      if (!entry) break;
+      entry.sets = entry.sets.filter((s) => s.id !== d.set);
+      state.editing = null;
+      afterDraftChange();
+      break;
+    }
+    case 'set-commit': stopHold(false); commitEditing(); break;
+    case 'editor-close': stopHold(false); state.editing = null; afterDraftChange(); break;
+    case 'hold-preset': {
+      const { set } = currentEditing();
+      if (set) { set.reps = Number(d.value); afterDraftChange(); }
+      break;
+    }
+    case 'hold-start': startHold(); break;
+    case 'hold-stop': stopHold(true); break;
+    case 'ex-menu': openModal(ui.modalExerciseMenu(ctx(), d.uid), 'exmenu'); break;
+    case 'warmup': addWarmup(d.uid); break;
+    case 'note-edit': startNoteEdit(d.uid, d.ex); break;
+    case 'note-save': await saveNote(d.ex); break;
+    case 'note-cancel': state.noteEdit = null; state.noteDraft = ''; renderView('workout'); break;
+    case 'ss-link': linkSuperset(d.uid); break;
+    case 'ss-unlink': unlinkSuperset(d.uid); break;
+    case 'step': {
+      const { set } = currentEditing();
+      if (!set) break;
+      const delta = Number(d.delta) || 0;
+      if (d.field === 'weight') {
+        const cur = calc.toDisplay(set.weight || 0, state.settings.units);
+        set.weight = Math.max(0, calc.fromDisplay(calc.round(cur + delta, 2), state.settings.units));
+        set.inputMode = set.inputMode || state.settings.dumbbellInputMode;
+      } else {
+        set.reps = Math.max(0, Math.min(3600, (Number(set.reps) || 0) + delta));
+      }
+      afterDraftChange();
+      break;
+    }
+    case 'input-mode': setDumbbellMode(d.value); afterDraftChange(); break;
+
+    // ----- exercises in workout
+    case 'ex-up': case 'ex-down': {
+      const i = state.draft.exercises.findIndex((x) => x.uid === d.uid);
+      moveItem(state.draft.exercises, i, a === 'ex-up' ? -1 : 1);
+      afterDraftChange();
+      break;
+    }
+    case 'ex-remove': {
+      const entry = state.draft.exercises.find((x) => x.uid === d.uid);
+      const doRemove = () => {
+        state.draft.exercises = state.draft.exercises.filter((x) => x.uid !== d.uid);
+        if (state.editing && state.editing.uid === d.uid) state.editing = null;
+        afterDraftChange();
+      };
+      if (entry && entry.sets.some((s) => s.completed)) {
+        confirmModal({ title: 'Прибрати вправу', text: 'У вправі є виконані підходи. Прибрати її з тренування?', confirmLabel: 'Прибрати', danger: true }, doRemove);
+      } else doRemove();
+      break;
+    }
+    case 'ex-replace': {
+      const entry = state.draft.exercises.find((x) => x.uid === d.uid);
+      const ex = entry && getEx(entry.exerciseId);
+      openPicker('replace', { uid: d.uid, suggestions: ex ? replaceSuggestions(ex) : [], equip: 'all' });
+      break;
+    }
+    case 'plates': openPlates(d.uid); break;
+    case 'plate-step': {
+      const cur = calc.toDisplay(state.plate.targetKg, state.settings.units);
+      updatePlates(calc.fromDisplay(cur + Number(d.delta), state.settings.units), true);
+      break;
+    }
+    case 'plates-apply': applyPlates(); break;
+
+    // ----- pickers & technique
+    case 'pick-equip': state.picker.equip = d.value; qsa('#modal [data-action="pick-equip"]').forEach((b) => b.classList.toggle('active', b.dataset.value === d.value)); refreshPickResults(); break;
+    case 'pick': await handlePick(d.ex); break;
+    case 'tech': { const ex = getEx(d.ex); if (ex) openTechnique(ex); break; }
+    case 'phase':
+      state.phaseMode = d.value;
+      qsa('#modal [data-action="phase"]').forEach((b) => b.classList.toggle('active', b.dataset.value === d.value));
+      startPhaseLoop();
+      break;
+    case 'tech-add': { const ex = getEx(d.ex); closeModal(); if (ex) addExerciseToDraft(ex); break; }
+    case 'fav': {
+      const on = !state.favorites.has(d.ex);
+      await storage.setFavorite(d.ex, on);
+      await refreshData();
+      if (state.modal === 'tech' && state.techEx) {
+        const btn = qs(`#modal [data-action="fav"][data-ex="${CSS.escape(d.ex)}"]`);
+        if (btn) btn.textContent = on ? '★ В обраному' : '☆ В обране';
+      }
+      if (state.tab === 'library') {
+        const box = qs('[data-role="lib-results"]');
+        if (box) box.innerHTML = ui.renderLibraryResults(ctx());
+      }
+      toast(on ? 'Додано в обране' : 'Прибрано з обраного', 1500);
+      break;
+    }
+
+    // ----- calendar
+    case 'cal-prev': case 'cal-next': {
+      const c = state.calendar;
+      const m = c.month + (a === 'cal-next' ? 1 : -1);
+      c.year += Math.floor(m / 12);
+      c.month = ((m % 12) + 12) % 12;
+      renderView('calendar');
+      break;
+    }
+    case 'cal-day': state.calendar.selected = state.calendar.selected === d.date ? null : d.date; renderView('calendar'); break;
+    case 'delete-workout':
+      confirmModal({ title: 'Видалити тренування', text: 'Тренування буде видалено з історії. Продовжити?', confirmLabel: 'Видалити', danger: true }, async () => {
+        await storage.softDelete('workouts', d.id);
+        await refreshData();
+        renderView('calendar');
+        toast('Тренування видалено');
+      });
+      break;
+
+    // ----- library
+    case 'lib-sub': state.library.sub = d.value; state.builder = null; renderView('library'); break;
+    case 'lib-equip': state.library.equip = d.value; renderView('library'); break;
+    case 'lib-group': state.library.group = d.value; renderView('library'); break;
+    case 'custom-new':
+      state.cx = { name: '', equipment: 'dumbbells', group: 'chest', primary: [], dumbbellMode: 'pair', compound: false, perSide: false, time: false, steps: '' };
+      openModal(ui.modalCustomExercise(ctx()), 'cx');
+      break;
+    case 'cx-set': state.cx[d.key] = d.value; openModal(ui.modalCustomExercise(ctx()), 'cx'); break;
+    case 'cx-muscle': {
+      const list = state.cx.primary;
+      state.cx.primary = list.includes(d.value) ? list.filter((m) => m !== d.value) : list.concat(d.value).slice(0, 4);
+      el.classList.toggle('active', state.cx.primary.includes(d.value));
+      el.setAttribute('aria-pressed', String(state.cx.primary.includes(d.value)));
+      break;
+    }
+    case 'cx-save': await saveCustomExercise(); break;
+    case 'custom-delete':
+      confirmModal({ title: 'Видалити вправу', text: 'Власну вправу буде прибрано з бібліотеки. Історія тренувань збережеться.', confirmLabel: 'Видалити', danger: true }, async () => {
+        await storage.softDelete('customExercises', d.ex);
+        await refreshData();
+        renderView('library');
+      });
+      break;
+
+    // ----- programs
+    case 'prog-activate': saveSettings({ activeProgramId: d.id }); renderView('library'); toast('Програму зроблено активною'); break;
+    case 'prog-dup': {
+      const p = allPrograms().find((x) => x.id === d.id);
+      if (p) { state.builder = cloneProgram(p, `${p.name} (копія)`.slice(0, 80)); renderView('library'); window.scrollTo(0, 0); }
+      break;
+    }
+    case 'prog-edit': {
+      const p = state.customPrograms.find((x) => x.id === d.id);
+      if (p) { state.builder = JSON.parse(JSON.stringify(p)); renderView('library'); window.scrollTo(0, 0); }
+      break;
+    }
+    case 'prog-delete':
+      confirmModal({ title: 'Видалити програму', text: 'Програму буде видалено. Продовжити?', confirmLabel: 'Видалити', danger: true }, async () => {
+        await storage.softDelete('programs', d.id);
+        if (state.settings.activeProgramId === d.id) saveSettings({ activeProgramId: PROGRAM_TEMPLATES[0].id });
+        await refreshData();
+        renderView('library');
+      });
+      break;
+    case 'prog-new':
+      state.builder = { id: `p-${uid()}`, name: 'Моя програма', description: '', days: [{ id: uid(), name: 'День 1', exercises: [] }] };
+      renderView('library');
+      window.scrollTo(0, 0);
+      break;
+    case 'b-day-add': state.builder.days.push({ id: uid(), name: `День ${state.builder.days.length + 1}`, exercises: [] }); renderView('library'); break;
+    case 'b-day-del': state.builder.days.splice(Number(d.day), 1); renderView('library'); break;
+    case 'b-day-up': case 'b-day-down': moveItem(state.builder.days, Number(d.day), a === 'b-day-up' ? -1 : 1); renderView('library'); break;
+    case 'b-ex-add': openPicker('builder', { day: Number(d.day) }); break;
+    case 'b-ex-del': state.builder.days[Number(d.day)].exercises.splice(Number(d.idx), 1); renderView('library'); break;
+    case 'b-ex-up': case 'b-ex-down': moveItem(state.builder.days[Number(d.day)].exercises, Number(d.idx), a === 'b-ex-up' ? -1 : 1); renderView('library'); break;
+    case 'b-cancel': state.builder = null; renderView('library'); break;
+    case 'b-save': await saveBuilder(); break;
+
+    // ----- progress
+    case 'muscle':
+      state.progress.muscle = state.progress.muscle === d.muscle ? null : d.muscle;
+      renderView('progress');
+      if (state.progress.muscle) {
+        qsa(`#${VIEW_IDS.progress} [data-muscle="${CSS.escape(state.progress.muscle)}"]`).forEach((p) => p.classList.add('selected'));
+        toast(MUSCLES[state.progress.muscle], 1200);
+      }
+      break;
+    case 'chart-point': state.progress.point = Number(d.idx); renderView('progress'); break;
+    case 'meas-save': await saveMeasurement(); break;
+    case 'meas-del':
+      await storage.softDelete('measurements', d.id);
+      await refreshData();
+      renderView('progress');
+      break;
+
+    // ----- profile & settings
+    case 'set': {
+      const value = d.key === 'barbellKg' || d.key === 'dumbbellStepKg' ? Number(d.value) : d.value;
+      if (d.key === 'dumbbellInputMode') setDumbbellMode(value);
+      else saveSettings({ [d.key]: value });
+      renderView('profile');
+      break;
+    }
+    case 'set-step': saveSettings({ [d.key]: state.settings[d.key] + Number(d.delta) }); renderView('profile'); break;
+    case 'plate-inv': {
+      const plates = { ...state.settings.plates };
+      plates[d.plate] = Math.max(0, Math.min(20, (plates[d.plate] || 0) + Number(d.delta)));
+      saveSettings({ plates });
+      renderView('profile');
+      break;
+    }
+    case 'sched': {
+      const day = Number(d.value);
+      const s = state.settings.schedule;
+      saveSettings({ schedule: s.includes(day) ? s.filter((x) => x !== day) : s.concat(day) });
+      renderView('profile');
+      break;
+    }
+    case 'export': await doExport(); break;
+    case 'import': byId('file-import').click(); break;
+    case 'import-apply': await applyImport(d.mode); break;
+    case 'server-push': await serverPush(); break;
+    case 'server-pull': await serverPull(); break;
+
+    // ----- rest timer
+    case 'timer-minus': adjustRest(-15); break;
+    case 'timer-plus': adjustRest(15); break;
+    case 'timer-skip': stopRest(); break;
+    default: break;
+  }
+}
+
+function onInput(e) {
+  const el = e.target;
+  const key = el.dataset && el.dataset.input;
+  if (!key) return;
+  switch (key) {
+    case 'weight': case 'reps': {
+      const { we, set } = currentEditing();
+      if (!set) return;
+      const raw = el.value.replace(',', '.');
+      const v = Number(raw);
+      if (raw === '' || !Number.isFinite(v)) return;
+      if (key === 'weight') set.weight = Math.max(0, Math.min(1000, calc.fromDisplay(v, state.settings.units)));
+      else set.reps = Math.max(0, Math.min(3600, Math.round(v)));
+      persistDraft();
+      renderView('workout');
+      const hint = qs('#set-editor [data-role="se-hint"]');
+      if (hint) hint.textContent = calc.dumbbellHint(set, getEx(we.exerciseId), state.settings.units);
+      const startBtn = qs('#set-editor [data-action="hold-start"]');
+      if (startBtn) startBtn.textContent = `▶ Старт · ${calc.fmtClock(set.reps)}`;
+      break;
+    }
+    case 'lib-search': {
+      state.library.query = el.value.slice(0, 60);
+      const box = qs('[data-role="lib-results"]');
+      if (box) box.innerHTML = ui.renderLibraryResults(ctx());
+      break;
+    }
+    case 'pick-search': state.picker.query = el.value.slice(0, 60); refreshPickResults(); break;
+    case 'plate-target': {
+      const v = Number(el.value.replace(',', '.'));
+      if (Number.isFinite(v)) updatePlates(calc.fromDisplay(v, state.settings.units), false);
+      break;
+    }
+    case 'b-name': state.builder.name = el.value.slice(0, 80); break;
+    case 'b-desc': state.builder.description = el.value.slice(0, 300); break;
+    case 'b-day-name': state.builder.days[Number(el.dataset.day)].name = el.value.slice(0, 60); break;
+    case 'b-ex-num': {
+      const x = state.builder.days[Number(el.dataset.day)].exercises[Number(el.dataset.idx)];
+      if (x) x[el.dataset.field] = el.value;
+      break;
+    }
+    case 'note-text': state.noteDraft = el.value.slice(0, 300); break;
+    case 'cx-name': state.cx.name = el.value.slice(0, 100); break;
+    case 'cx-steps': state.cx.steps = el.value.slice(0, 1200); break;
+    default: break;
+  }
+}
+
+function onChange(e) {
+  const el = e.target;
+  if (el.id === 'file-import') {
+    onImportFile(el.files && el.files[0]).catch((err) => toast(err.message, 4000));
+    el.value = '';
+    return;
+  }
+  const key = el.dataset && el.dataset.change;
+  if (!key) return;
+  switch (key) {
+    case 'set-bool':
+      saveSettings({ [el.dataset.key]: el.checked });
+      if (el.dataset.key === 'wakeLock') { if (el.checked) requestWakeLock(); else releaseWakeLock(); }
+      break;
+    case 'token': saveSettings({ serverToken: el.value }); break;
+    case 'progress-ex': state.progress.exerciseId = el.value; state.progress.point = null; renderView('progress'); break;
+    case 'cx-group': state.cx.group = el.value; break;
+    case 'cx-bool': state.cx[el.dataset.key] = el.checked; break;
+    default: break;
+  }
+}
+
+function onKeyDown(e) {
+  if (e.key === 'Escape') {
+    if (state.modal) closeModal();
+    else if (state.editing) { state.editing = null; afterDraftChange(); }
+  }
+  if (e.key === 'Enter' && e.target.closest && e.target.closest('#set-editor') && e.target.matches('input')) {
+    e.preventDefault();
+    e.target.blur();
+    commitEditing();
+  }
+}
+
+// ======================================================= service worker
+
+function registerServiceWorker() {
+  if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloaded) return;
+    if (state.draft) { toast('Доступне оновлення — застосується після перезапуску', 4000); return; }
+    reloaded = true;
+    window.location.reload();
+  });
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
+
+// ================================================================ boot
+
+async function boot() {
+  state.settings = storage.loadSettings();
+  applyTheme();
+  const now = new Date();
+  state.calendar = { year: now.getFullYear(), month: now.getMonth(), selected: null };
+  try {
+    await storage.openDB();
+    await refreshData();
+    state.lastExport = await storage.getMeta('lastExport');
+  } catch (err) {
+    toast(`Не вдалося відкрити базу даних: ${err.message}`, 8000);
+    state.exMap = new Map(EXERCISES.map((e) => [e.id, e]));
+    state.allExercises = EXERCISES.slice();
+  }
+  state.draft = storage.loadDraft();
+  if (state.draft) {
+    state.prSet = calc.detectPRs(state.draft, state.workouts, getEx);
+    requestWakeLock();
+  }
+
+  document.addEventListener('click', (e) => { onClick(e).catch((err) => toast(err.message, 4000)); });
+  document.addEventListener('input', onInput);
+  document.addEventListener('change', onChange);
+  document.addEventListener('keydown', onKeyDown);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') { requestWakeLock(); tickRest(); tickHold(); }
+  });
+  window.addEventListener('online', updateNetStatus);
+  window.addEventListener('offline', updateNetStatus);
+
+  render();
+  updateNetStatus();
+  setInterval(tickElapsed, 1000);
+  registerServiceWorker();
+  storage.requestPersistence();
+  storage.serverAvailable().then((ok) => {
+    state.serverAvailable = ok;
+    updateNetStatus();
+    if (state.tab === 'profile') renderView('profile');
+  });
+}
+
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  boot();
+}

@@ -1,0 +1,886 @@
+// FitTrack — automated tests (node:test + node:assert/strict)
+// Run: npm test
+
+import { test, describe, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+
+import { createApp, resolveStatic, atomicWriteJSON, CSP } from '../server.js';
+import * as calc from '../public/js/calc.js';
+import * as schema from '../public/js/schema.js';
+import { EXERCISES, PROGRAM_TEMPLATES, MUSCLE_IDS, getBuiltinExercise } from '../public/js/data.js';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const PUBLIC = path.join(ROOT, 'public');
+const getEx = (id) => getBuiltinExercise(id);
+
+// ---------------------------------------------------------------- helpers
+
+function rawRequest(port, { method = 'GET', path: p = '/', headers = {}, body = null } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method, path: p, headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('error', reject);
+    if (body !== null) req.write(body);
+    req.end();
+  });
+}
+
+function makeSet(over = {}) {
+  return { id: schema.uid(), type: 'N', weight: 20, reps: 10, completed: true, inputMode: 'single', dumbbellMode: null, ...over };
+}
+
+function makeWorkout(date, exercises, over = {}) {
+  return {
+    id: schema.uid(), date, name: 'Тест', startedAt: `${date}T10:00:00.000Z`, finishedAt: `${date}T11:00:00.000Z`,
+    programId: null, dayId: null, notes: '', exercises, updatedAt: `${date}T11:00:00.000Z`, deletedAt: null, ...over,
+  };
+}
+
+function validBackup() {
+  const w = makeWorkout('2026-11-20', [{ uid: 'u1', exerciseId: 'db-bench-flat', sets: [makeSet({ dumbbellMode: 'pair', weight: 15 })] }]);
+  return schema.buildBackup({ workouts: [w], measurements: [], customExercises: [], programs: [], favorites: [] }, schema.DEFAULT_SETTINGS);
+}
+
+// ======================================================= HTTP server
+
+describe('HTTP server', () => {
+  let server;
+  let port;
+  let tmpDir;
+
+  before(async () => {
+    tmpDir = fs.mkdtempSync(path.join(ROOT, '.test-tmp-'));
+    server = createApp({ publicDir: PUBLIC, dataDir: tmpDir, maxBackupMB: 0.01 });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    port = server.address().port;
+  });
+
+  after(async () => {
+    await new Promise((r) => server.close(r));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  test('serves index.html with correct MIME type and security headers', async () => {
+    const res = await rawRequest(port, { path: '/' });
+    assert.equal(res.status, 200);
+    assert.match(res.headers['content-type'], /^text\/html/);
+    assert.equal(res.headers['content-security-policy'], CSP);
+    assert.equal(res.headers['x-content-type-options'], 'nosniff');
+    assert.equal(res.headers['x-frame-options'], 'DENY');
+    assert.match(res.body, /<html lang="uk"/);
+  });
+
+  test('serves ES modules, manifest and service worker with proper MIME types', async () => {
+    const js = await rawRequest(port, { path: '/js/calc.js' });
+    assert.equal(js.status, 200);
+    assert.match(js.headers['content-type'], /^text\/javascript/);
+    const mf = await rawRequest(port, { path: '/manifest.webmanifest' });
+    assert.equal(mf.status, 200);
+    assert.match(mf.headers['content-type'], /^application\/manifest\+json/);
+    const sw = await rawRequest(port, { path: '/sw.js' });
+    assert.equal(sw.status, 200);
+    const png = await rawRequest(port, { path: '/icons/icon-192.png' });
+    assert.equal(png.headers['content-type'], 'image/png');
+  });
+
+  test('supports ETag revalidation (304)', async () => {
+    const first = await rawRequest(port, { path: '/styles.css' });
+    const second = await rawRequest(port, { path: '/styles.css', headers: { 'If-None-Match': first.headers.etag } });
+    assert.equal(second.status, 304);
+  });
+
+  test('blocks path traversal attempts', async () => {
+    const attempts = [
+      '/../server.js',
+      '/..%2fserver.js',
+      '/%2e%2e/%2e%2e/package.json',
+      '/js/..%5c..%5cserver.js',
+      '/%2e%2e%2f%2e%2e%2fetc%2fpasswd',
+      '/.env',
+      '/js/%00calc.js',
+    ];
+    for (const p of attempts) {
+      const res = await rawRequest(port, { path: p });
+      assert.ok([400, 403, 404].includes(res.status), `${p} → ${res.status}`);
+      assert.doesNotMatch(res.body, /createApp|"name": "fittrack"|root:/, `${p} leaked content`);
+    }
+  });
+
+  test('returns 404 for missing files and 405 for unsupported methods', async () => {
+    assert.equal((await rawRequest(port, { path: '/nope.js' })).status, 404);
+    assert.equal((await rawRequest(port, { method: 'DELETE', path: '/index.html' })).status, 405);
+  });
+
+  test('health endpoint reports availability', async () => {
+    const res = await rawRequest(port, { path: '/api/health' });
+    assert.equal(res.status, 200);
+    assert.equal(JSON.parse(res.body).ok, true);
+  });
+
+  test('backup API: GET before any backup returns 404', async () => {
+    const res = await rawRequest(port, { path: '/api/backup' });
+    assert.equal(res.status, 404);
+  });
+
+  test('backup API: POST stores a valid backup and GET returns it', async () => {
+    const body = JSON.stringify(validBackup());
+    const post = await rawRequest(port, { method: 'POST', path: '/api/backup', headers: { 'Content-Type': 'application/json' }, body });
+    assert.equal(post.status, 200, post.body);
+    assert.equal(JSON.parse(post.body).counts.workouts, 1);
+    const get = await rawRequest(port, { path: '/api/backup' });
+    assert.equal(get.status, 200);
+    const stored = JSON.parse(get.body);
+    assert.equal(stored.app, 'FitTrack');
+    assert.equal(stored.data.workouts.length, 1);
+    assert.ok(fs.existsSync(path.join(tmpDir, 'backup.json')));
+  });
+
+  test('backup API rejects wrong content type, invalid JSON, invalid schema and oversize bodies', async () => {
+    const r415 = await rawRequest(port, { method: 'POST', path: '/api/backup', headers: { 'Content-Type': 'text/plain' }, body: '{}' });
+    assert.equal(r415.status, 415);
+    const r400 = await rawRequest(port, { method: 'POST', path: '/api/backup', headers: { 'Content-Type': 'application/json' }, body: '{not json' });
+    assert.equal(r400.status, 400);
+    const r422 = await rawRequest(port, { method: 'POST', path: '/api/backup', headers: { 'Content-Type': 'application/json' }, body: '{"app":"Other"}' });
+    assert.equal(r422.status, 422);
+    const big = JSON.stringify({ ...validBackup(), padding: 'x'.repeat(20000) });
+    const r413 = await rawRequest(port, { method: 'POST', path: '/api/backup', headers: { 'Content-Type': 'application/json' }, body: big });
+    assert.equal(r413.status, 413);
+  });
+
+  test('backup API strips prototype-pollution payloads', async () => {
+    const b = validBackup();
+    const text = JSON.stringify(b).replace('"app":"FitTrack"', '"__proto__":{"polluted":true},"app":"FitTrack"');
+    const res = await rawRequest(port, { method: 'POST', path: '/api/backup', headers: { 'Content-Type': 'application/json' }, body: text });
+    assert.equal(res.status, 200);
+    assert.equal(({}).polluted, undefined);
+    const stored = fs.readFileSync(path.join(tmpDir, 'backup.json'), 'utf8');
+    assert.doesNotMatch(stored, /polluted/);
+  });
+});
+
+describe('Backup API authorisation', () => {
+  test('requires a bearer token when BACKUP_TOKEN is configured', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(ROOT, '.test-tmp-'));
+    const server = createApp({ publicDir: PUBLIC, dataDir: tmpDir, token: 'secret-token-123' });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const { port } = server.address();
+    try {
+      assert.equal((await rawRequest(port, { path: '/api/backup' })).status, 401);
+      assert.equal((await rawRequest(port, { path: '/api/backup', headers: { Authorization: 'Bearer wrong' } })).status, 401);
+      assert.equal((await rawRequest(port, { path: '/api/backup', headers: { Authorization: 'Bearer secret-token-123' } })).status, 404);
+    } finally {
+      await new Promise((r) => server.close(r));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Static path resolver', () => {
+  test('keeps resolved paths inside the public root', () => {
+    assert.ok(resolveStatic(PUBLIC, '/js/app.js').file.startsWith(PUBLIC));
+    assert.equal(resolveStatic(PUBLIC, '/').file, path.join(PUBLIC, 'index.html'));
+    assert.equal(resolveStatic(PUBLIC, '/../x').status, 403);
+    assert.equal(resolveStatic(PUBLIC, '/%E0%A4%A').status, 400);
+    assert.equal(resolveStatic(PUBLIC, 'relative').status, 400);
+    assert.equal(resolveStatic(PUBLIC, '/C:/Windows/win.ini').status, 403);
+  });
+});
+
+describe('Atomic write', () => {
+  test('writes JSON, keeps previous copy and leaves no temp files', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(ROOT, '.test-tmp-'));
+    const file = path.join(tmpDir, 'backup.json');
+    try {
+      await atomicWriteJSON(file, { v: 1 });
+      await atomicWriteJSON(file, { v: 2 });
+      assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { v: 2 });
+      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(tmpDir, 'backup.prev.json'), 'utf8')), { v: 1 });
+      assert.equal(fs.readdirSync(tmpDir).filter((f) => f.includes('.tmp-')).length, 0);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+// =========================================================== calc.js
+
+describe('Dumbbell-aware weight & tonnage', () => {
+  test('pair exercise with single-dumbbell input doubles the weight', () => {
+    assert.equal(calc.effectiveWeight({ weight: 15, inputMode: 'single', dumbbellMode: 'pair' }), 30);
+  });
+  test('pair exercise with total input keeps the weight', () => {
+    assert.equal(calc.effectiveWeight({ weight: 30, inputMode: 'total', dumbbellMode: 'pair' }), 30);
+  });
+  test('single-dumbbell, barbell and machine exercises are not doubled', () => {
+    assert.equal(calc.effectiveWeight({ weight: 24, inputMode: 'single', dumbbellMode: 'single' }), 24);
+    assert.equal(calc.effectiveWeight({ weight: 100, inputMode: 'single', dumbbellMode: null }), 100);
+  });
+  test('weightInMode converts between per-dumbbell and total representation', () => {
+    const s = { weight: 15, inputMode: 'single', dumbbellMode: 'pair' };
+    assert.equal(calc.weightInMode(s, 'total'), 30);
+    assert.equal(calc.weightInMode({ ...s, weight: 30, inputMode: 'total' }, 'single'), 15);
+    assert.equal(calc.weightInMode({ weight: 24, inputMode: 'single', dumbbellMode: 'single' }, 'total'), 24);
+  });
+  test('UI hint shows the combined weight', () => {
+    const ex = getEx('db-bench-flat');
+    assert.equal(calc.dumbbellHint({ weight: 15, inputMode: 'single', dumbbellMode: 'pair' }, ex, 'kg'), '= 30 кг разом');
+    assert.equal(calc.dumbbellHint({ weight: 30, inputMode: 'total', dumbbellMode: 'pair' }, ex, 'kg'), '= 15 кг кожна');
+  });
+  test('warm-up and incomplete sets are excluded from tonnage', () => {
+    const ex = getEx('db-bench-flat');
+    assert.equal(calc.setTonnage(makeSet({ type: 'W', dumbbellMode: 'pair', weight: 10 }), ex), 0);
+    assert.equal(calc.setTonnage(makeSet({ completed: false, dumbbellMode: 'pair' }), ex), 0);
+    assert.equal(calc.setTonnage(makeSet({ type: 'D', dumbbellMode: 'pair', weight: 15, reps: 10 }), ex), 300);
+    assert.equal(calc.setTonnage(makeSet({ type: 'F', dumbbellMode: 'pair', weight: 10, reps: 12 }), ex), 240);
+  });
+  test('per-side exercises count both sides in tonnage', () => {
+    const ex = getEx('db-row-one');
+    assert.equal(ex.perSide, true);
+    assert.equal(calc.setTonnage(makeSet({ weight: 30, reps: 10, dumbbellMode: 'single' }), ex), 600);
+  });
+  test('time-based exercises add no tonnage', () => {
+    assert.equal(calc.setTonnage(makeSet({ weight: 30, reps: 40, dumbbellMode: 'single' }), getEx('db-carry')), 0);
+  });
+  test('workout tonnage sums all completed working sets', () => {
+    const w = makeWorkout('2026-11-01', [
+      { uid: 'a', exerciseId: 'db-bench-flat', sets: [makeSet({ type: 'W', weight: 8, dumbbellMode: 'pair' }), makeSet({ weight: 15, reps: 10, dumbbellMode: 'pair' }), makeSet({ weight: 15, reps: 8, dumbbellMode: 'pair' })] },
+      { uid: 'b', exerciseId: 'bb-squat', sets: [makeSet({ weight: 100, reps: 5 })] },
+    ]);
+    assert.equal(calc.workoutTonnage(w, getEx), 300 + 240 + 500);
+    const stats = calc.workoutStats(w, getEx);
+    assert.equal(stats.sets, 3);
+    assert.equal(stats.minutes, 60);
+  });
+});
+
+describe('Estimated 1RM (Epley)', () => {
+  test('returns the weight itself for a single rep', () => {
+    assert.equal(calc.epley1RM(100, 1), 100);
+  });
+  test('applies weight × (1 + reps / 30) for reps > 1', () => {
+    assert.equal(calc.round(calc.epley1RM(100, 10), 4), calc.round(100 * (1 + 10 / 30), 4));
+    assert.equal(calc.epley1RM(30, 30), 60);
+  });
+  test('returns 0 for zero weight or zero reps', () => {
+    assert.equal(calc.epley1RM(0, 10), 0);
+    assert.equal(calc.epley1RM(50, 0), 0);
+  });
+  test('uses effective dumbbell weight (pair) and one dumbbell (single)', () => {
+    const pair = calc.setMetrics(makeSet({ weight: 15, reps: 10, dumbbellMode: 'pair' }), getEx('db-bench-flat'));
+    assert.equal(calc.round(pair.e1rm, 2), 40);
+    const single = calc.setMetrics(makeSet({ weight: 30, reps: 10, dumbbellMode: 'single' }), getEx('db-row-one'));
+    assert.equal(calc.round(single.e1rm, 2), 40);
+  });
+});
+
+describe('Personal records', () => {
+  const ex = 'db-bench-flat';
+  const pairSet = (weight, reps, over = {}) => makeSet({ weight, reps, dumbbellMode: 'pair', ...over });
+  const hist = [makeWorkout('2026-11-01', [{ uid: 'h', exerciseId: ex, sets: [pairSet(15, 10), pairSet(16, 6)] }])];
+
+  test('flags a set that beats max weight', () => {
+    const s = pairSet(18, 3);
+    const w = makeWorkout('2026-11-05', [{ uid: 'w', exerciseId: ex, sets: [s] }]);
+    assert.ok(calc.detectPRs(w, hist, getEx).has(s.id));
+  });
+  test('flags a set that beats max volume only', () => {
+    const s = pairSet(15, 12);
+    const w = makeWorkout('2026-11-05', [{ uid: 'w', exerciseId: ex, sets: [s] }]);
+    assert.ok(calc.detectPRs(w, hist, getEx).has(s.id));
+  });
+  test('does not flag equal or weaker sets, warm-ups or incomplete sets', () => {
+    const weak = pairSet(14, 8);
+    const warm = pairSet(30, 10, { type: 'W' });
+    const undone = pairSet(30, 10, { completed: false });
+    const w = makeWorkout('2026-11-05', [{ uid: 'w', exerciseId: ex, sets: [weak, warm, undone] }]);
+    assert.equal(calc.detectPRs(w, hist, getEx).size, 0);
+  });
+  test('the very first set of an exercise is not a PR, but a better later set is', () => {
+    const a = pairSet(10, 10);
+    const b = pairSet(12, 10);
+    const w = makeWorkout('2026-11-05', [{ uid: 'w', exerciseId: 'db-fly-flat', sets: [a, b] }]);
+    const prs = calc.detectPRs(w, [], getEx);
+    assert.equal(prs.has(a.id), false);
+    assert.equal(prs.has(b.id), true);
+  });
+  test('later workouts are not used as history', () => {
+    const s = pairSet(18, 3);
+    const w = makeWorkout('2026-10-01', [{ uid: 'w', exerciseId: ex, sets: [s] }]);
+    assert.equal(calc.detectPRs(w, hist, getEx).size, 0);
+  });
+  test('hall of fame lists best weight and e1RM per exercise', () => {
+    const recs = calc.personalRecords(hist, getEx);
+    assert.equal(recs.length, 1);
+    assert.equal(recs[0].weight, 32);
+    assert.equal(calc.round(recs[0].e1rm, 2), 40);
+  });
+});
+
+describe('Muscle heatmap load', () => {
+  test('primary muscles get +1 and secondary +0.5 per completed working set within 7 days', () => {
+    const w = makeWorkout('2026-11-28', [{ uid: 'a', exerciseId: 'db-bench-flat', sets: [makeSet({ dumbbellMode: 'pair' }), makeSet({ dumbbellMode: 'pair' }), makeSet({ type: 'W', dumbbellMode: 'pair' })] }]);
+    const old = makeWorkout('2026-11-01', [{ uid: 'b', exerciseId: 'db-bench-flat', sets: [makeSet({ dumbbellMode: 'pair' })] }]);
+    const load = calc.muscleLoad([w, old], getEx, '2026-12-01');
+    assert.equal(load.chestUpper.sets, 2);
+    assert.equal(load.triceps.sets, 1);
+    assert.equal(load.deltFront.sets, 1);
+    assert.equal(load.lats, undefined);
+  });
+  test('maps set counts onto the four-step colour scale', () => {
+    assert.equal(calc.heatColor(0), '#2a2f3a');
+    assert.equal(calc.heatColor(1), 'rgba(255, 59, 48, 0.3)');
+    assert.equal(calc.heatColor(5.5), 'rgba(255, 59, 48, 0.3)');
+    assert.equal(calc.heatColor(6), 'rgba(255, 59, 48, 0.65)');
+    assert.equal(calc.heatColor(11.5), 'rgba(255, 59, 48, 0.65)');
+    assert.equal(calc.heatColor(12), '#ff3b30');
+  });
+});
+
+describe('Plate calculator', () => {
+  const inv = { '25': 4, '20': 2, '15': 2, '10': 2, '5': 2, '2.5': 2, '1.25': 2 };
+  test('loads 100 kg on a 20 kg bar as 25 + 15 per side', () => {
+    const r = calc.calcPlates(100, 20, inv);
+    assert.deepEqual(r.perSide, [25, 15]);
+    assert.equal(r.achievedKg, 100);
+    assert.equal(r.exact, true);
+  });
+  test('handles fractional plates (62.5 kg → 20 + 1.25)', () => {
+    const r = calc.calcPlates(62.5, 20, inv);
+    assert.equal(r.achievedKg, 62.5);
+    assert.equal(r.perSide.reduce((a, b) => a + b, 0), 21.25);
+  });
+  test('respects limited inventory where greedy would fail', () => {
+    // per side 30 kg with plates 25×1, 15×2: greedy takes 25 (+ nothing) = 25; exact is 15+15
+    const r = calc.calcPlates(80, 20, { '25': 1, '15': 2 });
+    assert.deepEqual(r.perSide, [15, 15]);
+    assert.equal(r.exact, true);
+  });
+  test('reports the remainder when the target is unreachable', () => {
+    const r = calc.calcPlates(101, 20, inv);
+    assert.equal(r.achievedKg, 100);
+    assert.equal(r.remainderKg, 1);
+    assert.equal(r.exact, false);
+  });
+  test('returns an empty bar for targets at or below bar weight', () => {
+    const r = calc.calcPlates(20, 20, inv);
+    assert.deepEqual(r.perSide, []);
+    assert.equal(r.exact, true);
+  });
+});
+
+describe('Weekly streak & calendar', () => {
+  const w = (date) => makeWorkout(date, []);
+  const schedule = [1, 3, 5]; // Mon, Wed, Fri
+  test('counts consecutive weeks that hit the weekly target', () => {
+    const list = [
+      w('2026-11-16'), w('2026-11-18'), w('2026-11-20'), // full week
+      w('2026-11-23'), w('2026-11-25'), w('2026-11-27'), // full week
+      w('2026-12-01'), // current week in progress (Tue)
+    ];
+    const s = calc.weeklyStreak(list, schedule, '2026-12-01');
+    assert.equal(s.streak, 2);
+    assert.equal(s.thisWeek, 1);
+    assert.equal(s.target, 3);
+  });
+  test('a missed week breaks the streak', () => {
+    const list = [w('2026-11-09'), w('2026-11-11'), w('2026-11-13'), w('2026-11-23'), w('2026-11-25'), w('2026-11-27')];
+    assert.equal(calc.weeklyStreak(list, schedule, '2026-12-01').streak, 1);
+  });
+  test('the current week counts once the target is reached', () => {
+    const list = [w('2026-11-30'), w('2026-12-02'), w('2026-12-04')];
+    assert.equal(calc.weeklyStreak(list, schedule, '2026-12-05').streak, 1);
+  });
+  test('day status distinguishes done, missed, planned and rest days', () => {
+    const dates = new Set(['2026-11-23']);
+    assert.equal(calc.dayStatus('2026-11-23', dates, schedule, '2026-12-01', '2026-11-23'), 'done');
+    assert.equal(calc.dayStatus('2026-11-25', dates, schedule, '2026-12-01', '2026-11-23'), 'missed');
+    assert.equal(calc.dayStatus('2026-11-24', dates, schedule, '2026-12-01', '2026-11-23'), 'rest');
+    assert.equal(calc.dayStatus('2026-11-20', dates, schedule, '2026-12-01', '2026-11-23'), 'rest');
+    assert.equal(calc.dayStatus('2026-12-02', dates, schedule, '2026-12-01', '2026-11-23'), 'planned');
+  });
+  test('month grid starts on Monday and pads to full weeks', () => {
+    const grid = calc.monthGrid(2026, 11); // December 2026 starts on Tuesday
+    assert.equal(grid[0], null);
+    assert.equal(grid[1], '2026-12-01');
+    assert.equal(grid.length % 7, 0);
+    assert.equal(calc.weekStart('2026-12-06'), '2026-11-30');
+  });
+});
+
+describe('Units & formatting', () => {
+  test('converts kg ↔ lbs', () => {
+    assert.equal(calc.round(calc.toDisplay(100, 'lbs'), 1), 220.5);
+    assert.equal(calc.round(calc.fromDisplay(220.462, 'lbs'), 1), 100);
+    assert.equal(calc.fromDisplay(50, 'kg'), 50);
+  });
+  test('formats numbers with a Ukrainian decimal comma', () => {
+    assert.equal(calc.fmtWeight(22.5, 'kg'), '22,5 кг');
+    assert.equal(calc.fmtClock(125), '2:05');
+  });
+  test('stepper increments: 1 / 2.5 kg for dumbbells, 2.5 / 5 kg for barbell', () => {
+    assert.deepEqual(calc.weightSteps(getEx('db-bench-flat'), 'kg'), [1, 2.5]);
+    assert.deepEqual(calc.weightSteps(getEx('bb-bench'), 'kg'), [2.5, 5]);
+  });
+});
+
+// ========================================================= schema.js
+
+describe('Backup validation', () => {
+  test('accepts a valid backup', () => {
+    const r = schema.sanitizeBackup(validBackup());
+    assert.equal(r.ok, true);
+    assert.equal(r.value.data.workouts.length, 1);
+  });
+  test('rejects foreign files, newer schema versions and malformed sections', () => {
+    assert.equal(schema.sanitizeBackup({ app: 'X', schemaVersion: 1, data: {} }).ok, false);
+    assert.equal(schema.sanitizeBackup({ app: 'FitTrack', schemaVersion: 99, data: {} }).ok, false);
+    assert.equal(schema.sanitizeBackup({ app: 'FitTrack', schemaVersion: 1, data: { workouts: 'nope' } }).ok, false);
+    assert.equal(schema.sanitizeBackup(null).ok, false);
+  });
+  test('drops invalid records, clamps numbers and strips unknown keys', () => {
+    const b = validBackup();
+    b.data.workouts.push({ id: '../../evil', date: '2026-01-01' });
+    b.data.workouts.push({ id: 'ok-2', date: '2026-02-30' });
+    b.data.workouts[0].exercises[0].sets[0].weight = 99999;
+    b.data.workouts[0].hacker = '<script>';
+    const r = schema.sanitizeBackup(b);
+    assert.equal(r.ok, true);
+    assert.equal(r.value.data.workouts.length, 1);
+    assert.equal(r.skipped, 2);
+    assert.equal(r.value.data.workouts[0].exercises[0].sets[0].weight, 1000);
+    assert.equal('hacker' in r.value.data.workouts[0], false);
+  });
+  test('safeParse removes __proto__ / constructor / prototype keys', () => {
+    const parsed = schema.safeParse('{"a":1,"__proto__":{"x":1},"nested":{"constructor":{"prototype":{"y":2}}}}');
+    assert.equal(Object.hasOwn(parsed, '__proto__'), false);
+    assert.equal(Object.hasOwn(parsed.nested, 'constructor'), false);
+    assert.equal(({}).x, undefined);
+  });
+  test('sanitizeSettings fills defaults and rejects bad values', () => {
+    const s = schema.sanitizeSettings({ units: 'stone', restCompound: 99999, schedule: [1, 1, 9, 3], dumbbellInputMode: 'total' });
+    assert.equal(s.units, 'kg');
+    assert.equal(s.restCompound, 900);
+    assert.deepEqual(s.schedule, [1, 3]);
+    assert.equal(s.dumbbellInputMode, 'total');
+    assert.equal(s.plates['20'], 2);
+  });
+});
+
+describe('Conflict resolution (merge)', () => {
+  const rec = (id, updatedAt, extra = {}) => ({ id, updatedAt, deletedAt: null, ...extra });
+  test('keeps the newer version and adds missing records without duplicates', () => {
+    const local = [rec('a', '2026-11-01T00:00:00Z', { v: 'local-old' }), rec('b', '2026-11-05T00:00:00Z', { v: 'local-new' })];
+    const incoming = [rec('a', '2026-11-03T00:00:00Z', { v: 'inc-new' }), rec('b', '2026-11-02T00:00:00Z', { v: 'inc-old' }), rec('c', '2026-11-04T00:00:00Z', { v: 'inc' })];
+    const { records, stats } = schema.mergeRecords(local, incoming);
+    const byId = Object.fromEntries(records.map((r) => [r.id, r.v]));
+    assert.deepEqual(byId, { a: 'inc-new', b: 'local-new', c: 'inc' });
+    assert.equal(records.length, 3);
+    assert.deepEqual(stats, { added: 1, updated: 1, unchanged: 1, deleted: 0 });
+  });
+  test('ties keep the local version', () => {
+    const { records } = schema.mergeRecords([rec('a', '2026-11-01T00:00:00Z', { v: 'L' })], [rec('a', '2026-11-01T00:00:00Z', { v: 'I' })]);
+    assert.equal(records[0].v, 'L');
+  });
+  test('newer tombstones delete, older tombstones do not resurrect or delete', () => {
+    const local = [rec('a', '2026-11-01T00:00:00Z'), rec('b', '2026-11-10T00:00:00Z')];
+    const incoming = [rec('a', '2026-11-02T00:00:00Z', { deletedAt: '2026-11-02T00:00:00Z' }), rec('b', '2026-11-03T00:00:00Z', { deletedAt: '2026-11-03T00:00:00Z' })];
+    const { records, stats } = schema.mergeRecords(local, incoming);
+    const a = records.find((r) => r.id === 'a');
+    const b = records.find((r) => r.id === 'b');
+    assert.ok(a.deletedAt);
+    assert.equal(b.deletedAt, null);
+    assert.equal(stats.deleted, 1);
+  });
+  test('mergeData merges every store and uses exerciseId as the favorites key', () => {
+    const local = { workouts: [rec('w1', '2026-11-01T00:00:00Z')], favorites: [{ exerciseId: 'db-hammer', updatedAt: '2026-11-01T00:00:00Z', deletedAt: null }] };
+    const incoming = { workouts: [rec('w2', '2026-11-02T00:00:00Z')], favorites: [{ exerciseId: 'db-hammer', updatedAt: '2026-11-05T00:00:00Z', deletedAt: '2026-11-05T00:00:00Z' }] };
+    const { data, stats } = schema.mergeData(local, incoming);
+    assert.equal(data.workouts.length, 2);
+    assert.equal(data.favorites.length, 1);
+    assert.ok(data.favorites[0].deletedAt);
+    assert.equal(stats.byStore.workouts.added, 1);
+    assert.deepEqual(schema.countLive(data), { workouts: 2, measurements: 0, customExercises: 0, programs: 0, favorites: 0, notes: 0 });
+  });
+});
+
+// =========================================================== data.js
+
+describe('Exercise database', () => {
+  const dumbbells = EXERCISES.filter((e) => e.equipment === 'dumbbells');
+  const byGroup = (g) => dumbbells.filter((e) => e.group === g).length;
+
+  test('contains 85+ exercises with 55+ dumbbell exercises', () => {
+    assert.ok(EXERCISES.length >= 85, `total ${EXERCISES.length}`);
+    assert.ok(dumbbells.length >= 55, `dumbbells ${dumbbells.length}`);
+    assert.ok(EXERCISES.length - dumbbells.length >= 30);
+  });
+  test('meets the per-group dumbbell quotas', () => {
+    assert.ok(byGroup('chest') >= 8);
+    assert.ok(byGroup('back') >= 8);
+    assert.ok(byGroup('shoulders') >= 8);
+    assert.ok(byGroup('legs') >= 9);
+    assert.ok(byGroup('biceps') >= 8);
+    assert.ok(byGroup('triceps') >= 6);
+    assert.ok(byGroup('core') >= 5);
+  });
+  test('includes machines, barbell and bodyweight essentials', () => {
+    for (const id of ['m-pec-deck', 'm-hammer-press', 'm-hammer-row', 'm-smith-press', 'm-cross-high', 'm-cross-low', 'm-pulldown', 'm-row-seated', 'm-leg-ext', 'm-leg-curl', 'm-leg-press',
+      'bb-bench', 'bb-squat', 'bb-deadlift', 'bb-ohp', 'bb-row', 'bb-curl', 'bw-pullup', 'bw-pushup', 'bw-dip', 'bw-plank']) {
+      assert.ok(getEx(id), id);
+    }
+  });
+  test('every exercise is complete and internally consistent', () => {
+    const ids = new Set();
+    for (const e of EXERCISES) {
+      assert.ok(!ids.has(e.id), `duplicate ${e.id}`);
+      ids.add(e.id);
+      assert.match(e.id, /^[a-z0-9-]+$/);
+      assert.equal(e.steps.length, 4, e.id);
+      assert.ok(e.primary.length > 0, e.id);
+      for (const m of [...e.primary, ...e.secondary]) assert.ok(MUSCLE_IDS.includes(m), `${e.id}: ${m}`);
+      if (e.equipment === 'dumbbells') assert.ok(['pair', 'single'].includes(e.dumbbellMode), e.id);
+      else assert.equal(e.dumbbellMode, null, e.id);
+      assert.match(e.name, /[А-ЯІЇЄҐа-яіїєґ]/, `${e.id} name must be Ukrainian`);
+    }
+    for (const e of EXERCISES) for (const a of e.alternatives) assert.ok(ids.has(a), `${e.id} → ${a}`);
+  });
+  test('program templates reference existing exercises', () => {
+    const names = PROGRAM_TEMPLATES.map((p) => p.name);
+    assert.deepEqual(names, ['Фулбоді лише з гантелями', 'Верх/Низ із гантелями', 'Зал: Тренажери та блоки', 'Класичний PPL']);
+    for (const p of PROGRAM_TEMPLATES) {
+      assert.ok(schema.cleanProgram(p), p.id);
+      for (const day of p.days) for (const x of day.exercises) assert.ok(getEx(x.exerciseId), `${p.id}: ${x.exerciseId}`);
+    }
+  });
+});
+
+// ======================================================= front-end audit
+
+describe('Front-end integrity audit', () => {
+  const read = (p) => fs.readFileSync(path.join(PUBLIC, p), 'utf8');
+  const indexHtml = read('index.html');
+  const jsFiles = ['app.js', 'ui.js', 'storage.js', 'calc.js', 'schema.js', 'data.js', 'svg-anatomy.js'];
+
+  test('every browser ES module links in Node (imports/exports match)', async () => {
+    for (const f of jsFiles) {
+      const mod = await import(`../public/js/${f}`);
+      assert.ok(mod, f);
+    }
+  });
+
+  test('all static element ids used by app.js exist in index.html', async () => {
+    const appSrc = read('js/app.js');
+    const ids = [...appSrc.matchAll(/byId\('([^']+)'\)/g)].map((m) => m[1]);
+    const { VIEW_IDS } = await import('../public/js/app.js');
+    for (const id of [...ids, ...Object.values(VIEW_IDS)]) {
+      assert.match(indexHtml, new RegExp(`id="${id}"`), `missing #${id}`);
+    }
+    for (const id of ['tabbar', 'set-editor', 'rest-timer', 'rt-time', 'rt-fill', 'rt-label', 'modal', 'toast', 'file-import', 'net-status']) {
+      assert.ok(ids.includes(id) || appSrc.includes(`#${id}`), `index id ${id} is not used by app.js`);
+    }
+  });
+
+  test('every data-action / data-input / data-change has a handler in app.js', () => {
+    const appSrc = read('js/app.js');
+    const sources = [read('js/ui.js'), read('js/svg-anatomy.js'), indexHtml].join('\n');
+    const actions = new Set([...sources.matchAll(/data-action="([a-z-]+)"/g)].map((m) => m[1]));
+    for (const a of ['lib-sub', 'input-mode', 'set', 'phase', 'cx-set']) actions.add(a); // passed to seg()
+    for (const a of actions) assert.match(appSrc, new RegExp(`case '${a}':`), `no handler for data-action="${a}"`);
+    const inputs = new Set([...sources.matchAll(/data-input="([a-z-]+)"/g)].map((m) => m[1]));
+    for (const i of inputs) assert.match(appSrc, new RegExp(`case '${i}':`), `no handler for data-input="${i}"`);
+    const changes = new Set([...sources.matchAll(/data-change="([a-z-]+)"/g)].map((m) => m[1]));
+    for (const c of changes) assert.match(appSrc, new RegExp(`case '${c}':`), `no handler for data-change="${c}"`);
+  });
+
+  test('service worker precaches every public asset and nothing missing', () => {
+    const sw = read('sw.js');
+    const list = [...sw.match(/const PRECACHE = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? walk(path.join(dir, d.name)) : [path.join(dir, d.name)]));
+    const files = walk(PUBLIC).map((f) => `./${path.relative(PUBLIC, f).split(path.sep).join('/')}`).filter((f) => f !== './sw.js');
+    for (const f of files) assert.ok(list.includes(f), `${f} is not precached`);
+    for (const entry of list) {
+      if (entry === './') continue;
+      assert.ok(fs.existsSync(path.join(PUBLIC, entry)), `precache entry ${entry} does not exist`);
+    }
+  });
+
+  test('manifest and package.json are valid JSON with existing icons', () => {
+    const manifest = JSON.parse(read('manifest.webmanifest'));
+    assert.equal(manifest.lang, 'uk');
+    assert.equal(manifest.display, 'standalone');
+    assert.ok(manifest.icons.some((i) => i.purpose === 'maskable'));
+    for (const icon of manifest.icons) assert.ok(fs.existsSync(path.join(PUBLIC, icon.src)), icon.src);
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+    assert.equal(pkg.scripts.start, 'node server.js');
+    assert.equal(pkg.scripts.test, 'node --test tests/*.test.js');
+  });
+
+  test('index.html is CSP-clean (no inline scripts, styles or handlers)', () => {
+    assert.match(indexHtml, /<html lang="uk"/);
+    assert.doesNotMatch(indexHtml, /\sstyle="/);
+    assert.doesNotMatch(indexHtml, /\son[a-z]+="/);
+    assert.doesNotMatch(indexHtml, /<script(?![^>]*\bsrc=)[^>]*>/);
+    for (const label of ['Тренування', 'Календар', 'Бібліотека', 'Прогрес', 'Профіль']) assert.match(indexHtml, new RegExp(label));
+  });
+});
+
+describe('UI rendering', async () => {
+  const ui = await import('../public/js/ui.js');
+  const evil = '<img src=x onerror=alert(1)>';
+  const custom = { ...schema.cleanCustomExercise({ id: 'cx-evil', name: evil, equipment: 'dumbbells', group: 'chest', primary: ['chestUpper'], steps: [evil] }) };
+  const exMap = new Map(EXERCISES.map((e) => [e.id, e]));
+  exMap.set(custom.id, custom);
+  const set = (w, r, done = true) => ({ id: schema.uid(), type: 'N', weight: w, reps: r, completed: done, inputMode: 'single', dumbbellMode: 'pair' });
+  const past = makeWorkout('2026-11-28', [{ uid: 'p1', exerciseId: 'db-bench-flat', sets: [set(16, 10), set(16, 8)] }], { name: evil });
+  const draft = makeWorkout('2026-12-01', [{ uid: 'd1', exerciseId: 'db-bench-flat', sets: [set(18, 6), set(18, 0, false)] }, { uid: 'd2', exerciseId: 'bb-squat', sets: [{ ...set(100, 5), dumbbellMode: null }] }], { finishedAt: null });
+  const ctx = (over = {}) => ({
+    settings: schema.sanitizeSettings({}),
+    getEx: (id) => exMap.get(id) || null,
+    allExercises: [...EXERCISES, custom],
+    workouts: [past],
+    measurements: [schema.cleanMeasurement({ id: 'm1', date: '2026-11-30', bodyweight: 80, waist: 82 })],
+    programs: [...PROGRAM_TEMPLATES, schema.cleanProgram({ id: 'p-x', name: evil, days: [{ id: 'dx', name: evil, exercises: [{ exerciseId: 'db-hammer', sets: 3, repsMin: 8, repsMax: 12 }] }] })],
+    favorites: new Set(['db-hammer']),
+    notes: new Map([['db-bench-flat', evil]]),
+    noteEdit: null,
+    noteDraft: '',
+    hold: null,
+    draft: null,
+    editing: null,
+    prSet: new Set(),
+    library: { sub: 'exercises', equip: 'all', group: 'all', query: '' },
+    builder: null,
+    calendar: { year: 2026, month: 10, selected: '2026-11-28' },
+    progress: { exerciseId: null, muscle: 'chestUpper', point: 0 },
+    picker: { purpose: 'replace', query: '', equip: 'all', suggestions: [getEx('db-bench-30')] },
+    cx: { name: evil, equipment: 'dumbbells', group: 'chest', primary: ['chestUpper'], dumbbellMode: 'pair', compound: false, perSide: false, time: false, steps: evil },
+    phaseMode: 'auto',
+    serverAvailable: true,
+    lastExport: null,
+    today: '2026-12-01',
+    ...over,
+  });
+
+  test('escapeHTML neutralises markup', () => {
+    assert.equal(ui.escapeHTML('<a href="x">&\'`'), '&lt;a href=&quot;x&quot;&gt;&amp;&#39;&#96;');
+  });
+
+  test('every screen and modal renders without errors, unescaped input or inline styles', () => {
+    const c = ctx();
+    const withDraft = ctx({ draft, editing: { uid: 'd1', setId: draft.exercises[0].sets[1].id }, prSet: calc.detectPRs(draft, [past], c.getEx) });
+    const outputs = [
+      ui.renderWorkout(c), ui.renderWorkout(withDraft), ui.renderSetEditor(withDraft), ui.renderCalendar(c),
+      ui.renderLibrary(c), ui.renderLibrary(ctx({ library: { sub: 'programs', equip: 'all', group: 'all', query: '' } })),
+      ui.renderLibrary(ctx({ builder: { id: 'p-1', name: evil, description: evil, days: [{ id: 'd', name: evil, exercises: [{ exerciseId: 'cx-evil', sets: 3, repsMin: 8, repsMax: 12 }] }] } })),
+      ui.renderProgress(c), ui.renderProfile(c), ui.modalTechnique(c, custom), ui.modalTechnique(c, getEx('db-row-one')),
+      ui.modalPicker(c), ui.modalPlates(c, 100), ui.modalConfirm({ title: evil, text: evil }), ui.modalCustomExercise(c),
+      ui.modalImport({ stats: { added: 1, updated: 0, unchanged: 0, deleted: 0 }, counts: { workouts: 1, measurements: 0, customExercises: 0, programs: 0, favorites: 0 }, exportedAt: '2026-11-30T10:00:00Z', source: evil }),
+      ui.modalFinish(c, past, [evil]),
+    ];
+    for (const html of outputs) {
+      assert.equal(typeof html, 'string');
+      assert.ok(!html.includes(evil), 'raw user input leaked into HTML');
+      const structure = html.replace(/"[^"]*"/g, '""'); // attribute values are escaped, inspect markup only
+      assert.doesNotMatch(structure, /<[^>]*\sstyle=/);
+      assert.doesNotMatch(structure, /<[^>]*\son[a-z]+=/, 'inline event handler attribute');
+      assert.doesNotMatch(structure, /<(img|script|iframe)\b/, 'injected element');
+    }
+    assert.match(outputs[1], /PR/);
+    assert.match(outputs[2], /= 36 кг разом/);
+    assert.match(outputs[1], /Минулий раз: 16 кг × 10/);
+  });
+
+  test('library filters by equipment, group, favourites and search', () => {
+    const only = (over) => ui.filterExercises(ctx({ library: { sub: 'exercises', equip: 'all', group: 'all', query: '', ...over } }));
+    assert.ok(only({ equip: 'dumbbells' }).every((e) => e.equipment === 'dumbbells'));
+    assert.deepEqual(only({ group: 'fav' }).map((e) => e.id), ['db-hammer']);
+    assert.ok(only({ query: 'молотки' }).some((e) => e.id === 'db-hammer'));
+    assert.ok(only({ equip: 'barbell', group: 'chest' }).every((e) => e.group === 'chest' && e.equipment === 'barbell'));
+  });
+
+  test('progress chart renders points and the next program day rotates', () => {
+    const svg = ui.renderChart([{ date: '2026-11-01', maxWeight: 30, e1rm: 40 }, { date: '2026-11-08', maxWeight: 32, e1rm: 42 }], 'kg', 1);
+    assert.match(svg, /polyline/);
+    assert.equal((svg.match(/data-action="chart-point"/g) || []).length, 2);
+    const prog = PROGRAM_TEMPLATES[0];
+    const done = [makeWorkout('2026-11-30', [], { programId: prog.id, dayId: prog.days[0].id })];
+    assert.equal(ui.nextProgramDay(prog, done).id, prog.days[1].id);
+    assert.equal(ui.nextProgramDay(prog, []).id, prog.days[0].id);
+  });
+});
+
+// ================================================= v1.1: content & gym UX
+
+describe('Expanded bodyweight catalogue', () => {
+  const bw = EXERCISES.filter((e) => e.equipment === 'bodyweight');
+  test('has 100+ exercises in total and 20+ bodyweight exercises', () => {
+    assert.ok(EXERCISES.length >= 100, `total ${EXERCISES.length}`);
+    assert.ok(bw.length >= 20, `bodyweight ${bw.length}`);
+  });
+  test('contains every requested push-up, lower-body and core variation', () => {
+    const names = new Set(bw.map((e) => e.name));
+    for (const n of ['Класичні віджимання', 'Віджимання на упорах (глибока амплітуда)', 'Віджимання широким хватом', 'Алмазні віджимання (вузьким хватом)',
+      'Віджимання з ногами на підвищенні', 'Віджимання з руками на підвищенні', 'Віджимання «Пайк» (на плечі)', 'Віджимання з паузою внизу',
+      'Класичні присідання', 'Присідання «Сумо»', 'Присідання з вистрибуванням', 'Випади без ваги', 'Болгарські спліт-присідання без ваги',
+      'Сідничний місток', 'Сідничний місток на одній нозі', '«Стільчик» біля стіни', 'Підйоми на носки на одній нозі',
+      'Скручування', '«Велосипед»', 'Підйом ніг лежачи', '«Книжка» (V-ups)', 'Класична планка', 'Бічна планка', '«Скелелаз»']) {
+      assert.ok(names.has(n), n);
+    }
+  });
+  test('static holds are flagged isTimeBased and bodyweight figures carry no dumbbells', async () => {
+    assert.equal(getEx('bw-plank').isTimeBased, true);
+    assert.equal(getEx('bw-wall-sit').isTimeBased, true);
+    assert.equal(getEx('bw-squat').isTimeBased, false);
+    const { phaseFrame, exerciseLoad } = await import('../public/js/svg-anatomy.js');
+    assert.doesNotMatch(phaseFrame('squat', 0.5, { load: exerciseLoad(getEx('bw-squat')) }), /fig-db/);
+    assert.match(phaseFrame('squat', 0.5), /fig-db/);
+  });
+});
+
+describe('Smart warm-up', () => {
+  test('builds 50 / 70 / 85 % sets rounded to the dumbbell step', () => {
+    assert.deepEqual(calc.warmupSets(30, 2.5), [{ weight: 15, reps: 10 }, { weight: 20, reps: 6 }, { weight: 25, reps: 3 }]);
+    assert.deepEqual(calc.warmupSets(24, 2).map((w) => w.weight), [12, 16, 20]);
+    assert.deepEqual(calc.warmupSets(24, 1).map((w) => w.weight), [12, 17, 20]);
+  });
+  test('never goes below the empty bar and never reaches the working weight', () => {
+    assert.deepEqual(calc.warmupSets(40, 2.5, 20).map((w) => w.weight), [20, 27.5, 35]);
+    assert.ok(calc.warmupSets(100, 2.5, 20).every((w) => w.weight < 100));
+  });
+  test('drops duplicates for light weights', () => {
+    assert.deepEqual(calc.warmupSets(4, 2.5), [{ weight: 2.5, reps: 10 }]);
+    assert.deepEqual(calc.warmupSets(2.5, 2.5), []);
+  });
+  test('gym step follows equipment, input mode and plate inventory', () => {
+    const settings = schema.sanitizeSettings({ dumbbellStepKg: 2 });
+    assert.equal(calc.gymStepKg(getEx('db-bench-flat'), { dumbbellMode: 'pair', inputMode: 'single' }, settings), 2);
+    assert.equal(calc.gymStepKg(getEx('db-bench-flat'), { dumbbellMode: 'pair', inputMode: 'total' }, settings), 4);
+    assert.equal(calc.gymStepKg(getEx('bb-squat'), {}, settings), 2.5);
+    assert.equal(calc.gymStepKg(getEx('bb-squat'), {}, { ...settings, plates: { ...settings.plates, '1.25': 0 } }), 5);
+    assert.equal(calc.roundToStep(21, 2.5), 20);
+  });
+});
+
+describe('Supersets', () => {
+  const mk = (uid, ss, n = 3, done = 0) => ({ uid, ss, exerciseId: 'db-hammer', sets: Array.from({ length: n }, (_, i) => ({ id: `${uid}${i + 1}`, completed: i < done })) });
+  test('detects adjacent exercises sharing a tag', () => {
+    const list = [mk('a', 'x'), mk('b', 'x'), mk('c', null)];
+    assert.deepEqual(calc.supersetInfo(list, 'a'), { inSuperset: true, isLast: false, position: 0, size: 2, start: 0, end: 1 });
+    assert.equal(calc.supersetInfo(list, 'c').inSuperset, false);
+  });
+  test('rest timer starts only after the last exercise of a superset', () => {
+    const list = [mk('a', 'x'), mk('b', 'x'), mk('c', null)];
+    assert.equal(calc.shouldStartRest(list, 'a'), false);
+    assert.equal(calc.shouldStartRest(list, 'b'), true);
+    assert.equal(calc.shouldStartRest(list, 'c'), true);
+  });
+  test('editor alternates A1 → A2 → A1 through the superset', () => {
+    const list = [mk('a', 'x', 3, 1), mk('b', 'x', 3, 0)];
+    assert.deepEqual(calc.nextSetTarget(list, 'a', 0), { uid: 'b', setId: 'b1' });
+    list[1].sets[0].completed = true;
+    assert.deepEqual(calc.nextSetTarget(list, 'b', 0), { uid: 'a', setId: 'a2' });
+    const plain = [mk('c', null, 3, 1)];
+    assert.deepEqual(calc.nextSetTarget(plain, 'c', 0), { uid: 'c', setId: 'c2' });
+  });
+  test('orphaned tags are cleared (e.g. after moving or removing an exercise)', () => {
+    const list = calc.normalizeSupersets([mk('a', 'x'), mk('c', null), mk('b', 'x')]);
+    assert.deepEqual(list.map((e) => e.ss), [null, null, null]);
+  });
+  test('superset tag survives backup sanitising', () => {
+    const w = schema.cleanWorkout(makeWorkout('2026-11-30', [{ uid: 'a', ss: 'ss-1', exerciseId: 'db-hammer', sets: [] }, { uid: 'b', ss: '<bad>', exerciseId: 'db-hammer', sets: [] }]));
+    assert.equal(w.exercises[0].ss, 'ss-1');
+    assert.equal(w.exercises[1].ss, null);
+  });
+});
+
+describe('Persistent exercise notes', () => {
+  test('notes are validated, length-limited and merged like other records', () => {
+    assert.equal(schema.cleanNote({ exerciseId: 'db-bench-30', text: 'Лава на 3-й отвір', updatedAt: '2026-11-01T00:00:00Z' }).text, 'Лава на 3-й отвір');
+    assert.equal(schema.cleanNote({ exerciseId: '../x', text: 'a' }), null);
+    assert.equal(schema.cleanNote({ exerciseId: 'db-hammer', text: 'x'.repeat(500) }).text.length, 300);
+    const { data } = schema.mergeData({ notes: [{ exerciseId: 'db-hammer', text: 'old', updatedAt: '2026-11-01T00:00:00Z', deletedAt: null }] },
+      { notes: [{ exerciseId: 'db-hammer', text: 'new', updatedAt: '2026-11-02T00:00:00Z', deletedAt: null }] });
+    assert.equal(data.notes[0].text, 'new');
+  });
+  test('older backups without a notes section are still accepted', () => {
+    const b = validBackup();
+    delete b.data.notes;
+    const r = schema.sanitizeBackup(b);
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.value.data.notes, []);
+  });
+  test('dumbbell step setting is validated', () => {
+    assert.equal(schema.sanitizeSettings({ dumbbellStepKg: 1 }).dumbbellStepKg, 1);
+    assert.equal(schema.sanitizeSettings({ dumbbellStepKg: 3 }).dumbbellStepKg, 2.5);
+  });
+});
+
+describe('Gym UX rendering', async () => {
+  const ui = await import('../public/js/ui.js');
+  const evil = '<img src=x onerror=alert(1)>';
+  const exMap = new Map(EXERCISES.map((e) => [e.id, e]));
+  const s = (over = {}) => ({ id: schema.uid(), type: 'N', weight: 10, reps: 10, completed: false, inputMode: 'single', dumbbellMode: 'pair', ...over });
+  const plankSet = s({ dumbbellMode: null, weight: 0, reps: 45 });
+  const draft = makeWorkout('2026-12-01', [
+    { uid: 'a', ss: 'ss-1', exerciseId: 'db-hammer', sets: [s(), s()] },
+    { uid: 'b', ss: 'ss-1', exerciseId: 'm-pushdown', sets: [s({ dumbbellMode: null })] },
+    { uid: 'c', ss: null, exerciseId: 'bw-plank', sets: [plankSet] },
+  ], { finishedAt: null });
+  const base = {
+    settings: schema.sanitizeSettings({}), getEx: (id) => exMap.get(id) || null, allExercises: EXERCISES, workouts: [], measurements: [],
+    programs: PROGRAM_TEMPLATES, favorites: new Set(), notes: new Map([['db-hammer', evil]]), noteEdit: null, noteDraft: '', hold: null,
+    draft, editing: null, prSet: new Set(), library: { sub: 'exercises', equip: 'all', group: 'all', query: '' }, builder: null,
+    calendar: { year: 2026, month: 11, selected: null }, progress: { exerciseId: null, muscle: null, point: null }, picker: null, cx: null,
+    phaseMode: 'auto', serverAvailable: false, lastExport: null, today: '2026-12-01',
+  };
+  const clean = (html) => {
+    assert.ok(!html.includes(evil));
+    const structure = html.replace(/"[^"]*"/g, '""');
+    assert.doesNotMatch(structure, /<[^>]*\son[a-z]+=/);
+    assert.doesNotMatch(structure, /<[^>]*\sstyle=/);
+  };
+
+  test('workout shows superset bracket, escaped note, ? quick-view and overflow menu', () => {
+    const html = ui.renderWorkout(base);
+    clean(html);
+    assert.match(html, /Суперсет · A1/);
+    assert.match(html, /A2/);
+    assert.match(html, /class="ex-note"/);
+    assert.equal((html.match(/data-action="tech"/g) || []).length, 3);
+    assert.equal((html.match(/data-action="ex-menu"/g) || []).length, 3);
+  });
+
+  test('note editor and exercise menu render', () => {
+    clean(ui.renderWorkout({ ...base, noteEdit: 'a', noteDraft: evil }));
+    const menu = ui.modalExerciseMenu(base, 'a');
+    clean(menu);
+    assert.match(menu, /\+ Розминка/);
+    assert.match(menu, /Розʼєднати суперсет/);
+    const plankMenu = ui.modalExerciseMenu(base, 'c');
+    assert.doesNotMatch(plankMenu, /Розминка/);
+  });
+
+  test('time-based sets show the countdown instead of a reps stepper', () => {
+    const idle = ui.renderSetEditor({ ...base, editing: { uid: 'c', setId: plankSet.id } });
+    assert.match(idle, /data-action="hold-start"/);
+    assert.match(idle, /data-action="hold-preset" data-value="90"/);
+    assert.doesNotMatch(idle, /data-field="reps"/);
+    assert.doesNotMatch(idle, /data-input="weight"/);
+    const running = ui.renderSetEditor({ ...base, editing: { uid: 'c', setId: plankSet.id }, hold: { setId: plankSet.id, running: true, endsAt: Date.now() + 30000, total: 45 } });
+    assert.match(running, /data-action="hold-stop"/);
+    const supersetEditor = ui.renderSetEditor({ ...base, editing: { uid: 'a', setId: draft.exercises[0].sets[0].id } });
+    assert.match(supersetEditor, /далі по суперсету/);
+  });
+
+  test('technique quick-view during a workout offers to return to it', () => {
+    const html = ui.modalTechnique(base, getEx('db-hammer'));
+    clean(html);
+    assert.match(html, /Повернутися до тренування/);
+  });
+});

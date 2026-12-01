@@ -1,0 +1,551 @@
+// FitTrack — calc.js
+// Pure math: no DOM, no storage. Every function is deterministic and covered
+// by tests/app.test.js. Weights are always handled in kilograms internally.
+
+export const KG_PER_LB = 0.45359237;
+
+// ------------------------------------------------------------ number utils
+
+export function round(x, digits = 1) {
+  const f = 10 ** digits;
+  return Math.round((Number(x) + Number.EPSILON) * f) / f;
+}
+
+export function toDisplay(kg, units) {
+  return units === 'lbs' ? kg / KG_PER_LB : kg;
+}
+
+export function fromDisplay(value, units) {
+  const v = Number(value);
+  if (!Number.isFinite(v)) return 0;
+  return units === 'lbs' ? round(v * KG_PER_LB, 4) : v;
+}
+
+/** Ukrainian-style number: up to 2 decimals, comma separator, no trailing zeros. */
+export function fmtNum(x, digits = 2) {
+  const r = round(x, digits);
+  return String(r).replace('.', ',');
+}
+
+export function unitLabel(units) {
+  return units === 'lbs' ? 'lb' : 'кг';
+}
+
+export function fmtWeight(kg, units, digits = 1) {
+  return `${fmtNum(toDisplay(kg, units), digits)} ${unitLabel(units)}`;
+}
+
+/** Compact tonnage (e.g. 12 450 кг or 12,5 т). */
+export function fmtTonnage(kg, units) {
+  const v = toDisplay(kg, units);
+  if (units !== 'lbs' && v >= 10000) return `${fmtNum(v / 1000, 1)} т`;
+  return `${Math.round(v).toLocaleString('uk-UA')} ${unitLabel(units)}`;
+}
+
+// --------------------------------------------------------- dumbbell logic
+
+export function isWorkingSet(set) {
+  return set.type !== 'W';
+}
+
+/**
+ * Effective load of a set in kg.
+ * - pair exercise + "single dumbbell" input → weight × 2
+ * - pair exercise + "total" input           → weight as entered
+ * - single-dumbbell / barbell / machine     → weight as entered
+ */
+export function effectiveWeight(set) {
+  const w = Number(set.weight) || 0;
+  if (set.dumbbellMode === 'pair' && set.inputMode !== 'total') return w * 2;
+  return w;
+}
+
+/** Convert the stored weight of a set into the representation of another input mode. */
+export function weightInMode(set, mode) {
+  const w = Number(set.weight) || 0;
+  if (set.dumbbellMode !== 'pair' || (set.inputMode || 'single') === mode) return w;
+  return mode === 'total' ? w * 2 : w / 2;
+}
+
+/** Hint text shown under the weight input of a dumbbell set. */
+export function dumbbellHint(set, ex, units) {
+  if (!ex || ex.equipment !== 'dumbbells') return '';
+  const parts = [];
+  if (set.dumbbellMode === 'pair') {
+    if (set.inputMode === 'total') parts.push(`= ${fmtWeight((Number(set.weight) || 0) / 2, units)} кожна`);
+    else parts.push(`= ${fmtWeight(effectiveWeight(set), units)} разом`);
+  } else {
+    parts.push('одна гантель');
+  }
+  if (ex.perSide) parts.push('повторення на кожну сторону');
+  return parts.join(' · ');
+}
+
+// --------------------------------------------------------- tonnage & 1RM
+
+export function epley1RM(weight, reps) {
+  const w = Number(weight) || 0;
+  const r = Math.floor(Number(reps) || 0);
+  if (w <= 0 || r <= 0) return 0;
+  if (r === 1) return w;
+  return w * (1 + r / 30);
+}
+
+/** Tonnage of one set: completed working sets only; per-side exercises count both sides. */
+export function setTonnage(set, ex) {
+  if (!set.completed || !isWorkingSet(set)) return 0;
+  if (ex && ex.measure === 'time') return 0;
+  return effectiveWeight(set) * (Number(set.reps) || 0) * (ex && ex.perSide ? 2 : 1);
+}
+
+export function workoutTonnage(workout, getEx) {
+  let total = 0;
+  for (const e of workout.exercises || []) {
+    const ex = getEx(e.exerciseId);
+    for (const s of e.sets || []) total += setTonnage(s, ex);
+  }
+  return total;
+}
+
+export function workoutStats(workout, getEx) {
+  let sets = 0;
+  let reps = 0;
+  for (const e of workout.exercises || []) {
+    for (const s of e.sets || []) {
+      if (s.completed && isWorkingSet(s)) { sets += 1; reps += Number(s.reps) || 0; }
+    }
+  }
+  let minutes = 0;
+  if (workout.startedAt && workout.finishedAt) {
+    minutes = Math.max(0, Math.round((Date.parse(workout.finishedAt) - Date.parse(workout.startedAt)) / 60000));
+  }
+  return { tonnage: workoutTonnage(workout, getEx), sets, reps, minutes };
+}
+
+/**
+ * Metrics used for PR detection. 1RM and PR use one dumbbell for 'single'
+ * exercises (effectiveWeight already handles it). Time-based exercises use
+ * seconds as "volume"; bodyweight sets without load use reps as volume.
+ */
+export function setMetrics(set, ex) {
+  const weight = effectiveWeight(set);
+  const reps = Number(set.reps) || 0;
+  if (ex && ex.measure === 'time') return { weight, e1rm: 0, volume: reps };
+  if (weight <= 0) return { weight: 0, e1rm: 0, volume: reps };
+  return { weight, e1rm: epley1RM(weight, reps), volume: weight * reps };
+}
+
+export function workoutSortKey(w) {
+  return `${w.date}|${w.startedAt || ''}|${w.id}`;
+}
+
+function bestFrom(workouts, getEx) {
+  const best = new Map();
+  for (const w of workouts) {
+    for (const e of w.exercises || []) {
+      const ex = getEx(e.exerciseId);
+      for (const s of e.sets || []) {
+        if (!s.completed || !isWorkingSet(s)) continue;
+        const m = setMetrics(s, ex);
+        const b = best.get(e.exerciseId) || { weight: 0, e1rm: 0, volume: 0, count: 0 };
+        b.weight = Math.max(b.weight, m.weight);
+        b.e1rm = Math.max(b.e1rm, m.e1rm);
+        b.volume = Math.max(b.volume, m.volume);
+        b.count += 1;
+        best.set(e.exerciseId, b);
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * Returns a Set of set ids inside `workout` that are personal records: a
+ * completed, non-warm-up set that beats every earlier set of the same exercise
+ * (history before this workout plus earlier sets in this workout) in max
+ * weight, max estimated 1RM or max set volume. The very first logged set of
+ * an exercise is not a PR (there is nothing to beat yet).
+ */
+export function detectPRs(workout, history, getEx) {
+  const key = workoutSortKey(workout);
+  const prior = history.filter((h) => !h.deletedAt && h.id !== workout.id && workoutSortKey(h) < key);
+  const best = bestFrom(prior, getEx);
+  const prs = new Set();
+  const EPS = 1e-9;
+  for (const e of workout.exercises || []) {
+    const ex = getEx(e.exerciseId);
+    for (const s of e.sets || []) {
+      if (!s.completed || !isWorkingSet(s)) continue;
+      const m = setMetrics(s, ex);
+      const b = best.get(e.exerciseId);
+      if (b && b.count > 0 && (m.weight > b.weight + EPS || m.e1rm > b.e1rm + EPS || m.volume > b.volume + EPS)) {
+        prs.add(s.id);
+      }
+      const nb = b || { weight: 0, e1rm: 0, volume: 0, count: 0 };
+      nb.weight = Math.max(nb.weight, m.weight);
+      nb.e1rm = Math.max(nb.e1rm, m.e1rm);
+      nb.volume = Math.max(nb.volume, m.volume);
+      nb.count += 1;
+      best.set(e.exerciseId, nb);
+    }
+  }
+  return prs;
+}
+
+/** Hall of fame: best weight and best e1RM per exercise, with dates. */
+export function personalRecords(history, getEx) {
+  const map = new Map();
+  for (const w of history) {
+    if (w.deletedAt) continue;
+    for (const e of w.exercises || []) {
+      const ex = getEx(e.exerciseId);
+      for (const s of e.sets || []) {
+        if (!s.completed || !isWorkingSet(s)) continue;
+        const m = setMetrics(s, ex);
+        const r = map.get(e.exerciseId) || {
+          exerciseId: e.exerciseId, weight: 0, weightReps: 0, weightDate: '', e1rm: 0, e1rmDate: '', volume: 0, lastDate: '',
+        };
+        if (m.weight > r.weight || (m.weight === r.weight && (Number(s.reps) || 0) > r.weightReps)) {
+          r.weight = m.weight; r.weightReps = Number(s.reps) || 0; r.weightDate = w.date;
+        }
+        if (m.e1rm > r.e1rm) { r.e1rm = m.e1rm; r.e1rmDate = w.date; }
+        r.volume = Math.max(r.volume, m.volume);
+        if (w.date > r.lastDate) r.lastDate = w.date;
+        map.set(e.exerciseId, r);
+      }
+    }
+  }
+  return [...map.values()].sort((a, b) => (b.lastDate > a.lastDate ? 1 : b.lastDate < a.lastDate ? -1 : b.e1rm - a.e1rm));
+}
+
+/** The most recent earlier performance of an exercise (for "Минулий раз"). */
+export function lastPerformance(history, exerciseId, excludeWorkoutId) {
+  const sorted = history
+    .filter((w) => !w.deletedAt && w.id !== excludeWorkoutId)
+    .sort((a, b) => (workoutSortKey(a) < workoutSortKey(b) ? 1 : -1));
+  for (const w of sorted) {
+    const e = (w.exercises || []).find((x) => x.exerciseId === exerciseId);
+    if (!e) continue;
+    const sets = (e.sets || []).filter((s) => s.completed);
+    if (sets.length) return { date: w.date, workoutId: w.id, sets };
+  }
+  return null;
+}
+
+/** Progress series for charts: one point per workout. */
+export function exerciseSeries(history, exerciseId, getEx) {
+  const ex = getEx(exerciseId);
+  const points = [];
+  const sorted = history.filter((w) => !w.deletedAt).sort((a, b) => (workoutSortKey(a) < workoutSortKey(b) ? -1 : 1));
+  for (const w of sorted) {
+    let maxWeight = 0;
+    let e1rm = 0;
+    let found = false;
+    for (const e of w.exercises || []) {
+      if (e.exerciseId !== exerciseId) continue;
+      for (const s of e.sets || []) {
+        if (!s.completed || !isWorkingSet(s)) continue;
+        const m = setMetrics(s, ex);
+        found = true;
+        maxWeight = Math.max(maxWeight, m.weight);
+        e1rm = Math.max(e1rm, m.e1rm);
+      }
+    }
+    if (found) points.push({ date: w.date, workoutId: w.id, maxWeight, e1rm });
+  }
+  return points;
+}
+
+// ----------------------------------------------------------- muscle load
+
+export function heatLevel(sets) {
+  if (!(sets > 0)) return 0;
+  if (sets < 6) return 1;
+  if (sets < 12) return 2;
+  return 3;
+}
+
+export const HEAT_COLORS = ['#2a2f3a', 'rgba(255, 59, 48, 0.3)', 'rgba(255, 59, 48, 0.65)', '#ff3b30'];
+
+export function heatColor(sets) {
+  return HEAT_COLORS[heatLevel(sets)];
+}
+
+/**
+ * Effective working sets per muscle over the last `days` days (today
+ * included): +1 for each primary muscle, +0.5 for each secondary muscle.
+ * Returns { muscleId: { sets, exercises: { exerciseId: sets } } }.
+ */
+export function muscleLoad(workouts, getEx, todayKey, days = 7) {
+  const startKey = addDays(todayKey, -(days - 1));
+  const out = {};
+  const add = (muscle, value, exerciseId) => {
+    const m = out[muscle] || (out[muscle] = { sets: 0, exercises: {} });
+    m.sets += value;
+    m.exercises[exerciseId] = (m.exercises[exerciseId] || 0) + value;
+  };
+  for (const w of workouts) {
+    if (w.deletedAt || w.date < startKey || w.date > todayKey) continue;
+    for (const e of w.exercises || []) {
+      const ex = getEx(e.exerciseId);
+      if (!ex) continue;
+      for (const s of e.sets || []) {
+        if (!s.completed || !isWorkingSet(s)) continue;
+        for (const p of ex.primary || []) add(p, 1, e.exerciseId);
+        for (const p of ex.secondary || []) add(p, 0.5, e.exerciseId);
+      }
+    }
+  }
+  return out;
+}
+
+// --------------------------------------------------------- plate loading
+
+/**
+ * Exact plate calculator with a limited inventory.
+ * inventory: { '25': platesPerSide, '20': ..., ... }
+ * Returns the heaviest achievable load not exceeding the target, preferring
+ * fewer plates on ties.
+ */
+export function calcPlates(targetKg, barKg, inventory) {
+  const target = Number(targetKg) || 0;
+  const bar = Number(barKg) || 0;
+  const U = 100; // work in 0.01 kg integers to avoid float drift
+  const perSideTarget = Math.floor(Math.round(((target - bar) / 2) * U * 10) / 10);
+  if (perSideTarget <= 0) {
+    return { perSide: [], achievedKg: bar, remainderKg: round(Math.max(0, target - bar), 2), exact: target === bar };
+  }
+  const sizes = Object.keys(inventory || {})
+    .map((k) => ({ w: Math.round(Number(k) * U), n: Math.max(0, Math.min(20, Math.floor(Number(inventory[k]) || 0))) }))
+    .filter((p) => p.w > 0 && p.n > 0)
+    .sort((a, b) => b.w - a.w);
+  const suffix = new Array(sizes.length + 1).fill(0);
+  for (let i = sizes.length - 1; i >= 0; i -= 1) suffix[i] = suffix[i + 1] + sizes[i].w * sizes[i].n;
+
+  let best = { sum: -1, count: Infinity, combo: [] };
+  const combo = new Array(sizes.length).fill(0);
+  let steps = 0;
+  const dfs = (i, sum, count) => {
+    steps += 1;
+    if (steps > 200000) return;
+    if (sum > best.sum || (sum === best.sum && count < best.count)) {
+      best = { sum, count, combo: combo.slice() };
+    }
+    if (i >= sizes.length || best.sum === perSideTarget && count >= best.count) return;
+    if (sum + suffix[i] < best.sum) return;
+    const { w, n } = sizes[i];
+    const maxK = Math.min(n, Math.floor((perSideTarget - sum) / w));
+    for (let k = maxK; k >= 0; k -= 1) {
+      combo[i] = k;
+      dfs(i + 1, sum + k * w, count + k);
+      if (best.sum === perSideTarget && best.count <= count + k) break;
+    }
+    combo[i] = 0;
+  };
+  dfs(0, 0, 0);
+  const perSide = [];
+  best.combo.forEach((k, i) => { for (let j = 0; j < k; j += 1) perSide.push(sizes[i].w / U); });
+  const achievedKg = round(bar + (2 * best.sum) / U, 2);
+  return { perSide, achievedKg, remainderKg: round(target - achievedKg, 2), exact: best.sum === perSideTarget && Math.abs(target - achievedKg) < 1e-9 };
+}
+
+// ------------------------------------------------------- dates & streaks
+
+export function dateKey(d = new Date()) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function parseDateKey(key) {
+  const [y, m, d] = key.split('-').map(Number);
+  return new Date(y, m - 1, d, 12, 0, 0, 0);
+}
+
+export function addDays(key, n) {
+  const d = parseDateKey(key);
+  d.setDate(d.getDate() + n);
+  return dateKey(d);
+}
+
+/** Monday of the week containing `key`. */
+export function weekStart(key) {
+  const d = parseDateKey(key);
+  const dow = (d.getDay() + 6) % 7; // Monday = 0
+  d.setDate(d.getDate() - dow);
+  return dateKey(d);
+}
+
+/**
+ * Weekly streak: consecutive weeks (Mon–Sun) in which the number of distinct
+ * training days reached the target (= number of scheduled weekdays, min 1).
+ * The current week counts once reached and never breaks the streak while it
+ * is still in progress.
+ */
+export function weeklyStreak(workouts, schedule, todayKey) {
+  const target = Math.max(1, (schedule || []).length);
+  const daysByWeek = new Map();
+  for (const w of workouts) {
+    if (w.deletedAt) continue;
+    const ws = weekStart(w.date);
+    if (!daysByWeek.has(ws)) daysByWeek.set(ws, new Set());
+    daysByWeek.get(ws).add(w.date);
+  }
+  const count = (ws) => (daysByWeek.get(ws) ? daysByWeek.get(ws).size : 0);
+  const current = weekStart(todayKey);
+  const thisWeek = count(current);
+  let streak = thisWeek >= target ? 1 : 0;
+  let ws = addDays(current, -7);
+  while (count(ws) >= target) {
+    streak += 1;
+    ws = addDays(ws, -7);
+  }
+  return { streak, thisWeek, target };
+}
+
+/**
+ * Status of a calendar day: 'done' | 'missed' | 'planned' | 'rest' | 'future'.
+ * Missed days are only counted from the first-ever workout onwards.
+ */
+export function dayStatus(key, workoutDates, schedule, todayKey, firstKey) {
+  if (workoutDates.has(key)) return 'done';
+  const scheduled = (schedule || []).includes(parseDateKey(key).getDay());
+  if (key >= todayKey) return scheduled ? 'planned' : 'future';
+  if (scheduled && firstKey && key >= firstKey) return 'missed';
+  return 'rest';
+}
+
+/** Month grid starting on Monday; padding cells are null. */
+export function monthGrid(year, month0) {
+  const first = new Date(year, month0, 1, 12);
+  const pad = (first.getDay() + 6) % 7;
+  const daysInMonth = new Date(year, month0 + 1, 0, 12).getDate();
+  const cells = new Array(pad).fill(null);
+  for (let d = 1; d <= daysInMonth; d += 1) cells.push(dateKey(new Date(year, month0, d, 12)));
+  while (cells.length % 7) cells.push(null);
+  return cells;
+}
+
+// ------------------------------------------------------------ UX helpers
+
+/** Quick stepper increments in display units: [small, big]. */
+export function weightSteps(ex, units) {
+  const db = !ex || ex.equipment === 'dumbbells' || ex.equipment === 'bodyweight';
+  if (units === 'lbs') return db ? [2.5, 5] : [5, 10];
+  return db ? [1, 2.5] : [2.5, 5];
+}
+
+export function restSeconds(ex, settings) {
+  return ex && ex.compound ? settings.restCompound : settings.restIsolation;
+}
+
+export function fmtClock(totalSeconds) {
+  const s = Math.max(0, Math.round(totalSeconds));
+  const m = Math.floor(s / 60);
+  return `${m}:${String(s % 60).padStart(2, '0')}`;
+}
+
+// ------------------------------------------------------------- warm-up
+
+/** Smallest realistic weight increment for rounding, in the set's own representation (kg). */
+export function gymStepKg(ex, set, settings) {
+  if (!ex) return 2.5;
+  if (ex.equipment === 'dumbbells') {
+    const step = settings.dumbbellStepKg || 2.5;
+    return set && set.dumbbellMode === 'pair' && set.inputMode === 'total' ? step * 2 : step;
+  }
+  if (ex.equipment === 'barbell') {
+    const avail = Object.keys(settings.plates || {}).filter((k) => settings.plates[k] > 0).map(Number);
+    return (avail.length ? Math.min(...avail) : 1.25) * 2;
+  }
+  return 2.5;
+}
+
+export function roundToStep(weight, step) {
+  if (!(step > 0)) return weight;
+  return round(Math.round(weight / step) * step, 2);
+}
+
+/** Warm-up ladder: [share of working weight, reps]. */
+export const WARMUP_SCHEME = Object.freeze([[0.5, 10], [0.7, 6], [0.85, 3]]);
+
+/**
+ * Warm-up sets at 50 / 70 / 85 % of the working weight, rounded to the gym
+ * step, never below `minWeight` (e.g. the empty bar) and never reaching the
+ * working weight. Duplicate weights after rounding are dropped (→ 1–3 sets).
+ */
+export function warmupSets(workingWeight, step, minWeight = 0) {
+  const out = [];
+  const floor = Math.max(minWeight, step);
+  for (const [pct, reps] of WARMUP_SCHEME) {
+    const w = Math.max(floor, roundToStep(workingWeight * pct, step));
+    if (w >= workingWeight) continue;
+    if (out.length && out[out.length - 1].weight === w) continue;
+    out.push({ weight: w, reps });
+  }
+  return out;
+}
+
+// ------------------------------------------------------------ supersets
+
+/**
+ * Superset position of a workout exercise. Exercises form a superset when
+ * they are adjacent and share the same `ss` tag.
+ */
+export function supersetInfo(exercises, uidValue) {
+  const i = exercises.findIndex((e) => e.uid === uidValue);
+  if (i < 0) return null;
+  const single = { inSuperset: false, isLast: true, position: 0, size: 1, start: i, end: i };
+  const tag = exercises[i].ss;
+  if (!tag) return single;
+  let start = i;
+  while (start > 0 && exercises[start - 1].ss === tag) start -= 1;
+  let end = i;
+  while (end < exercises.length - 1 && exercises[end + 1].ss === tag) end += 1;
+  if (start === end) return single;
+  return { inSuperset: true, isLast: i === end, position: i - start, size: end - start + 1, start, end };
+}
+
+/** Clear tags that no longer join at least two adjacent exercises. */
+export function normalizeSupersets(exercises) {
+  return exercises.map((e) => {
+    if (!e.ss) return e;
+    const info = supersetInfo(exercises, e.uid);
+    return info && info.inSuperset ? e : { ...e, ss: null };
+  });
+}
+
+/** Rest starts only after the last exercise of a superset (or any normal exercise). */
+export function shouldStartRest(exercises, uidValue) {
+  const info = supersetInfo(exercises, uidValue);
+  return !info || info.isLast;
+}
+
+/**
+ * Where the set editor should jump after completing set #setIndex of an
+ * exercise: inside a superset it alternates A1 → A2 → A1…; otherwise it moves
+ * to the next unfinished set of the same exercise. Returns { uid, setId } or null.
+ */
+export function nextSetTarget(exercises, uidValue, setIndex) {
+  const info = supersetInfo(exercises, uidValue);
+  if (!info) return null;
+  const firstOpen = (e) => e.sets.find((s) => !s.completed);
+  if (info.inSuperset) {
+    const order = [];
+    for (let k = 1; k <= info.size; k += 1) order.push(info.start + ((info.position + k) % info.size));
+    for (const idx of order) {
+      const e = exercises[idx];
+      const wrap = idx <= exercises.findIndex((x) => x.uid === uidValue);
+      const target = e.sets[wrap ? setIndex + 1 : setIndex];
+      if (target && !target.completed) return { uid: e.uid, setId: target.id };
+    }
+    for (let idx = info.start; idx <= info.end; idx += 1) {
+      const open = firstOpen(exercises[idx]);
+      if (open) return { uid: exercises[idx].uid, setId: open.id };
+    }
+    return null;
+  }
+  const open = firstOpen(exercises[info.start]);
+  return open ? { uid: uidValue, setId: open.id } : null;
+}
