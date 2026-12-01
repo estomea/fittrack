@@ -96,6 +96,17 @@ function prevText(prevSet, ex, ctx) {
   return `${fmtWeight(w, units)} × ${prevSet.reps}`;
 }
 
+/** Compact previous result for the set row, e.g. «16×10», «45 с», «12 повт.». */
+function prevCompact(prevSet, ex, ctx) {
+  const units = ctx.settings.units;
+  const mode = ctx.settings.dumbbellInputMode;
+  const w = weightInMode(prevSet, ex && ex.dumbbellMode === 'pair' ? mode : prevSet.inputMode);
+  const wTxt = w > 0 ? fmtNum(toDisplay(w, units), 2) : '';
+  if (ex && ex.measure === 'time') return `${wTxt ? `${wTxt}×` : ''}${prevSet.reps} с`;
+  if (!wTxt) return `${prevSet.reps} повт.`;
+  return `${wTxt}×${prevSet.reps}`;
+}
+
 function equipmentNote(ex) {
   const parts = [EQUIPMENT[ex.equipment] || ''];
   if (ex.equipment === 'dumbbells') parts.push(ex.dumbbellMode === 'pair' ? 'дві гантелі' : 'одна гантель');
@@ -223,7 +234,7 @@ function renderSetRow(ctx, we, ex, s, working, prevSet) {
       <div class="sf-group reps">${repsInput}${isTime ? '<span class="sf-unit">с</span>' : ''}</div>`;
   }
   const prevLine = prevSet
-    ? `<button type="button" class="set-prev" data-action="set-copy" ${ids} aria-label="Скопіювати минулий результат">Минулого разу: ${esc(prevText(prevSet, ex, ctx))}</button>`
+    ? `<button type="button" class="set-prev" data-action="set-copy" ${ids} aria-label="Минулого разу ${esc(prevText(prevSet, ex, ctx))}. Скопіювати" title="Минулого разу — натисніть, щоб скопіювати"><span aria-hidden="true">↺</span> ${esc(prevCompact(prevSet, ex, ctx))}</button>`
     : '';
   return `
     <div class="set-row${s.completed ? ' done' : ''}">
@@ -695,7 +706,7 @@ function renderMeasurements(ctx) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '1.2.0';
+export const APP_VERSION = '1.3.0';
 
 /** Collapsible profile section; its open state survives re-renders. */
 function fold(ctx, id, title, summary, body) {
@@ -795,7 +806,7 @@ export function modalTechnique(ctx, ex) {
       ${seg([['0', 'Вихідне положення'], ['auto', '▶ Рух'], ['1', 'Пікове скорочення']], ctx.phaseMode, 'phase')}
     </div>
     ${note ? `<p class="ex-note static">📝 <span>${esc(note)}</span></p>` : ''}
-    <a class="btn btn-block yt-btn" href="${esc(youtubeLink(ex))}" target="_blank" rel="noopener noreferrer">▶ Дивитись техніку на YouTube</a>
+    <a class="btn btn-block yt-btn" href="${esc(youtubeLink(ex))}" target="_blank" rel="noopener noreferrer"><svg class="yt-ic" viewBox="0 0 26 18" aria-hidden="true"><rect width="26" height="18" rx="5" fill="#fff"/><path d="M10.5 5v8l7-4z" fill="#ff0033"/></svg>Дивитись техніку на YouTube</a>
     <div>
       <h3>Техніка виконання</h3>
       ${ex.steps.length ? `<ol class="steps">${ex.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>` : '<p class="muted">Кроки не додано.</p>'}

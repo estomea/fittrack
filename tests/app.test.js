@@ -693,7 +693,8 @@ describe('UI rendering', async () => {
     }
     assert.match(outputs[1], /PR/);
     assert.match(outputs[2], /= 36 кг разом/);
-    assert.match(outputs[1], /Минулого разу: 16 кг × 10/);
+    assert.match(outputs[1], /Минулого разу 16 кг × 10/);
+    assert.match(outputs[1], /↺<\/span> 16×10/);
   });
 
   test('library filters by equipment, group, favourites and search', () => {
@@ -1001,7 +1002,8 @@ describe('Minimal workout UI (v1.2)', async () => {
       assert.equal((row.match(/data-action="row-step"/g) || []).length, 2);
       assert.equal((row.match(/data-action="set-done"/g) || []).length, 1);
     }
-    assert.match(rows[0], /class="set-prev"[^>]*>Минулого разу: 14 кг × 12/);
+    assert.match(rows[0], /class="set-prev"[^>]*aria-label="Минулого разу 14 кг × 12/);
+    assert.match(rows[0], /↺<\/span> 14×12</);
     assert.match(rows[1], /value="15"/);
   });
 
@@ -1039,5 +1041,48 @@ describe('Minimal workout UI (v1.2)', async () => {
     assert.match(closed, /<summary>/);
     const open = ui.renderProfile({ ...base, folds: new Set(['backup']) });
     assert.match(open, /data-fold="backup" open>/);
+  });
+});
+
+describe('Native mobile shell (iOS HIG / Material 3)', () => {
+  const css = fs.readFileSync(path.join(PUBLIC, 'styles.css'), 'utf8');
+  const html = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8');
+  const rule = (selector) => {
+    const m = css.match(new RegExp(`(^|\\n)${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`));
+    assert.ok(m, `missing rule ${selector}`);
+    return m[2];
+  };
+
+  test('safe areas, translucent tab bar and system fonts', () => {
+    assert.match(html, /viewport-fit=cover/);
+    assert.match(css, /env\(safe-area-inset-top/);
+    assert.match(css, /env\(safe-area-inset-bottom/);
+    assert.match(rule('.tabbar'), /backdrop-filter: saturate\(180%\) blur\(20px\)/);
+    assert.match(css, /-apple-system, BlinkMacSystemFont, 'SF Pro Text'.*Roboto/);
+    assert.match(rule(':root'), /--bg: #000000/);
+    assert.match(rule(':root'), /--card: #1c1c1e/);
+    assert.match(rule('.card'), /border: 0; border-radius: var\(--radius\)/);
+    const tabs = [...html.matchAll(/data-tab="[a-z]+" aria-selected="(true|false)">\s*<svg[^]*?<\/svg>([^<]+)</g)].map((m) => m[2].trim());
+    assert.equal(tabs.length, 5);
+    for (const label of tabs) assert.doesNotMatch(label, /\s/, `tab label "${label}" is one word`);
+  });
+
+  test('bottom sheets have a grabber, 20px top radius and slide-up animation', () => {
+    const sheet = rule('.modal-sheet');
+    assert.match(sheet, /border-radius: 20px 20px 0 0/);
+    assert.match(sheet, /animation: sheet-up/);
+    assert.match(css, /@keyframes sheet-up \{ from \{ transform: translateY\(100%\); \}/);
+    assert.match(css, /\.modal-sheet::before/);
+  });
+
+  test('set inputs are ≥48px tall with ≥16px text (no iOS zoom) and the check is round', () => {
+    const input = rule('.sf-input');
+    assert.match(input, /height: 48px/);
+    assert.ok(Number(input.match(/font-size: (\d+)px/)[1]) >= 16);
+    assert.ok(Number(rule('.input, select.input, textarea.input').match(/font-size: (\d+)px/)[1]) >= 16);
+    assert.match(rule('.check-btn'), /border-radius: 50%/);
+    for (const block of css.match(/@media \(max-width: 370px\) \{[^@]*\}/g) || []) {
+      for (const m of block.matchAll(/\.sf-input \{ font-size: (\d+)px/g)) assert.ok(Number(m[1]) >= 16);
+    }
   });
 });

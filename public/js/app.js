@@ -162,7 +162,7 @@ function switchTab(tab) {
 function applyTheme() {
   document.documentElement.dataset.theme = state.settings.theme;
   const meta = qs('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', state.settings.theme === 'light' ? '#f3f4f6' : '#0f1115');
+  if (meta) meta.setAttribute('content', state.settings.theme === 'light' ? '#f2f2f7' : '#000000');
 }
 
 function updateNetStatus() {
@@ -205,6 +205,44 @@ function closeModal() {
   state.confirmFn = null;
   cancelAnimationFrame(state.phaseRaf);
   state.phaseRaf = 0;
+}
+
+/** Native-style bottom sheet: drag the grabber / title down to dismiss. */
+function initSheetDrag() {
+  const modal = byId('modal');
+  let drag = null;
+  modal.addEventListener('pointerdown', (e) => {
+    const sheet = e.target.closest && e.target.closest('.modal-sheet');
+    if (!sheet || e.button > 0) return;
+    const onHead = e.target.closest('.modal-head') && !e.target.closest('button');
+    const onGrabber = e.target === sheet && e.clientY - sheet.getBoundingClientRect().top < 28;
+    if (!onHead && !onGrabber) return;
+    drag = { sheet, id: e.pointerId, y0: e.clientY, t0: performance.now(), dy: 0 };
+    sheet.classList.remove('settling');
+    sheet.classList.add('dragging');
+    try { e.target.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  });
+  modal.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    drag.dy = Math.max(0, e.clientY - drag.y0);
+    drag.sheet.style.transform = `translateY(${drag.dy}px)`;
+  });
+  const end = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const { sheet, dy, t0 } = drag;
+    drag = null;
+    sheet.classList.remove('dragging');
+    sheet.classList.add('settling');
+    const velocity = dy / Math.max(1, performance.now() - t0);
+    if (dy > 110 || (dy > 30 && velocity > 0.6)) {
+      sheet.style.transform = 'translateY(100%)';
+      setTimeout(() => { if (sheet.isConnected) closeModal(); }, 200);
+    } else {
+      sheet.style.transform = '';
+    }
+  };
+  modal.addEventListener('pointerup', end);
+  modal.addEventListener('pointercancel', end);
 }
 
 function confirmModal(opts, fn) {
@@ -1479,6 +1517,7 @@ async function boot() {
   document.addEventListener('input', onInput);
   document.addEventListener('change', onChange);
   document.addEventListener('keydown', onKeyDown);
+  initSheetDrag();
   // Select the whole number on focus so a new value can be typed straight away.
   document.addEventListener('focusin', (e) => {
     if (e.target.matches && e.target.matches('.sf-input')) setTimeout(() => { try { e.target.select(); } catch { /* ignore */ } }, 0);
