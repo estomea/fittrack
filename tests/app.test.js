@@ -1188,7 +1188,7 @@ describe('Weekly plan, stability and home dashboard', async () => {
     assert.equal((html.match(/data-action="day-plan"/g) || []).length, 7);
     assert.match(html, /class="wd today"/);
     for (const cls of ['done', 'rest', 'planned']) assert.match(html, new RegExp(`wd-dot ${cls}`));
-    assert.match(html, /<span class="wd-label">Відпочинок<\/span>/);
+    assert.match(html, /<span class="wd-label">—<\/span>/);
     assert.match(html, /План<\/span>.*Виконано<\/span>.*Відпочинок<\/span>/s);
     assert.match(html, /Натисніть на день, щоб змінити/);
     assert.match(html, /Серія поспіль без пропусків/);

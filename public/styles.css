@@ -480,7 +480,7 @@ svg.body { display: block; }
 .heat-wrap figure { margin: 0; text-align: center; }
 .heat-wrap figcaption { font-size: 12px; color: var(--muted); margin-top: 2px; }
 .heat-wrap svg { width: 100%; height: 300px; }
-.heat-legend { display: flex; justify-content: space-between; gap: 6px; margin-top: 8px; font-size: 11px; color: var(--muted); }
+.heat-legend { display: flex; justify-content: space-between; gap: 6px; margin: 8px 0 10px; font-size: 11px; color: var(--muted); }
 .heat-legend span { display: flex; align-items: center; gap: 4px; }
 .heat-legend i { width: 14px; height: 14px; border-radius: 4px; display: inline-block; }
 .hl-0 { background: #2a2f3a; } .hl-1 { background: rgba(255, 59, 48, 0.3); } .hl-2 { background: rgba(255, 59, 48, 0.65); } .hl-3 { background: #ff3b30; }
@@ -537,6 +537,8 @@ svg.body { display: block; }
 .modal-head .icon-btn { width: 32px; height: 32px; flex-basis: 32px; border-radius: 50%; background: var(--card-2); color: var(--muted); }
 .modal-head .icon-btn .ic { width: 16px; height: 16px; }
 .modal-body { padding: 8px 20px 16px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: var(--gap); }
+/* Дочірні блоки не стискаються: інакше рядок фільтрів (.hscroll) сплющується, коли список довгий */
+.modal-body > * { flex-shrink: 0; }
 .modal-foot { display: flex; gap: 8px; padding: 12px 20px 16px; border-top: 0.5px solid var(--line); flex-wrap: wrap; }
 .modal-foot .btn { flex: 1; }
 .pick-list { display: flex; flex-direction: column; gap: 6px; }

@@ -176,7 +176,7 @@ function renderHome(ctx) {
     return `<button type="button" class="wd${d.isToday ? ' today' : ''}" data-action="day-plan" data-date="${d.key}" aria-label="${esc(fmtDayTitle(d.key))}: ${esc(label)}, ${stateText}">
         <span class="wd-dow">${esc(dow)}</span>
         <span class="wd-dot ${d.status}">${d.status === 'done' ? '✓' : n}</span>
-        <span class="wd-label">${esc(label)}</span>
+        <span class="wd-label">${esc(d.plan.train || d.status === 'done' ? label : '—')}</span>
       </button>`;
   }).join('');
 
@@ -826,7 +826,7 @@ function renderMeasurements(ctx) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '1.4.0';
+export const APP_VERSION = '1.4.1';
 
 /** Collapsible profile section; its open state survives re-renders. */
 function fold(ctx, id, title, summary, body) {
