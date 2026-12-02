@@ -1510,3 +1510,17 @@ describe('Gym machines and cardio (v1.6)', async () => {
     assert.doesNotMatch(html.replace(/"[^"]*"/g, '""'), /<[^>]*\sstyle=/);
   });
 });
+
+describe('Robust start-up (v1.6.2)', () => {
+  test('the app never sets hidden on an element it did not check', async () => {
+    const fs = await import('node:fs');
+    const src = fs.readFileSync(new URL('../public/js/app.js', import.meta.url), 'utf8');
+    assert.doesNotMatch(src, /byId\([^)]*\)\.hidden\s*=/);
+    assert.match(src, /SHELL_IDS/);
+    assert.match(src, /repairShell/);
+    const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+    for (const id of ['views', 'view-workout', 'view-library', 'view-progress', 'view-profile', 'set-editor', 'rest-timer', 'tabbar', 'modal', 'toast']) {
+      assert.match(html, new RegExp(`id="${id}"`), id);
+    }
+  });
+});

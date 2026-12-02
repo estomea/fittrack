@@ -19,6 +19,10 @@ export const VIEW_IDS = {
 };
 
 const byId = (id) => document.getElementById(id);
+/** Show/hide an element; a missing element is ignored instead of breaking the app. */
+const setHidden = (el, value) => { if (el) el.hidden = value; };
+/** Elements index.html must contain. If any is missing, the page came from a stale cache. */
+const SHELL_IDS = ['views', ...Object.values(VIEW_IDS), 'set-editor', 'rest-timer', 'tabbar', 'modal', 'toast'];
 const qs = (selector, root = document) => root.querySelector(selector);
 const qsa = (selector, root = document) => [...root.querySelectorAll(selector)];
 
@@ -144,6 +148,7 @@ function renderView(tab = state.tab) {
 function renderEditor() {
   const el = byId('set-editor');
   const html = state.tab === 'workout' && state.workoutScreen === 'active' ? ui.renderSetEditor(ctx()) : '';
+  if (!el) return;
   el.innerHTML = html;
   el.hidden = !html;
   document.body.classList.toggle('editor-on', Boolean(html));
@@ -151,8 +156,7 @@ function renderEditor() {
 
 function render() {
   for (const [tab, id] of Object.entries(VIEW_IDS)) {
-    const el = byId(id);
-    el.hidden = tab !== state.tab;
+    setHidden(byId(id), tab !== state.tab);
   }
   for (const btn of qsa('#tabbar [data-tab]')) btn.setAttribute('aria-selected', String(btn.dataset.tab === state.tab));
   renderView();
@@ -185,6 +189,7 @@ function updateNetStatus() {
 let toastTimer = 0;
 function toast(text, ms = 2400) {
   const el = byId('toast');
+  if (!el) return;
   el.textContent = text;
   el.hidden = false;
   clearTimeout(toastTimer);
@@ -195,6 +200,7 @@ function toast(text, ms = 2400) {
 
 function openModal(html, kind) {
   const el = byId('modal');
+  if (!el) return;
   const refresh = !el.hidden && state.modal === kind; // same sheet re-rendered: no slide-in again
   el.innerHTML = html;
   el.hidden = false;
@@ -206,8 +212,7 @@ function openModal(html, kind) {
 
 function closeModal() {
   const el = byId('modal');
-  el.hidden = true;
-  el.innerHTML = '';
+  if (el) { el.hidden = true; el.innerHTML = ''; }
   state.modal = null;
   state.picker = null;
   state.plate = null;
@@ -694,7 +699,7 @@ function startRest(seconds) {
   t.total = seconds;
   t.endsAt = Date.now() + seconds * 1000;
   t.running = true;
-  byId('rest-timer').hidden = false;
+  setHidden(byId('rest-timer'), false);
   byId('rest-timer').classList.remove('done');
   byId('rt-label').textContent = 'Відпочинок';
   document.body.classList.add('timer-on');
@@ -733,7 +738,7 @@ function stopRest() {
   t.running = false;
   clearInterval(t.tick);
   clearTimeout(t.hideTimeout);
-  byId('rest-timer').hidden = true;
+  setHidden(byId('rest-timer'), true);
   document.body.classList.remove('timer-on');
 }
 
@@ -1712,7 +1717,47 @@ function registerServiceWorker() {
 
 // ================================================================ boot
 
+/**
+ * The page is missing parts of the app (an old copy from the browser cache or a page changed by an
+ * extension): drop FitTrack's cached app files (animations and all user data stay), unregister the
+ * service worker and reload once from the network.
+ */
+async function repairShell(missing) {
+  let tried = false;
+  try { tried = sessionStorage.getItem('fittrack.repair') === '1'; sessionStorage.setItem('fittrack.repair', '1'); } catch { /* ignore */ }
+  if (!tried) {
+    try {
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.filter((k) => k.startsWith('fittrack-') && k !== MEDIA_CACHE).map((k) => caches.delete(k)));
+      }
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.unregister()));
+      }
+    } catch { /* reload anyway */ }
+    window.location.reload();
+    return;
+  }
+  const box = document.createElement('div');
+  box.className = 'boot-error';
+  box.setAttribute('role', 'alert');
+  box.textContent = `FitTrack не зміг завантажитися повністю (немає: ${missing.join(', ')}). Ваші дані збережені. Оновіть сторінку з очищенням кешу (Ctrl+Shift+R) або вимкніть розширення-блокувальники для цього сайту.`;
+  document.body.prepend(box);
+}
+
+function errorWhere(err) {
+  const line = String((err && err.stack) || '').split('\n').find((l) => /\/js\/[\w-]+\.js:\d+/.test(l));
+  const m = line && line.match(/\/js\/([\w-]+\.js):(\d+)/);
+  return m ? ` [${m[1]}:${m[2]} · v${ui.APP_VERSION}]` : ` [v${ui.APP_VERSION}]`;
+}
+
 async function boot() {
+  const missing = SHELL_IDS.filter((id) => !byId(id));
+  if (missing.length) { await repairShell(missing); return; }
+  try { sessionStorage.removeItem('fittrack.repair'); } catch { /* ignore */ }
+  window.addEventListener('error', (e) => { if (e.error) toast(`${e.error.message}${errorWhere(e.error)}`, 6000); });
+  window.addEventListener('unhandledrejection', (e) => { const r = e.reason; toast(`${(r && r.message) || r}${errorWhere(r)}`, 6000); });
   state.settings = storage.loadSettings();
   applyTheme();
   const now = new Date();
@@ -1734,7 +1779,7 @@ async function boot() {
     requestWakeLock();
   }
 
-  document.addEventListener('click', (e) => { onClick(e).catch((err) => toast(err.message, 4000)); });
+  document.addEventListener('click', (e) => { onClick(e).catch((err) => toast(`${err.message}${errorWhere(err)}`, 6000)); });
   document.addEventListener('input', onInput);
   document.addEventListener('change', onChange);
   document.addEventListener('keydown', onKeyDown);

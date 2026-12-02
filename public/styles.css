@@ -730,3 +730,7 @@ input.input[type='date']::-webkit-date-and-time-value { text-align: left; }
 .frames .f1 { animation: frame-swap 2.4s ease-in-out infinite; }
 @keyframes frame-swap { 0%, 30% { opacity: 0; } 50%, 80% { opacity: 1; } 100% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .frames .f1 { animation-duration: 6s; } }
+.boot-error {
+  margin: calc(16px + var(--safe-t)) 16px 0; padding: 14px 16px; border-radius: 14px;
+  background: var(--card); color: var(--text); font-size: 15px; line-height: 1.4; box-shadow: var(--shadow);
+}
