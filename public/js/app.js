@@ -8,6 +8,7 @@ import { uid, nowISO, countLive, sanitizeYoutubeUrl, isValidYoutubeInput } from 
 import * as storage from './storage.js';
 import * as ui from './ui.js';
 import { phaseFrame, exerciseLoad } from './svg-anatomy.js';
+import { allMediaUrls, MEDIA_HOST } from './media.js';
 
 /** Static element ids of index.html (verified by the test suite). */
 export const VIEW_IDS = {
@@ -250,6 +251,38 @@ function initSheetDrag() {
   };
   modal.addEventListener('pointerup', end);
   modal.addEventListener('pointercancel', end);
+}
+
+// ===================================================== offline animations
+
+const MEDIA_CACHE = 'fittrack-media-v1';
+
+async function saveMediaOffline(button) {
+  if (!('caches' in window)) { toast('Цей браузер не вміє зберігати анімації офлайн'); return; }
+  if (!navigator.onLine) { toast('Підключіться до інтернету (краще Wi-Fi) і спробуйте ще раз'); return; }
+  const urls = allMediaUrls().filter((u) => u.startsWith(`${MEDIA_HOST}/`));
+  const cache = await caches.open(MEDIA_CACHE);
+  let done = 0;
+  let failed = 0;
+  if (button) button.disabled = true;
+  const queue = urls.slice();
+  const worker = async () => {
+    while (queue.length) {
+      const url = queue.shift();
+      try {
+        if (!(await cache.match(url))) {
+          const res = await fetch(url, { mode: 'cors', credentials: 'omit' });
+          if (!res.ok) throw new Error(String(res.status));
+          await cache.put(url, res);
+        }
+      } catch { failed += 1; }
+      done += 1;
+      if (button) button.textContent = `Збереження… ${Math.round((done / urls.length) * 100)}%`;
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  if (button) { button.disabled = false; button.textContent = 'Зберегти всі анімації на телефон'; }
+  toast(failed ? `Збережено ${urls.length - failed} з ${urls.length}. Спробуйте ще раз для решти.` : 'Усі анімації збережено — працюватимуть без інтернету', 4000);
 }
 
 // ========================================================= weekly plan
@@ -1131,6 +1164,7 @@ async function onClick(e) {
       switchTab(d.tab);
       if (d.anchor) { const target = byId(d.anchor); if (target) target.scrollIntoView({ block: 'start' }); }
       break;
+    case 'media-offline': saveMediaOffline(el); break;
     case 'open-active': state.workoutScreen = 'active'; render(); window.scrollTo(0, 0); break;
     case 'workout-home': stopHold(false); state.editing = null; state.workoutScreen = 'home'; render(); window.scrollTo(0, 0); break;
     case 'analytics-sub': state.analytics = d.value === 'calendar' ? 'calendar' : 'overview'; renderView('progress'); break;
@@ -1606,6 +1640,17 @@ async function boot() {
   document.addEventListener('focusin', (e) => {
     if (e.target.matches && e.target.matches('.sf-input')) setTimeout(() => { try { e.target.select(); } catch { /* ignore */ } }, 0);
   });
+  // Library animation unavailable (offline and not saved yet): show FitTrack's own figure instead.
+  document.addEventListener('error', (e) => {
+    const img = e.target;
+    if (!(img instanceof HTMLImageElement) || !img.hasAttribute('data-media-fallback')) return;
+    const box = img.parentElement;
+    const fallback = box && box.querySelector('.media-fallback');
+    img.hidden = true;
+    if (fallback) fallback.hidden = false;
+    const credit = box && box.querySelector('.media-credit');
+    if (credit) credit.hidden = true;
+  }, true);
   // Remember which collapsible Profile sections are open across re-renders.
   document.addEventListener('toggle', (e) => {
     const id = e.target && e.target.dataset && e.target.dataset.fold;

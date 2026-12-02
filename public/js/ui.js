@@ -13,6 +13,7 @@ import {
 import { EQUIPMENT, GROUPS, MUSCLES, SET_TYPES } from './data.js';
 import { renderBody, exerciseThumb, exerciseBodies, groupIcon, phaseSVG, plateSVG, exerciseLoad } from './svg-anatomy.js';
 import { PLATE_SIZES, youtubeLink, isValidYoutubeInput } from './schema.js';
+import { exerciseMedia, MEDIA_ATTRIBUTION, MEDIA_ATTRIBUTION_URL } from './media.js';
 
 // ------------------------------------------------------------- helpers
 
@@ -107,6 +108,13 @@ function prevCompact(prevSet, ex, ctx) {
   if (ex && ex.measure === 'time') return `${wTxt ? `${wTxt}×` : ''}${prevSet.reps} с`;
   if (!wTxt) return `${prevSet.reps} повт.`;
   return `${wTxt}×${prevSet.reps}`;
+}
+
+/** Library / picker thumbnail: illustrated still from the exercise library, our body map as fallback. */
+function thumbVisual(ex) {
+  const media = exerciseMedia(ex.id);
+  if (!media) return exerciseThumb(ex);
+  return `<span class="media-thumb"><img class="thumb-img" src="${esc(media.jpg)}" alt="" width="180" height="180" loading="lazy" decoding="async" data-media-fallback><span class="media-fallback" hidden>${exerciseThumb(ex)}</span></span>`;
 }
 
 function equipmentNote(ex) {
@@ -635,7 +643,7 @@ export function renderLibraryResults(ctx) {
     return `
       <div class="ex-tile">
         <button type="button" class="tile-open" data-action="tech" data-ex="${esc(ex.id)}">
-          <div class="tile-body">${exerciseThumb(ex)}</div>
+          <div class="tile-body">${thumbVisual(ex)}</div>
           <div class="tile-name">${esc(ex.name)}</div>
           <div class="tile-meta">${esc(EQUIPMENT[ex.equipment])} · ${esc(GROUPS[ex.group] ? GROUPS[ex.group].name : '')}${ex.custom ? ' · власна' : ''}</div>
         </button>
@@ -827,7 +835,7 @@ function renderMeasurements(ctx) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '1.4.4';
+export const APP_VERSION = '1.5.0';
 
 /** Collapsible profile section; its open state survives re-renders. */
 function fold(ctx, id, title, summary, body) {
@@ -897,7 +905,11 @@ export function renderProfile(ctx) {
       <div class="set-line"><div class="lbl">Тренувань</div><b>${ctx.workouts.length}</b></div>
       <div class="set-line"><div class="lbl">Власних вправ</div><b>${ctx.allExercises.filter((e) => e.custom).length}</b></div>
       <div class="set-line"><div class="lbl">Вправ у базі</div><b>${ctx.allExercises.length}</b></div>
-      <div class="set-line"><div class="lbl">Версія</div><span class="muted">FitTrack ${APP_VERSION}</span></div>`)}`;
+      <div class="set-line"><div class="lbl">Версія</div><span class="muted">FitTrack ${APP_VERSION}</span></div>`)}
+    ${fold(ctx, 'media', 'Анімації вправ', 'Для залу без інтернету', `
+      <p class="muted small">Анімації вправ завантажуються з інтернету й запамʼятовуються після першого перегляду. Щоб усі вони працювали в залі без мережі, збережіть їх заздалегідь через Wi-Fi (≈ 15 МБ).</p>
+      <button type="button" class="btn btn-block" data-action="media-offline">Зберегти всі анімації на телефон</button>
+      <p class="muted tiny">Анімації ${esc(MEDIA_ATTRIBUTION)} — <a href="${esc(MEDIA_ATTRIBUTION_URL)}" target="_blank" rel="noopener noreferrer">gymvisual.com</a></p>`)}`;
 }
 
 // ============================================================= MODALS
@@ -908,6 +920,24 @@ export function modalShell(title, body, foot = '') {
     <div class="modal-body">${body}</div>
     ${foot ? `<div class="modal-foot">${foot}</div>` : ''}
   </div>`;
+}
+
+function phaseBox(ex, ctx, hidden = false) {
+  return `<div class="phase-box${hidden ? ' media-fallback' : ''}"${hidden ? ' hidden' : ''}>
+      ${phaseSVG(ex.anim, 0, 'Анімація фаз руху', { load: exerciseLoad(ex) })}
+      ${seg([['0', 'Вихідне положення'], ['auto', '▶ Рух'], ['1', 'Пікове скорочення']], ctx.phaseMode, 'phase')}
+    </div>`;
+}
+
+/** Animated demonstration: library animation when available (online or cached), our figure otherwise. */
+function techVisual(ex, ctx) {
+  const media = exerciseMedia(ex.id);
+  if (!media) return phaseBox(ex, ctx);
+  return `<figure class="media-box">
+      <img class="ex-media" src="${esc(media.gif)}" alt="Анімація виконання: ${esc(ex.name)}" width="180" height="180" decoding="async" data-media-fallback>
+      <figcaption class="media-credit">Анімація <a href="${esc(MEDIA_ATTRIBUTION_URL)}" target="_blank" rel="noopener noreferrer">${esc(MEDIA_ATTRIBUTION)}</a></figcaption>
+      ${phaseBox(ex, ctx, true)}
+    </figure>`;
 }
 
 export function modalTechnique(ctx, ex) {
@@ -924,19 +954,19 @@ export function modalTechnique(ctx, ex) {
       ${ex.perSide ? '<span class="chip">На кожну сторону</span>' : ''}
       ${ex.measure === 'time' ? '<span class="chip">На час</span>' : ''}
     </div>
-    <div class="phase-box">
-      ${phaseSVG(ex.anim, 0, 'Анімація фаз руху', { load: exerciseLoad(ex) })}
-      ${seg([['0', 'Вихідне положення'], ['auto', '▶ Рух'], ['1', 'Пікове скорочення']], ctx.phaseMode, 'phase')}
-    </div>
+    ${techVisual(ex, ctx)}
     ${note ? `<p class="ex-note static">📝 <span>${esc(note)}</span></p>` : ''}
     <a class="btn btn-block yt-btn" href="${esc(youtubeLink(ex))}" target="_blank" rel="noopener noreferrer"><svg class="yt-ic" viewBox="0 0 26 18" aria-hidden="true"><rect width="26" height="18" rx="5" fill="#fff"/><path d="M10.5 5v8l7-4z" fill="#ff0033"/></svg>Дивитись техніку на YouTube</a>
     <div>
       <h3>Техніка виконання</h3>
       ${ex.steps.length ? `<ol class="steps">${ex.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>` : '<p class="muted">Кроки не додано.</p>'}
     </div>
-    <div class="tech-bodies">${exerciseBodies(ex)}</div>
-    <p class="small"><b class="accent">Основні:</b> ${muscles(ex.primary)}${ex.secondary.length ? `<br><b class="muted">Допоміжні:</b> ${muscles(ex.secondary)}` : ''}</p>
-    ${alts.length ? `<div><h3>Чим замінити</h3><div class="pick-list">${alts.map((a) => `<button type="button" class="pick-item" data-action="tech" data-ex="${esc(a.id)}">${exerciseThumb(a)}<span>${esc(a.name)}<small>${esc(EQUIPMENT[a.equipment])}</small></span></button>`).join('')}</div></div>` : ''}`;
+    <div>
+      <h3>Цільові мʼязи</h3>
+      <div class="tech-bodies">${exerciseBodies(ex)}</div>
+      <p class="small muscle-legend"><span><i class="mdot primary"></i><b>Основні:</b> ${muscles(ex.primary)}</span>${ex.secondary.length ? `<span><i class="mdot secondary"></i><b>Допоміжні:</b> ${muscles(ex.secondary)}</span>` : ''}</p>
+    </div>
+    ${alts.length ? `<div><h3>Чим замінити</h3><div class="pick-list">${alts.map((a) => `<button type="button" class="pick-item" data-action="tech" data-ex="${esc(a.id)}">${thumbVisual(a)}<span>${esc(a.name)}<small>${esc(EQUIPMENT[a.equipment])}</small></span></button>`).join('')}</div></div>` : ''}`;
   const foot = `
     <button type="button" class="btn" data-action="fav" data-ex="${esc(ex.id)}">${fav ? '★ В обраному' : '☆ В обране'}</button>
     ${inWorkout ? '<button type="button" class="btn btn-primary" data-action="modal-close">Повернутися до тренування</button>' : `<button type="button" class="btn btn-primary" data-action="tech-add" data-ex="${esc(ex.id)}">${ctx.draft ? 'Додати до тренування' : 'Почати з цією вправою'}</button>`}
@@ -957,7 +987,7 @@ export function modalPicker(ctx) {
 }
 
 function pickItem(ex) {
-  return `<button type="button" class="pick-item" data-action="pick" data-ex="${esc(ex.id)}">${exerciseThumb(ex)}<span>${esc(ex.name)}<small>${esc(equipmentNote(ex))}</small></span></button>`;
+  return `<button type="button" class="pick-item" data-action="pick" data-ex="${esc(ex.id)}">${thumbVisual(ex)}<span>${esc(ex.name)}<small>${esc(equipmentNote(ex))}</small></span></button>`;
 }
 
 export function renderPickResults(ctx) {

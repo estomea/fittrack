@@ -690,3 +690,21 @@ svg.body { display: block; }
   padding: 8px; margin: 0 -8px; border-radius: 18px; background: var(--bg);
   box-shadow: 0 -6px 20px -12px rgba(0, 0, 0, 0.35);
 }
+
+/* ------------------------------------------- exercise library animations */
+.media-box { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.ex-media {
+  display: block; width: 100%; max-width: 360px; aspect-ratio: 1 / 1; height: auto; margin: 0 auto;
+  border-radius: 18px; background: #fff; object-fit: contain;
+}
+.media-credit { text-align: center; font-size: 11px; color: var(--muted); }
+.media-credit a, .fold-body a { color: inherit; }
+.media-thumb { display: inline-flex; align-items: center; justify-content: center; }
+.thumb-img { display: block; border-radius: 12px; background: #fff; object-fit: contain; }
+.tile-body .thumb-img { width: 120px; height: 120px; }
+.pick-item .thumb-img { width: 44px; height: 44px; border-radius: 10px; }
+.pick-item { grid-template-columns: 44px 1fr; }
+.muscle-legend { display: flex; flex-direction: column; gap: 4px; }
+.mdot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
+.mdot.primary { background: #ff3b30; }
+.mdot.secondary { background: #3b82f6; }

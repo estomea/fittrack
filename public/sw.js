@@ -2,7 +2,12 @@
 // Precaches the whole app shell so it works fully offline. Bump VERSION on
 // every release so clients pick up the new files.
 
-const VERSION = 'fittrack-v1.4.4';
+const VERSION = 'fittrack-v1.5.0';
+
+// Exercise animations (third-party host) live in their own cache that survives app updates.
+const MEDIA_CACHE = 'fittrack-media-v1';
+const MEDIA_ORIGIN = 'https://raw.githubusercontent.com';
+const MEDIA_PATH = '/hasaneyldrm/exercises-dataset/';
 
 const PRECACHE = [
   './',
@@ -16,6 +21,7 @@ const PRECACHE = [
   './js/schema.js',
   './js/data.js',
   './js/svg-anatomy.js',
+  './js/media.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
@@ -33,7 +39,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('fittrack-') && k !== VERSION).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('fittrack-') && k !== VERSION && k !== MEDIA_CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -42,6 +48,10 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
+  if (url.origin === MEDIA_ORIGIN && url.pathname.startsWith(MEDIA_PATH)) {
+    event.respondWith(mediaResponse(req));
+    return;
+  }
   if (url.origin !== self.location.origin) return;
   // Backup API: always network, never cached.
   if (url.pathname.includes('/api/')) return;
@@ -78,6 +88,20 @@ self.addEventListener('fetch', (event) => {
     }),
   );
 });
+
+/** Cache-first for exercise animations; fetched with CORS so the cache holds real (non-opaque) files. */
+async function mediaResponse(req) {
+  const cache = await caches.open(MEDIA_CACHE);
+  const cached = await cache.match(req.url);
+  if (cached) return cached;
+  try {
+    const res = await fetch(req.url, { mode: 'cors', credentials: 'omit' });
+    if (res.ok) cache.put(req.url, res.clone());
+    return res;
+  } catch {
+    return fetch(req);
+  }
+}
 
 self.addEventListener('message', (event) => {
   if (event.data === 'skip-waiting') self.skipWaiting();

@@ -1,0 +1,131 @@
+// FitTrack — media.js
+// Exercise animations from the Gym visual library (© Gym visual — https://gymvisual.com/),
+// as redistributed in the open exercises-dataset (180×180 GIF + JPG thumbnail per exercise).
+// Files are loaded from the internet on demand and kept by the service worker for offline use.
+// Exercises without an entry fall back to FitTrack's own animated figure.
+
+export const MEDIA_ATTRIBUTION = '© Gym visual';
+export const MEDIA_ATTRIBUTION_URL = 'https://gymvisual.com/';
+export const MEDIA_HOST = 'https://raw.githubusercontent.com';
+const BASE = `${MEDIA_HOST}/hasaneyldrm/exercises-dataset/7455efae41b330c265e7cd4b78dfa848e7ce5ebd`;
+
+/** FitTrack exercise id → media file stem ("0001-2gPfomN"). */
+export const MEDIA = Object.freeze({
+  'db-bench-flat': '0289-SpYC0Kp',
+  'db-bench-30': '0314-ns0SIbU',
+  'db-bench-45': '0314-ns0SIbU',
+  'db-bench-decline': '0301-DwhEmmE',
+  'db-fly-flat': '0308-yz9nUhF',
+  'db-fly-incline': '0319-ESOd5Pl',
+  'db-press-squeeze': '0352-pP8wP2P',
+  'db-pullover-chest': '0375-9XjtHvS',
+  'db-row-one': '0292-C0MA9bC',
+  'db-row-two': '0293-BJ0Hz5L',
+  'db-row-seal': '0327-7vG5o25',
+  'db-shrug-stand': '0406-NJzBsGJ',
+  'db-shrug-incline': '0329-JymLInS',
+  'db-rear-fly-rhomb': '0383-EAs3xL9',
+  'db-pullover-lats': '0433-i8BdLTK',
+  'db-row-kroc': '0292-C0MA9bC',
+  'db-press-seated': '0405-znQUdHY',
+  'db-press-standing': '0426-A6wtbuL',
+  'db-arnold': '2137-Xy4jlWA',
+  'db-lateral-stand': '0334-DsgkuIt',
+  'db-lateral-seated': '0396-hxyTtWj',
+  'db-lateral-lean': '0356-Yg7MJAT',
+  'db-front-raise': '0310-3eGE2JC',
+  'db-rear-fly': '0378-8DiFDVA',
+  'db-upright-row': '0437-ainizkb',
+  'db-press-one': '0361-84RyJf8',
+  'db-rdl': '1459-rR0LJzx',
+  'db-rdl-single': '1757-gKozT8X',
+  'db-bulgarian': '0410-qx4fgX7',
+  'db-goblet': '1760-yn8yg1r',
+  'db-squat': '0413-HsvHqgf',
+  'db-lunge': '0336-RRWFUcw',
+  'db-lunge-reverse': '0381-SSsBDwB',
+  'db-step-up': '0431-aXtJhlg',
+  'db-glute-bridge': '1409-qKBpF7I',
+  'db-calf-raise': '0417-dPmaUaU',
+  'db-lunge-walk': '1460-IZVHb27',
+  'db-curl-supinated': '0294-NbVPDMW',
+  'db-curl-incline': '0318-ae9UoXQ',
+  'db-hammer': '0313-slDvUAU',
+  'db-concentration': '0297-gvsWLQw',
+  'db-preacher': '0372-jivWf8n',
+  'db-zottman': '0439-kXaIn5A',
+  'db-wrist-curl': '0401-2dImyQ8',
+  'db-french-lying': '0351-mpKZGWz',
+  'db-overhead-two': '2188-kont8Ut',
+  'db-overhead-one': '0362-nAuHPcD',
+  'db-kickback': '0333-W6PxUkg',
+  'db-press-close': '1731-7jGOBF3',
+  'db-tate': '0436-s5PdDyY',
+  'db-russian-twist': '0846-fZFZ704',
+  'db-crunch': '0832-s8nrDXF',
+  'db-side-bend': '0407-IpONWYv',
+  'db-carry': '2133-qPEzJjA',
+  'db-crunch-decline': '0277-9Ap7miY',
+  'm-pec-deck': '0596-v3xmPAR',
+  'm-pec-deck-rear': '0602-myfUsKf',
+  'm-hammer-press': '0577-T0yTjgW',
+  'm-hammer-row': '1350-7I6LNUG',
+  'm-smith-press': '0748-trqKQv2',
+  'm-smith-squat': '0770-jFtipLl',
+  'm-cross-high': '0155-0CXGHya',
+  'm-cross-low': '0179-FVmZVhk',
+  'm-pulldown': '0150-eYnzaCm',
+  'm-row-seated': '0861-fUBheHs',
+  'm-leg-ext': '0585-my33uHU',
+  'm-leg-curl': '0586-17lJ1kr',
+  'm-leg-press': '0739-10Z2DXU',
+  'm-pushdown': '0200-dU605di',
+  'm-cable-curl': '0868-G08RZcQ',
+  'm-cable-lateral': '0192-wEulIzp',
+  'bb-bench': '0025-EIeI8Vf',
+  'bb-bench-incline': '0047-3TZduzM',
+  'bb-squat': '0043-qXTaZnJ',
+  'bb-deadlift': '0032-ila4NZS',
+  'bb-rdl': '0085-wQ2c4XD',
+  'bb-ohp': '1457-Kyd9Rz5',
+  'bb-row': '0027-eZyBC3j',
+  'bb-curl': '0031-25GPyDY',
+  'bb-hip-thrust': '1409-qKBpF7I',
+  'bw-pullup': '0652-lBDjFxJ',
+  'bw-pushup': '0662-I4hDWkc',
+  'bw-dip': '0251-9WTm7dq',
+  'bw-side-plank': '0705-RKjH6Lt',
+  'bw-leg-raise-hang': '0472-I3tsCnC',
+  'bw-hyper': '0489-zhMwOwE',
+  'bw-row-inverted': '0499-bZGHsAZ',
+  'bw-pushup-handles': '0662-I4hDWkc',
+  'bw-pushup-wide': '1311-JmMVpR3',
+  'bw-pushup-diamond': '0283-soIB2rj',
+  'bw-pushup-decline': '0279-i5cEhka',
+  'bw-pushup-incline': '0493-B1EVP9F',
+  'bw-pushup-pause': '0662-I4hDWkc',
+  'bw-squat-jump': '0514-LIlE5Tn',
+  'bw-lunge': '3470-kMzUs9Y',
+  'bw-bulgarian': '2368-9E25EOx',
+  'bw-glute-bridge': '3013-u0cNiij',
+  'bw-glute-bridge-single': '3645-rmEukuS',
+  'bw-calf-single': '1387-0jp9Rlz',
+  'bw-crunch': '0274-TFqbd8t',
+  'bw-leg-raise': '0620-WhuFnR7',
+  'bw-mountain-climber': '0630-RJgzwny',
+});
+
+const STEM_RE = /^\d{4}-[A-Za-z0-9]{7}$/;
+
+/** { gif, jpg } URLs for an exercise, or null when there is no library animation. */
+export function exerciseMedia(id) {
+  const stem = Object.prototype.hasOwnProperty.call(MEDIA, id) ? MEDIA[id] : null;
+  if (!stem || !STEM_RE.test(stem)) return null;
+  return { gif: `${BASE}/videos/${stem}.gif`, jpg: `${BASE}/images/${stem}.jpg` };
+}
+
+/** Every animation URL (for «save for offline»). */
+export function allMediaUrls() {
+  return [...new Set(Object.values(MEDIA))].filter((s) => STEM_RE.test(s))
+    .flatMap((s) => [`${BASE}/videos/${s}.gif`, `${BASE}/images/${s}.jpg`]);
+}

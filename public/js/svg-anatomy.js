@@ -93,7 +93,7 @@ export function renderBody({ view = 'front', fills = {}, interactive = false, vi
 }
 
 export const PRIMARY_FILL = '#ff3b30';
-export const SECONDARY_FILL = 'rgba(255, 59, 48, 0.42)';
+export const SECONDARY_FILL = '#3b82f6'; // secondary movers in blue, primary in red (as in pro exercise apps)
 
 export function exerciseFills(ex) {
   const fills = {};

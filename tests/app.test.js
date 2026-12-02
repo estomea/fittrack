@@ -692,7 +692,12 @@ describe('UI rendering', async () => {
       const structure = html.replace(/"[^"]*"/g, '""'); // attribute values are escaped, inspect markup only
       assert.doesNotMatch(structure, /<[^>]*\sstyle=/);
       assert.doesNotMatch(structure, /<[^>]*\son[a-z]+=/, 'inline event handler attribute');
-      assert.doesNotMatch(structure, /<(img|script|iframe)\b/, 'injected element');
+      // The only images allowed are exercise animations from the pinned media library.
+      for (const m of html.matchAll(/<img\b[^>]*>/g)) {
+        assert.match(m[0], /^<img class="(ex-media|thumb-img)" src="https:\/\/raw\.githubusercontent\.com\/hasaneyldrm\/exercises-dataset\/[0-9a-f]{40}\/(videos|images)\/\d{4}-[A-Za-z0-9]{7}\.(gif|jpg)"/, 'unexpected image');
+      }
+      const withoutMedia = html.replace(/<img class="(ex-media|thumb-img)" src="https:\/\/raw\.githubusercontent\.com\/[^"]*"[^>]*>/g, '').replace(/"[^"]*"/g, '""');
+      assert.doesNotMatch(withoutMedia, /<(img|script|iframe)\b/, 'injected element');
     }
     assert.match(outputs[1], /PR/);
     assert.match(outputs[2], /= 36 кг разом/);
@@ -1266,5 +1271,45 @@ describe('Program constructor draft (v1.4.2)', async () => {
     } finally {
       delete globalThis.localStorage;
     }
+  });
+});
+
+describe('Exercise library animations (v1.5)', async () => {
+  const media = await import('../public/js/media.js');
+  const ui = await import('../public/js/ui.js');
+  test('mapping covers most exercises and only points at the pinned library files', () => {
+    const ids = new Set(EXERCISES.map((e) => e.id));
+    const keys = Object.keys(media.MEDIA);
+    assert.ok(keys.length >= 100, `${keys.length} exercises have animations`);
+    for (const k of keys) assert.ok(ids.has(k), `unknown exercise ${k}`);
+    for (const url of media.allMediaUrls()) {
+      assert.match(url, /^https:\/\/raw\.githubusercontent\.com\/hasaneyldrm\/exercises-dataset\/[0-9a-f]{40}\/(videos\/\d{4}-[A-Za-z0-9]{7}\.gif|images\/\d{4}-[A-Za-z0-9]{7}\.jpg)$/);
+    }
+    assert.equal(media.exerciseMedia('cx-unknown'), null);
+    assert.equal(media.exerciseMedia('__proto__'), null);
+    assert.ok(media.exerciseMedia('db-hammer').gif.endsWith('.gif'));
+  });
+
+  test('technique view shows the animation with attribution and keeps our figure as offline fallback', () => {
+    const c = { settings: schema.sanitizeSettings({}), favorites: new Set(), notes: new Map(), getEx: (id) => getEx(id), draft: null, phaseMode: 'auto' };
+    const html = ui.modalTechnique(c, getEx('db-hammer'));
+    assert.match(html, /<img class="ex-media" src="[^"]+\/videos\/0313-slDvUAU\.gif"/);
+    assert.match(html, /data-media-fallback/);
+    assert.match(html, /© Gym visual/);
+    assert.match(html, /class="phase-box media-fallback" hidden/);
+    assert.match(html, /Цільові мʼязи/);
+    const noMedia = ui.modalTechnique(c, getEx('bw-plank'));
+    assert.doesNotMatch(noMedia, /class="ex-media"/);
+    assert.match(noMedia, /class="phase-box"/);
+  });
+
+  test('CSP allows the media host for images and offline download only', () => {
+    const html = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8');
+    assert.match(html, /img-src 'self' data: blob: https:\/\/raw\.githubusercontent\.com;/);
+    assert.match(html, /connect-src 'self' https:\/\/raw\.githubusercontent\.com;/);
+    assert.match(html, /script-src 'self';/);
+    const sw = fs.readFileSync(path.join(PUBLIC, 'sw.js'), 'utf8');
+    assert.match(sw, /k !== MEDIA_CACHE/, 'saved animations survive app updates');
+    assert.match(sw, /'\.\/js\/media\.js'/);
   });
 });
