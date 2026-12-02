@@ -552,7 +552,7 @@ describe('Exercise database', () => {
   });
   test('program templates reference existing exercises', () => {
     const names = PROGRAM_TEMPLATES.map((p) => p.name);
-    assert.deepEqual(names, ['Фулбоді лише з гантелями', 'Верх/Низ із гантелями', 'Зал: Тренажери та блоки', 'Класичний PPL', 'Моя програма: Пн / Ср / Пт']);
+    assert.deepEqual(names, ['Фулбоді лише з гантелями', 'Верх/Низ із гантелями', 'Зал: Тренажери та блоки', 'Зал: Важільні тренажери та блоки (3 дні)', 'Класичний PPL', 'Моя програма: Пн / Ср / Пт']);
     const mine = PROGRAM_TEMPLATES.find((p) => p.id === 'tpl-home-mwf');
     assert.deepEqual(mine.days.map((x) => x.exercises.length), [6, 7, 8]);
     assert.ok(mine.description.length <= 300);
@@ -1520,5 +1520,56 @@ describe('Robust start-up (v1.6.2)', () => {
     for (const id of ['views', 'view-workout', 'view-library', 'view-progress', 'view-profile', 'set-editor', 'rest-timer', 'tabbar', 'modal', 'toast']) {
       assert.match(html, new RegExp(`id="${id}"`), id);
     }
+  });
+});
+
+describe('Full gym set (v1.7)', async () => {
+  const media = await import('../public/js/media.js');
+  const anatomy = await import('../public/js/svg-anatomy.js');
+  const { MUSCLES } = await import('../public/js/data.js');
+  const exMap = new Map(EXERCISES.map((e) => [e.id, e]));
+  const getEx = (id) => exMap.get(id) || null;
+  const NEW = ['m-hammer-shoulder', 'm-hammer-pulldown', 'm-hammer-pulldown-one', 'm-smith-squat-glute', 'm-smith-lunge', 'm-smith-row',
+    'm-hyper-glute', 'm-captain-knee', 'bb-bench-decline', 'bb-preacher', 'bb-preacher-ez', 'bw-pullup-wide', 'bw-pullup-neutral', 'bw-chinup',
+    'bw-dip-chest', 'bw-dip-tri', 'bw-crunch-decline'];
+
+  test('every machine from the gym list is in the catalogue', () => {
+    const names = new Set(EXERCISES.map((e) => e.name));
+    for (const n of ['Жим від грудей у важільному тренажері Хаммер (горизонтальний)', 'Жим на плечі сидячи у важільному тренажері (Shoulder Press Lever)',
+      'Вертикальна тяга зверху у важільному тренажері Хаммер', 'Вертикальна тяга зверху у важільному тренажері Хаммер однією рукою',
+      'Горизонтальна тяга сидячи у важільному тренажері (Iso-Lateral Row)', 'Присідання в машині Сміта з виводом ніг уперед (на сідниці)',
+      'Випади на місці в машині Сміта', 'Болгарські спліт-присідання в машині Сміта', 'Тяга в машині Сміта в нахилі до пояса',
+      'Присідання зі штангою на спині в силовій рамі', 'Гіперекстензія в римському стільці', 'Гіперекстензія 45° з округлою спиною (на сідниці й біцепс стегна)',
+      'Скручування на похилій лаві для преса (ноги у валиках)', 'Підйом колін в упорі на ліктях («Капітанський стілець»)',
+      'Віджимання на брусах з акцентом на груди', 'Віджимання на брусах з акцентом на трицепс', 'Підтягування широким хватом', 'Підтягування паралельним хватом',
+      'Підтягування зворотним хватом', 'Згинання рук на біцепс на лаві Скотта зі штангою', 'Згинання рук на біцепс на лаві Скотта з EZ-грифом',
+      'Жим штанги на лаві головою вниз (Decline Bench Press)', 'Жим штанги на похилій лаві', 'Розгинання рук на трицепс у верхньому блоці з прямою рукояттю',
+      'Зведення рук у кросовері на рівні грудей']) assert.ok(names.has(n), n);
+    assert.equal(new Set(EXERCISES.map((e) => e.id)).size, EXERCISES.length, 'unique ids');
+  });
+
+  test('new exercises: 4-step Ukrainian technique, valid muscles, alternatives, animation and body highlight', () => {
+    for (const id of NEW) {
+      const e = getEx(id);
+      assert.ok(e, id);
+      assert.equal(e.steps.length, 4, id);
+      for (const st of e.steps) assert.doesNotMatch(st, /[a-zA-Z]{4,}/, `${id}: latin text in steps`);
+      for (const m of [...e.primary, ...e.secondary]) assert.ok(MUSCLES[m], `${id}: ${m}`);
+      for (const a of e.alternatives) assert.ok(getEx(a), `${id} alt ${a}`);
+      assert.equal(media.exerciseMedia(id)?.kind, 'gif', `${id} media`);
+      assert.match(anatomy.phaseSVG(e.anim, 0.5), /<svg class="phase"/);
+      const fills = anatomy.exerciseFills(e);
+      assert.ok(Object.keys(fills).length > 0, `${id} highlight`);
+    }
+  });
+
+  test('gym split template: 3 days built from the new machines', () => {
+    const p = PROGRAM_TEMPLATES.find((x) => x.id === 'tpl-gym-lever');
+    assert.equal(p.name, 'Зал: Важільні тренажери та блоки (3 дні)');
+    assert.deepEqual(p.days.map((d) => d.name), ['Груди / Плечі / Трицепс', 'Спина / Біцепс / Прес', 'Ноги / Сідниці / Кардіо']);
+    const ids = p.days.flatMap((d) => d.exercises.map((x) => x.exerciseId));
+    for (const id of ['m-hammer-press', 'm-hammer-shoulder', 'm-hammer-pulldown', 'm-hammer-row', 'm-hyper-glute', 'c-treadmill-incline']) assert.ok(ids.includes(id), id);
+    assert.equal(getEx(p.days[2].exercises.at(-1).exerciseId).measure, 'cardio');
+    assert.ok(schema.cleanProgram(p));
   });
 });
