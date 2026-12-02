@@ -696,13 +696,14 @@ export function renderBuilder(ctx) {
     </div>`).join('');
   return `
     <div class="view-head"><h1>Конструктор програми</h1></div>
+    <p class="muted small">Чернетка зберігається автоматично, але програма зʼявиться у списку й на головному екрані лише після кнопки <b>«Зберегти програму»</b>.</p>
     <div class="card stack">
       <label class="field"><span>Назва програми</span><input class="input" type="text" maxlength="80" data-input="b-name" value="${esc(b.name)}"></label>
       <label class="field"><span>Опис</span><textarea class="input" maxlength="300" data-input="b-desc">${esc(b.description)}</textarea></label>
     </div>
     ${days}
     <button type="button" class="btn btn-block" data-action="b-day-add">${icon('plus')} Додати день</button>
-    <div class="row">
+    <div class="row builder-actions">
       <button type="button" class="btn grow" data-action="b-cancel">Скасувати</button>
       <button type="button" class="btn btn-primary grow" data-action="b-save">Зберегти програму</button>
     </div>`;
@@ -826,7 +827,7 @@ function renderMeasurements(ctx) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '1.4.1';
+export const APP_VERSION = '1.4.2';
 
 /** Collapsible profile section; its open state survives re-renders. */
 function fold(ctx, id, title, summary, body) {

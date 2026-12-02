@@ -133,6 +133,8 @@ function ctx() {
 function renderView(tab = state.tab) {
   const el = byId(VIEW_IDS[tab]);
   if (!el) return;
+  // Every change to the program constructor passes through here: keep an unsaved copy.
+  if (tab === 'library') storage.saveBuilderDraft(state.builder);
   el.innerHTML = RENDERERS[tab](ctx());
 }
 
@@ -1027,12 +1029,16 @@ async function saveBuilder() {
       x.repsMax = Math.max(x.repsMin, Math.min(100, Math.round(Number(x.repsMax) || x.repsMin)));
     }
   }
+  const isNew = !state.customPrograms.some((x) => x.id === b.id);
   try {
     await storage.saveRecord('programs', { ...b, deletedAt: null });
     state.builder = null;
+    storage.saveBuilderDraft(null);
+    // A freshly created program becomes the active one, so the home screen shows it straight away.
+    if (isNew) saveSettings({ activeProgramId: b.id });
     await refreshData();
     renderView('library');
-    toast('Програму збережено');
+    toast(isNew ? 'Програму збережено і зроблено активною' : 'Програму збережено');
   } catch (err) {
     toast(err.message, 4000);
   }
@@ -1438,6 +1444,7 @@ function onInput(e) {
   const el = e.target;
   const key = el.dataset && el.dataset.input;
   if (!key) return;
+  if (key.startsWith('b-') && state.builder) queueMicrotask(() => storage.saveBuilderDraft(state.builder));
   switch (key) {
     case 'weight': case 'reps': {
       const { we, set } = currentEditing();
@@ -1582,6 +1589,8 @@ async function boot() {
     state.exMap = new Map(EXERCISES.map((e) => [e.id, e]));
     state.allExercises = EXERCISES.slice();
   }
+  state.builder = storage.loadBuilderDraft();
+  if (state.builder) state.library.sub = 'programs';
   state.draft = storage.loadDraft();
   if (state.draft) {
     state.prSet = calc.detectPRs(state.draft, state.workouts, getEx);

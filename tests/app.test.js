@@ -1242,3 +1242,26 @@ describe('Weekly plan, stability and home dashboard', async () => {
     assert.match(ui.renderProfile(ctx({ settings: settings({ theme: 'dark', themeChosen: true }) })), /data-change="theme-dark" checked/);
   });
 });
+
+describe('Program constructor draft (v1.4.2)', async () => {
+  const storage = await import('../public/js/storage.js');
+  test('unsaved program survives an app restart and is sanitised on load', () => {
+    const mem = new Map();
+    globalThis.localStorage = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
+    try {
+      const b = { id: 'p-test', name: 'Моя <b>домашня</b>', description: '', days: [{ id: 'd1', name: 'День 1', exercises: [{ exerciseId: 'db-hammer', sets: 3, repsMin: 8, repsMax: 12 }, { exerciseId: 'bad id!', sets: 3 }] }] };
+      assert.equal(storage.saveBuilderDraft(b), true);
+      const back = storage.loadBuilderDraft();
+      assert.equal(back.id, 'p-test');
+      assert.equal(back.name, 'Моя <b>домашня</b>'); // stored as text, escaped when rendered
+      assert.equal(back.days[0].exercises.length, 1);
+      assert.equal('updatedAt' in back, false);
+      storage.saveBuilderDraft(null);
+      assert.equal(storage.loadBuilderDraft(), null);
+      mem.set('fittrack.builder.v1', '{"__proto__":{"x":1},"id":"<bad>"}');
+      assert.equal(storage.loadBuilderDraft(), null);
+    } finally {
+      delete globalThis.localStorage;
+    }
+  });
+});

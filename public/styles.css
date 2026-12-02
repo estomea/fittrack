@@ -681,3 +681,10 @@ svg.body { display: block; }
 .hero-fill.w90 { width: 90%; }
 .hero-fill.w95 { width: 95%; }
 .hero-fill.w100 { width: 100%; }
+
+/* program constructor: Save is always within thumb reach */
+.builder-actions {
+  position: sticky; bottom: calc(var(--tabbar-h) + var(--safe-b) + 8px); z-index: 5;
+  padding: 8px; margin: 0 -8px; border-radius: 18px; background: var(--bg);
+  box-shadow: 0 -6px 20px -12px rgba(0, 0, 0, 0.35);
+}

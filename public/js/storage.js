@@ -15,6 +15,7 @@ export const DB_NAME = 'FitTrackDB';
 export const DB_VERSION = 2; // v2: added the "notes" store
 const LS_SETTINGS = 'fittrack.settings.v1';
 const LS_DRAFT = 'fittrack.draft.v1';
+const LS_BUILDER = 'fittrack.builder.v1';
 
 const CLEANERS = {
   workouts: cleanWorkout,
@@ -209,6 +210,22 @@ export function loadDraft() {
 
 export function clearDraft() {
   lsSet(LS_DRAFT, null);
+}
+
+/** Unsaved program from the constructor, so closing the app does not lose it. */
+export function saveBuilderDraft(builder) {
+  return lsSet(LS_BUILDER, builder ? JSON.stringify(builder) : null);
+}
+
+export function loadBuilderDraft() {
+  const raw = lsGet(LS_BUILDER);
+  if (!raw) return null;
+  try {
+    const clean = cleanProgram(safeParse(raw));
+    if (!clean) return null;
+    const { updatedAt, deletedAt, ...builder } = clean; // eslint-disable-line no-unused-vars
+    return builder;
+  } catch { return null; }
 }
 
 // -------------------------------------------------------------- backups
