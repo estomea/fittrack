@@ -123,6 +123,7 @@ const GROUP_CROP = {
   biceps: { view: 'front', box: '22 84 156 150' },
   triceps: { view: 'back', box: '22 84 156 110' },
   core: { view: 'front', box: '52 110 96 110' },
+  cardio: { view: 'front', box: '40 200 120 200' },
 };
 
 export function groupIcon(group) {
@@ -224,6 +225,8 @@ export const PATTERNS = {
   'jump-squat': P('stand', 'none', 'none', { hx: 77, hy: 110, t: 56, th: -12, sh: -108, ua: -125, fa: -115 }, { hx: 100, hy: 70, t: 90, th: -92, sh: -98, ua: -120, fa: -105 }),
   'v-up': P('floorLie', 'mat', 'none', { hx: 100, hy: 142, t: 180, th: 0, sh: 0, ua: 178, fa: 178 }, { hx: 100, hy: 142, t: 132, th: 52, sh: 52, ua: 58, fa: 54 }),
   'mountain-climber': P('stand', 'mat', 'none', { hx: 116, hy: 120, t: 153, th: -27, sh: -27, th2: 200, sh2: -45, ua: -90, fa: -90 }, { hx: 116, hy: 120, t: 153, th: 200, sh: -45, th2: -27, sh2: -27, ua: -90, fa: -90 }),
+  run: P('stand', 'treadmill', 'none', { hy: 80, t: 84, th: -58, sh: -112, th2: -118, sh2: -168, ua: -58, fa: 18, ua2: -122, fa2: -60 }, { hy: 80, t: 84, th: -118, sh: -168, th2: -58, sh2: -112, ua: -122, fa: -60, ua2: -58, fa2: 18 }),
+  bike: P('seat', 'bike', 'none', { t: 66, th: 14, sh: -70, th2: -22, sh2: -112, ua: -20, fa: -14 }, { t: 66, th: -22, sh: -112, th2: 14, sh2: -70, ua: -20, fa: -14 }),
   generic: P('stand', 'none', 'none', {}, { hy: 84 }),
 };
 
@@ -295,6 +298,8 @@ function drawProp(prop) {
     case 'roman': return '<rect class="fig-prop" x="98" y="98" width="22" height="9" rx="3"/><line class="fig-prop-l" x1="108" y1="107" x2="96" y2="150"/><line class="fig-prop-l" x1="40" y1="122" x2="60" y2="150"/>';
     case 'sled': return '<line class="fig-prop-w" x1="102" y1="128" x2="50" y2="84"/><line class="fig-prop-l" x1="76" y1="122" x2="76" y2="150"/>';
     case 'cable-high': case 'cable-low': case 'cable-front': return '<rect class="fig-prop-ghost" x="176" y="6" width="10" height="144" rx="2"/>';
+    case 'treadmill': return '<rect class="fig-prop" x="40" y="148" width="130" height="5" rx="2"/><line class="fig-prop-l" x1="160" y1="148" x2="150" y2="70"/><line class="fig-prop-w" x1="150" y1="70" x2="136" y2="74"/>';
+    case 'bike': return '<rect class="fig-prop" x="82" y="110" width="30" height="6" rx="3"/><line class="fig-prop-l" x1="96" y1="116" x2="104" y2="150"/><line class="fig-prop-l" x1="104" y1="140" x2="150" y2="96"/><line class="fig-prop-w" x1="150" y1="96" x2="138" y2="92"/><circle class="fig-prop-ghost" cx="124" cy="132" r="14"/>';
     case 'wall': return '<rect class="fig-prop" x="60" y="20" width="8" height="130" rx="2"/>';
     case 'mat': return '<rect class="fig-prop-ghost" x="30" y="148" width="150" height="4" rx="2"/>';
     default: return '';

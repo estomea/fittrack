@@ -94,7 +94,7 @@ export function epley1RM(weight, reps) {
 /** Tonnage of one set: completed working sets only; per-side exercises count both sides. */
 export function setTonnage(set, ex) {
   if (!set.completed || !isWorkingSet(set)) return 0;
-  if (ex && ex.measure === 'time') return 0;
+  if (ex && (ex.measure === 'time' || ex.measure === 'cardio')) return 0;
   return effectiveWeight(set) * (Number(set.reps) || 0) * (ex && ex.perSide ? 2 : 1);
 }
 
@@ -110,16 +110,67 @@ export function workoutTonnage(workout, getEx) {
 export function workoutStats(workout, getEx) {
   let sets = 0;
   let reps = 0;
+  let cardioSeconds = 0;
+  let cardioKm = 0;
   for (const e of workout.exercises || []) {
+    const ex = getEx(e.exerciseId);
+    const cardio = Boolean(ex && ex.measure === 'cardio');
     for (const s of e.sets || []) {
-      if (s.completed && isWorkingSet(s)) { sets += 1; reps += Number(s.reps) || 0; }
+      if (!s.completed || !isWorkingSet(s)) continue;
+      sets += 1;
+      if (cardio) { cardioSeconds += Number(s.reps) || 0; cardioKm += Number(s.distance) || 0; } else reps += Number(s.reps) || 0;
     }
   }
   let minutes = 0;
   if (workout.startedAt && workout.finishedAt) {
     minutes = Math.max(0, Math.round((Date.parse(workout.finishedAt) - Date.parse(workout.startedAt)) / 60000));
   }
-  return { tonnage: workoutTonnage(workout, getEx), sets, reps, minutes };
+  // Total time covers both the clock time of the session and the logged cardio.
+  minutes = Math.max(minutes, Math.round(cardioSeconds / 60));
+  return { tonnage: workoutTonnage(workout, getEx), sets, reps, minutes, cardioMinutes: Math.round(cardioSeconds / 60), cardioKm: round(cardioKm, 2) };
+}
+
+// ---------------------------------------------------------------- cardio
+
+/** Average pace in seconds per km, or 0 when time or distance is missing. */
+export function cardioPace(seconds, km) {
+  const t = Number(seconds) || 0;
+  const d = Number(km) || 0;
+  return t > 0 && d > 0 ? t / d : 0;
+}
+
+/** Average speed in km/h, or 0 when time or distance is missing. */
+export function cardioSpeed(seconds, km) {
+  const t = Number(seconds) || 0;
+  const d = Number(km) || 0;
+  return t > 0 && d > 0 ? (d / t) * 3600 : 0;
+}
+
+/** «5:12 /км» */
+export function fmtPace(secPerKm) {
+  if (!(secPerKm > 0) || !Number.isFinite(secPerKm)) return '—';
+  const total = Math.round(secPerKm);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')} /км`;
+}
+
+/** Cardio totals over the last `days` days: { minutes, km, sessions }. */
+export function cardioSummary(workouts, getEx, todayKey, days = 7) {
+  const startKey = addDays(todayKey, -(days - 1));
+  let seconds = 0;
+  let km = 0;
+  let sessions = 0;
+  for (const w of workouts) {
+    if (w.deletedAt || w.date < startKey || w.date > todayKey) continue;
+    for (const e of w.exercises || []) {
+      const ex = getEx(e.exerciseId);
+      if (!ex || ex.measure !== 'cardio') continue;
+      const done = (e.sets || []).filter((x) => x.completed && isWorkingSet(x));
+      if (!done.length) continue;
+      sessions += 1;
+      for (const x of done) { seconds += Number(x.reps) || 0; km += Number(x.distance) || 0; }
+    }
+  }
+  return { minutes: Math.round(seconds / 60), km: round(km, 2), sessions };
 }
 
 /**
@@ -131,6 +182,8 @@ export function setMetrics(set, ex) {
   const weight = effectiveWeight(set);
   const reps = Number(set.reps) || 0;
   if (ex && ex.measure === 'time') return { weight, e1rm: 0, volume: reps };
+  // Cardio: a record is a longer distance in one session part.
+  if (ex && ex.measure === 'cardio') return { weight: 0, e1rm: 0, volume: Number(set.distance) || 0 };
   if (weight <= 0) return { weight: 0, e1rm: 0, volume: reps };
   return { weight, e1rm: epley1RM(weight, reps), volume: weight * reps };
 }
@@ -240,6 +293,8 @@ export function exerciseSeries(history, exerciseId, getEx) {
   for (const w of sorted) {
     let maxWeight = 0;
     let e1rm = 0;
+    let seconds = 0;
+    let km = 0;
     let found = false;
     for (const e of w.exercises || []) {
       if (e.exerciseId !== exerciseId) continue;
@@ -249,9 +304,15 @@ export function exerciseSeries(history, exerciseId, getEx) {
         found = true;
         maxWeight = Math.max(maxWeight, m.weight);
         e1rm = Math.max(e1rm, m.e1rm);
+        seconds += Number(s.reps) || 0;
+        km += Number(s.distance) || 0;
       }
     }
-    if (found) points.push({ date: w.date, workoutId: w.id, maxWeight, e1rm });
+    if (found) {
+      const point = { date: w.date, workoutId: w.id, maxWeight, e1rm };
+      if (ex && ex.measure === 'cardio') Object.assign(point, { seconds, km: round(km, 2), pace: cardioPace(seconds, km) });
+      points.push(point);
+    }
   }
   return points;
 }
@@ -291,8 +352,10 @@ export function muscleLoad(workouts, getEx, todayKey, days = 7) {
       if (!ex) continue;
       for (const s of e.sets || []) {
         if (!s.completed || !isWorkingSet(s)) continue;
-        for (const p of ex.primary || []) add(p, 1, e.exerciseId);
-        for (const p of ex.secondary || []) add(p, 0.5, e.exerciseId);
+        // Cardio loads the legs by duration: one effective set per 10 minutes (1–4).
+        const value = ex.measure === 'cardio' ? Math.min(4, Math.max(1, (Number(s.reps) || 0) / 600)) : 1;
+        for (const p of ex.primary || []) add(p, value, e.exerciseId);
+        for (const p of ex.secondary || []) add(p, value / 2, e.exerciseId);
       }
     }
   }

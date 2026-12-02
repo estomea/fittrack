@@ -170,10 +170,14 @@ function cleanSet(s) {
     id: idOk(s.id) ? s.id : uid(),
     type: SET_TYPES.has(s.type) ? s.type : 'N',
     weight: Math.round(num(s.weight, 0, 1000, 0) * 10000) / 10000,
-    reps: Math.round(num(s.reps, 0, 3600, 0)),
+    // reps: repetitions; seconds for timed holds and cardio sessions (up to 24 h)
+    reps: Math.round(num(s.reps, 0, 86400, 0)),
     completed: s.completed === true,
     inputMode: enumOf(s.inputMode, ['single', 'total'], 'single'),
     dumbbellMode: enumOf(s.dumbbellMode, ['pair', 'single'], null),
+    // cardio only: distance in km and treadmill incline % / machine resistance level
+    distance: Math.round(num(s.distance, 0, 500, 0) * 1000) / 1000,
+    level: Math.round(num(s.level, 0, 40, 0) * 10) / 10,
   };
 }
 
@@ -235,7 +239,7 @@ export function cleanCustomExercise(x) {
     dumbbellMode: equipment === 'dumbbells' ? enumOf(x.dumbbellMode, ['pair', 'single'], 'pair') : null,
     perSide: x.perSide === true,
     compound: x.compound === true,
-    measure: enumOf(x.measure, ['reps', 'time'], 'reps'),
+    measure: enumOf(x.measure, ['reps', 'time', 'cardio'], 'reps'),
     anim: typeof x.anim === 'string' && /^[a-z-]{1,30}$/.test(x.anim) ? x.anim : 'generic',
     steps: Array.isArray(x.steps) ? x.steps.slice(0, 8).map((s) => str(s, 300)).filter(Boolean) : [],
     alternatives: idList(x.alternatives, 8),

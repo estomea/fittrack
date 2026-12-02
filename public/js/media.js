@@ -122,6 +122,51 @@ export const MEDIA = Object.freeze({
   'bw-wall-sit': '0624-sVQCCeG',
   'bw-pushup-pike': '3662-XPUDTt7',
   'db-leg-raise': '0620-WhuFnR7',
+  'm-chest-press': '0576-DOoWcnA',
+  'm-hammer-incline': '1299-jHAnWmT',
+  'm-smith-incline': '0757-5v7KYld',
+  'm-cross-mid': '0188-xLYSdtg',
+  'm-pulldown-v': '0198-RVwzP10',
+  'm-pulldown-rev': '0245-xBYcQHj',
+  'm-straight-pulldown': '0238-x69MAlq',
+  'm-tbar-machine': '0606-aaXr7ld',
+  'm-assist-pullup': '0017-kiJ4Z2K',
+  'm-back-ext': '0573-rUXfn3R',
+  'm-pulldown-one': '3563-U5INZY6',
+  'm-row-one-cable': '0214-vpp9Ku2',
+  'm-leg-press-wide': '1463-2Qh2J1e',
+  'm-hack-squat': '0743-Qa55kX1',
+  'm-leg-curl-seated': '0599-Zg3XY7P',
+  'm-leg-curl-stand': '0582-nnmCTLN',
+  'm-adductor': '0598-oHsrypV',
+  'm-abductor': '0597-CHpahtl',
+  'm-glute-kick': '0860-HEJ6DIX',
+  'm-calf-stand': '0605-ykUOVze',
+  'm-calf-seated': '0594-bOOdeyc',
+  'm-smith-split': '0768-wWFspEi',
+  'm-pullthrough': '0196-OM46QHm',
+  'm-shoulder-press': '2318-dNFYIU1',
+  'm-smith-ohp': '0765-xUwnBMT',
+  'm-lateral-machine': '0584-dRTfGZT',
+  'm-cable-front': '0162-u2X71Np',
+  'm-cable-upright': '0246-cALKspW',
+  'm-smith-shrug': '0767-OUQ0ZyW',
+  'm-preacher-machine': '0592-b6hQYMb',
+  'm-rope-hammer': '0165-HPlPoQA',
+  'm-pushdown-bar': '0241-gAwDzB3',
+  'm-cable-overhead-ext': '0194-2IxROQ1',
+  'm-assist-dip': '0019-J60bN17',
+  'm-cable-crunch': '0175-WW95auq',
+  'm-ab-machine': '1452-Wgaz7pm',
+  'm-captain': '2963-weoDEpH',
+  'm-cable-kickback-tri': '1728-vvNjDJS',
+  'c-tread-incline': '3666-rjiM4L3',
+  'c-run-outdoor': '0685-oLrKqDH',
+  'c-jog': '0685-oLrKqDH',
+  'c-sprint': '0685-oLrKqDH',
+  'c-bike': '2138-H1PESYI',
+  'c-elliptical': '2141-rjtuP6X',
+  'c-stairs': '2311-j9Q5crt',
 });
 
 const STEM_RE = /^\d{4}-[A-Za-z0-9]{7}$/;
@@ -131,7 +176,18 @@ const STEM_RE = /^\d{4}-[A-Za-z0-9]{7}$/;
 // a looping cross-fade. They work offline from the first launch.
 export const PHOTO_ATTRIBUTION = 'Фото: free-exercise-db (суспільне надбання)';
 export const PHOTO_ATTRIBUTION_URL = 'https://github.com/yuhonas/free-exercise-db';
-export const PHOTO_PAIRS = Object.freeze(['bw-squat', 'bw-squat-sumo', 'db-floor-press', 'db-woodchop']);
+/** Exercise id → bundled photo pair stem (./media/fedb/<stem>-0.jpg, -1.jpg). */
+export const PHOTO_SETS = Object.freeze({
+  'bw-squat': 'bw-squat',
+  'bw-squat-sumo': 'bw-squat-sumo',
+  'db-floor-press': 'db-floor-press',
+  'db-woodchop': 'db-woodchop',
+  'c-tread-run': 'treadmill-run',
+  'c-tread-hiit': 'treadmill-run',
+  'c-rower': 'rower',
+});
+export const PHOTO_PAIRS = Object.freeze(Object.keys(PHOTO_SETS));
+export const PHOTO_STEMS = Object.freeze([...new Set(Object.values(PHOTO_SETS))]);
 
 /**
  * Media for an exercise, or null when there is none:
@@ -140,8 +196,9 @@ export const PHOTO_PAIRS = Object.freeze(['bw-squat', 'bw-squat-sumo', 'db-floor
  */
 export function exerciseMedia(id) {
   if (typeof id !== 'string') return null;
-  if (PHOTO_PAIRS.includes(id)) {
-    const frames = [`./media/fedb/${id}-0.jpg`, `./media/fedb/${id}-1.jpg`];
+  if (Object.prototype.hasOwnProperty.call(PHOTO_SETS, id)) {
+    const stem = PHOTO_SETS[id];
+    const frames = [`./media/fedb/${stem}-0.jpg`, `./media/fedb/${stem}-1.jpg`];
     return { kind: 'frames', frames, jpg: frames[0] };
   }
   const stem = Object.prototype.hasOwnProperty.call(MEDIA, id) ? MEDIA[id] : null;

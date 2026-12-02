@@ -10,7 +10,7 @@ import path from 'node:path';
 import { createApp, resolveStatic, atomicWriteJSON, CSP } from '../server.js';
 import * as calc from '../public/js/calc.js';
 import * as schema from '../public/js/schema.js';
-import { EXERCISES, PROGRAM_TEMPLATES, MUSCLE_IDS, getBuiltinExercise } from '../public/js/data.js';
+import { EXERCISES, PROGRAM_TEMPLATES, MUSCLE_IDS, getBuiltinExercise, MUSCLES, EQUIPMENT } from '../public/js/data.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const PUBLIC = path.join(ROOT, 'public');
@@ -1321,7 +1321,7 @@ describe('Exercise library animations (v1.5)', async () => {
     const sw = fs.readFileSync(path.join(PUBLIC, 'sw.js'), 'utf8');
     assert.match(sw, /k !== MEDIA_CACHE/, 'saved animations survive app updates');
     assert.match(sw, /'\.\/js\/media\.js'/);
-    for (const id of media.PHOTO_PAIRS) assert.match(sw, new RegExp(`'\\./media/fedb/${id}-1\\.jpg'`), 'bundled photos are precached');
+    for (const stem of media.PHOTO_STEMS) assert.match(sw, new RegExp(`'\\./media/fedb/${stem}-1\\.jpg'`), 'bundled photos are precached');
   });
 });
 
@@ -1342,5 +1342,118 @@ describe('Height and BMI (v1.5.1)', async () => {
     assert.match(html, /Зріст, см<\/span><input class="input" type="number" inputmode="decimal" step="1" min="0" data-meas="height" value="180"/);
     assert.match(html, /Індекс маси тіла: <b>21,9<\/b>/);
     assert.match(html, /Зріст: 180 см/);
+  });
+});
+
+// ============================================ v1.6: machines & cardio
+
+describe('Machines and cardio (v1.6)', async () => {
+  const ui = await import('../public/js/ui.js');
+  const media = await import('../public/js/media.js');
+  const byId = new Map(EXERCISES.map((e) => [e.id, e]));
+  const cardio = EXERCISES.filter((e) => e.equipment === 'cardio');
+  const machines = EXERCISES.filter((e) => e.equipment === 'machines');
+
+  test('library: 55 machine exercises, 10 cardio, every one complete and in Ukrainian', () => {
+    assert.ok(machines.length >= 55, `${machines.length} machines`);
+    assert.equal(cardio.length, 10);
+    assert.ok(EXERCISES.length >= 115 + 40, `${EXERCISES.length} exercises`);
+    for (const ex of [...machines, ...cardio]) {
+      assert.ok(ex.steps.length >= 3, ex.id);
+      assert.match(ex.name, /[а-яіїєґ]/i, ex.id);
+      assert.ok(ex.primary.length > 0 && ex.primary.every((m) => MUSCLES[m]), ex.id);
+      assert.ok(ex.alternatives.every((a) => byId.has(a)), ex.id);
+      assert.ok(media.exerciseMedia(ex.id), `${ex.id} has a demonstration`);
+    }
+    for (const ex of cardio) {
+      assert.equal(ex.measure, 'cardio');
+      assert.equal(ex.isCardio, true);
+      assert.equal(ex.group, 'cardio');
+    }
+    assert.equal(byId.get('c-tread-run').cardioExtra, 'incline');
+    assert.equal(byId.get('c-bike').cardioExtra, 'level');
+    assert.equal(byId.get('c-run-outdoor').cardioExtra, null);
+    for (const name of ['Гакк-присідання в тренажері', 'Підтягування в гравітроні', 'Підйом на носки сидячи в тренажері (камбалоподібний м’яз)', 'Бігова доріжка: ходьба в гору (нахил 8–15%)', 'Гребний тренажер']) {
+      assert.ok(EXERCISES.some((e) => e.name === name), name);
+    }
+    assert.equal(EQUIPMENT.cardio, 'Кардіо');
+  });
+
+  test('cardio sets: distance and level are validated and survive backups', () => {
+    const w = makeWorkout('2026-12-02', [{ uid: 'a', exerciseId: 'c-tread-run', sets: [{ id: 's1', type: 'N', weight: 0, reps: 5400, distance: '12.3456', level: 99, completed: true }] }]);
+    const clean = schema.cleanWorkout(w);
+    const set = clean.exercises[0].sets[0];
+    assert.equal(set.reps, 5400, '90 minutes are kept (no 1-hour cap)');
+    assert.equal(set.distance, 12.346);
+    assert.equal(set.level, 40);
+    assert.equal(schema.cleanWorkout({ ...w, exercises: [{ uid: 'a', exerciseId: 'c-bike', sets: [{ id: 's2', distance: -3, level: 'x', reps: 99999999 }] }] }).exercises[0].sets[0].distance, 0);
+    const backup = schema.sanitizeBackup(schema.safeParse(JSON.stringify(schema.buildBackup({ workouts: [clean] }, schema.sanitizeSettings({})))));
+    assert.equal(backup.ok, true);
+    assert.equal(backup.value.data.workouts[0].exercises[0].sets[0].distance, 12.346);
+  });
+
+  const getEx = (id) => byId.get(id) || null;
+  const set = (o) => ({ id: schema.uid(), type: 'N', weight: 0, reps: 0, completed: true, inputMode: 'single', dumbbellMode: null, distance: 0, level: 0, ...o });
+
+  test('calc: cardio never adds tonnage, counts time & distance, loads the legs and tracks pace', () => {
+    const w = makeWorkout('2026-12-02', [
+      { uid: 'a', exerciseId: 'db-hammer', sets: [set({ weight: 10, reps: 10, dumbbellMode: 'pair' })] },
+      { uid: 'b', exerciseId: 'c-tread-run', sets: [set({ reps: 1800, distance: 5, level: 1 })] },
+    ], { startedAt: '2026-12-02T10:00:00Z', finishedAt: '2026-12-02T10:20:00Z' });
+    const stats = calc.workoutStats(w, getEx);
+    assert.equal(stats.tonnage, 200);
+    assert.equal(stats.cardioMinutes, 30);
+    assert.equal(stats.cardioKm, 5);
+    assert.equal(stats.minutes, 30, 'total time includes logged cardio');
+    assert.equal(calc.cardioPace(1800, 5), 360);
+    assert.equal(calc.fmtPace(360), '6:00 /км');
+    assert.equal(calc.cardioSpeed(1800, 5), 10);
+    assert.equal(calc.fmtPace(0), '—');
+    const load = calc.muscleLoad([w], getEx, '2026-12-02', 7);
+    assert.equal(load.quads.sets, 3, '30 min → 3 effective sets');
+    assert.equal(load.glutes.sets, 1.5);
+    assert.deepEqual(calc.cardioSummary([w], getEx, '2026-12-02', 7), { minutes: 30, km: 5, sessions: 1 });
+    const later = makeWorkout('2026-12-04', [{ uid: 'c', exerciseId: 'c-tread-run', sets: [set({ id: 'long', reps: 2400, distance: 7 })] }]);
+    assert.ok(calc.detectPRs(later, [w], getEx).has('long'), 'longer distance is a record');
+    const series = calc.exerciseSeries([w, later], 'c-tread-run', getEx);
+    assert.equal(series[1].km, 7);
+    assert.ok(Math.abs(series[1].pace - 2400 / 7) < 1e-9);
+  });
+
+  const ctx = (over = {}) => ({
+    settings: schema.sanitizeSettings({}), getEx, allExercises: EXERCISES, workouts: [], measurements: [], programs: PROGRAM_TEMPLATES,
+    favorites: new Set(), notes: new Map(), noteEdit: null, noteDraft: '', hold: null, cardioRun: null, editing: null, prSet: new Set(), folds: new Set(),
+    library: { sub: 'exercises', equip: 'cardio', group: 'all', query: '' }, builder: null, calendar: { year: 2026, month: 11, selected: null },
+    progress: { exerciseId: null, muscle: null, point: null }, picker: null, cx: null, phaseMode: 'auto', serverAvailable: false, lastExport: null,
+    today: '2026-12-02', workoutScreen: 'active', analytics: 'overview', ...over,
+  });
+
+  test('cardio row: time, distance and incline inputs with a stopwatch instead of weight and reps', () => {
+    const draft = makeWorkout('2026-12-02', [
+      { uid: 'a', exerciseId: 'c-tread-run', sets: [set({ completed: false, reps: 1500, distance: 4, level: 2 })] },
+      { uid: 'b', exerciseId: 'c-run-outdoor', sets: [set({ completed: false })] },
+    ], { finishedAt: null });
+    const html = ui.renderWorkout(ctx({ draft }));
+    const tread = html.split('class="card ex-card').find((c) => c.includes('data-uid="a"'));
+    assert.match(tread, /data-input="row-min"[^>]*value="25"/);
+    assert.match(tread, /data-input="row-km"[^>]*value="4"/);
+    assert.match(tread, /data-input="row-level"[^>]*value="2"[^>]*placeholder="%"/);
+    assert.match(tread, /data-action="cardio-timer"/);
+    assert.match(tread, /6:15 \/км · 9,6 км\/год/);
+    assert.doesNotMatch(tread, /data-input="row-weight"|data-input="row-reps"|row-step/);
+    assert.match(tread, /Нахил %/);
+    const outdoor = html.split('class="card ex-card').find((c) => c.includes('data-uid="b"'));
+    assert.doesNotMatch(outdoor, /row-level/);
+    assert.doesNotMatch(ui.modalExerciseMenu(ctx({ draft }), 'a'), /data-action="warmup"/);
+  });
+
+  test('library has a «Кардіо» tab; Аналітика shows cardio totals', () => {
+    const lib = ui.renderLibrary(ctx());
+    assert.match(lib, /data-action="lib-equip" data-value="cardio">Кардіо <span class="badge">10<\/span>/);
+    const w = makeWorkout('2026-12-01', [{ uid: 'b', exerciseId: 'c-bike', sets: [set({ reps: 2700, distance: 15, level: 6 })] }]);
+    const an = ui.renderAnalytics(ctx({ workouts: [w] }));
+    assert.match(an, /Кардіо за 7 днів: <b>45 хв<\/b> · <b>15 км<\/b>/);
+    assert.match(an, /<h2>Кардіо<\/h2>/);
+    assert.match(an, /45 хв · 15 км · 3:00 \/км/);
   });
 });

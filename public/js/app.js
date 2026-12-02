@@ -68,6 +68,7 @@ const state = {
   serverAvailable: false,
   lastExport: null,
   folds: new Set(),
+  cardioRun: null, // { uid, setId, startedAt, base, tick } while the cardio stopwatch runs
 };
 
 // ================================================================ data
@@ -110,6 +111,7 @@ function ctx() {
     noteEdit: state.noteEdit,
     noteDraft: state.noteDraft,
     hold: state.hold,
+    cardioRun: state.cardioRun,
     draft: state.draft,
     editing: state.editing,
     prSet: state.prSet,
@@ -352,6 +354,8 @@ function newSet(ex, base = {}) {
     completed: false,
     inputMode: state.settings.dumbbellInputMode,
     dumbbellMode: ex ? ex.dumbbellMode : null,
+    distance: base.distance || 0,
+    level: base.level || 0,
   };
 }
 
@@ -363,6 +367,11 @@ function carryWeight(prevSet, ex) {
 
 function buildExerciseEntry(ex, setsCount = 3, repsTarget = 10) {
   const prev = calc.lastPerformance(state.workouts, ex.id, null);
+  if (ex.measure === 'cardio') {
+    // One cardio part, pre-filled with the last session (time, distance, incline / level).
+    const p = prev ? prev.sets[0] : null;
+    return { uid: uid(), exerciseId: ex.id, ss: null, sets: [newSet(ex, p ? { reps: p.reps, distance: p.distance, level: p.level } : {})] };
+  }
   const prevWorking = prev ? prev.sets.filter((s) => s.type !== 'W') : [];
   const sets = [];
   for (let i = 0; i < setsCount; i += 1) {
@@ -469,7 +478,10 @@ function completeSet(we, set) {
   set.completed = true;
   persistDraft();
   const ex = getEx(we.exerciseId);
-  if (calc.shouldStartRest(state.draft.exercises, we.uid)) {
+  if (state.cardioRun && state.cardioRun.setId === set.id) stopCardioRun();
+  if (ex && ex.measure === 'cardio') {
+    // no rest timer after cardio
+  } else if (calc.shouldStartRest(state.draft.exercises, we.uid)) {
     startRest(calc.restSeconds(ex, state.settings));
   } else {
     const info = calc.supersetInfo(state.draft.exercises, we.uid);
@@ -480,6 +492,49 @@ function completeSet(we, set) {
     toast('🏆 Новий особистий рекорд!');
     vibrate([60, 40, 60]);
   }
+}
+
+// ===================================================== cardio stopwatch
+
+function toggleCardioRun(uidValue, setId) {
+  const running = state.cardioRun;
+  if (running && running.setId === setId) { stopCardioRun(); afterDraftChange(); return; }
+  if (running) stopCardioRun();
+  const { set } = findSet(uidValue, setId);
+  if (!set) return;
+  stopRest();
+  state.cardioRun = { uid: uidValue, setId, startedAt: Date.now(), base: Number(set.reps) || 0, tick: 0 };
+  state.cardioRun.tick = setInterval(tickCardioRun, 1000);
+  requestWakeLock();
+  renderView('workout');
+}
+
+function cardioElapsed(run) {
+  return run.base + Math.floor((Date.now() - run.startedAt) / 1000);
+}
+
+function tickCardioRun() {
+  const run = state.cardioRun;
+  if (!run) return;
+  const seconds = cardioElapsed(run);
+  const btn = qs(`#${VIEW_IDS.workout} [data-action="cardio-timer"][data-set="${run.setId}"] [data-role="cardio-clock"]`);
+  if (btn) btn.textContent = calc.fmtClock(seconds);
+  const input = qs(`#${VIEW_IDS.workout} [data-input="row-min"][data-set="${run.setId}"]`);
+  if (input) input.value = String(calc.round(seconds / 60, 1));
+  if (seconds % 30 === 0) {
+    const { set } = findSet(run.uid, run.setId);
+    if (set) { set.reps = seconds; persistDraft(); }
+  }
+}
+
+/** Stop the stopwatch and save the elapsed time into the set. */
+function stopCardioRun() {
+  const run = state.cardioRun;
+  if (!run) return;
+  clearInterval(run.tick);
+  state.cardioRun = null;
+  const { set } = findSet(run.uid, run.setId);
+  if (set) { set.reps = Math.min(86400, cardioElapsed(run)); persistDraft(); }
 }
 
 function stepSetField(set, field, delta) {
@@ -519,6 +574,7 @@ function commitEditing() {
 async function finishWorkout() {
   const d = state.draft;
   if (!d) return;
+  if (state.cardioRun) stopCardioRun();
   const completedSets = d.exercises.reduce((n, e) => n + e.sets.filter((s) => s.completed).length, 0);
   if (!completedSets) {
     toast('Немає виконаних підходів — позначте хоча б один ✓');
@@ -559,6 +615,7 @@ async function finishWorkout() {
 
 function discardWorkout() {
   confirmModal({ title: 'Скасувати тренування', text: 'Усі дані поточного тренування буде видалено. Продовжити?', confirmLabel: 'Видалити', danger: true }, () => {
+    if (state.cardioRun) { clearInterval(state.cardioRun.tick); state.cardioRun = null; }
     storage.clearDraft();
     state.draft = null;
     state.editing = null;
@@ -1099,7 +1156,7 @@ async function saveCustomExercise() {
       dumbbellMode: c.equipment === 'dumbbells' ? c.dumbbellMode : null,
       perSide: c.perSide,
       compound: c.compound,
-      measure: c.time ? 'time' : 'reps',
+      measure: c.equipment === 'cardio' ? 'cardio' : c.time ? 'time' : 'reps',
       anim: existing ? existing.anim : 'generic',
       steps: c.steps.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
       alternatives: existing ? existing.alternatives : [],
@@ -1223,6 +1280,8 @@ async function onClick(e) {
         set.inputMode = state.settings.dumbbellInputMode;
         set.weight = carryWeight(prevSet, ex);
         set.reps = prevSet.reps;
+        set.distance = prevSet.distance || 0;
+        set.level = prevSet.level || 0;
         afterDraftChange();
       }
       break;
@@ -1232,7 +1291,9 @@ async function onClick(e) {
       if (!entry) break;
       const ex = getEx(entry.exerciseId);
       const last = entry.sets[entry.sets.length - 1];
-      const s = newSet(ex, last ? { weight: calc.weightInMode(last, state.settings.dumbbellInputMode), reps: last.reps } : { reps: 10 });
+      const s = newSet(ex, last
+        ? { weight: calc.weightInMode(last, state.settings.dumbbellInputMode), reps: last.reps, distance: 0, level: last.level }
+        : { reps: ex && ex.measure === 'cardio' ? 0 : 10 });
       entry.sets.push(s);
       afterDraftChange();
       break;
@@ -1269,6 +1330,7 @@ async function onClick(e) {
       break;
     }
     case 'input-mode': setDumbbellMode(d.value); afterDraftChange(); break;
+    case 'cardio-timer': toggleCardioRun(d.uid, d.set); break;
     case 'row-step': {
       const { set } = findSet(d.uid, d.set);
       if (!set) break;
@@ -1499,6 +1561,19 @@ function onInput(e) {
       if (hint) hint.textContent = calc.dumbbellHint(set, getEx(we.exerciseId), state.settings.units);
       const startBtn = qs('#set-editor [data-action="hold-start"]');
       if (startBtn) startBtn.textContent = `▶ Старт · ${calc.fmtClock(set.reps)}`;
+      break;
+    }
+    case 'row-min': case 'row-km': case 'row-level': {
+      const { set } = findSet(el.dataset.uid, el.dataset.set);
+      if (!set) return;
+      const raw = el.value.replace(',', '.').trim();
+      const v = raw === '' ? 0 : Number(raw);
+      if (!Number.isFinite(v) || v < 0) return;
+      if (key === 'row-min') set.reps = Math.min(86400, Math.round(v * 60));
+      else if (key === 'row-km') set.distance = Math.min(500, Math.round(v * 1000) / 1000);
+      else set.level = Math.min(40, Math.round(v * 10) / 10);
+      persistDraft();
+      refreshWorkoutStats();
       break;
     }
     case 'row-weight': case 'row-reps': {

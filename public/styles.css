@@ -720,3 +720,15 @@ input.input[type='date']::-webkit-date-and-time-value { text-align: left; }
 .frames .f1 { animation: frame-swap 2.4s ease-in-out infinite; }
 @keyframes frame-swap { 0%, 30% { opacity: 0; } 50%, 80% { opacity: 1; } 100% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .frames .f1 { animation-duration: 6s; } }
+
+/* ---------------------------------------------------------- cardio rows */
+.set-row.cardio { grid-template-columns: 34px 44px minmax(0, 1fr) minmax(0, 1fr) 48px; column-gap: 5px; }
+.set-row.cardio.has-extra { grid-template-columns: 34px 44px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.8fr) 48px; }
+.set-row.cardio .sf-input { width: 100%; }
+.set-row.cardio .set-sub { grid-column: 2 / -1; flex-wrap: wrap; }
+.set-head.cardio { grid-template-columns: 34px 44px minmax(0, 1fr) minmax(0, 1fr) 48px; gap: 5px; }
+.set-head.cardio.has-extra { grid-template-columns: 34px 44px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.8fr) 48px; }
+.cardio-timer { width: 44px; padding: 0; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--accent); }
+.cardio-timer.running { background: var(--accent); color: #fff; font-size: 12px; }
+.cardio-live { font-size: 13px; color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
+.cardio-note { margin-top: 10px; }
