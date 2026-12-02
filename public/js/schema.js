@@ -207,6 +207,7 @@ export function cleanMeasurement(m) {
   return {
     id: m.id,
     date: m.date,
+    height: optNum(m.height, 0, 260),
     bodyweight: optNum(m.bodyweight, 0, 500),
     waist: optNum(m.waist, 0, 300),
     chest: optNum(m.chest, 0, 300),

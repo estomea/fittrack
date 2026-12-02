@@ -708,3 +708,8 @@ svg.body { display: block; }
 .mdot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
 .mdot.primary { background: #ff3b30; }
 .mdot.secondary { background: #3b82f6; }
+
+/* iOS Safari gives date inputs an intrinsic width wider than the card */
+input.input[type='date'] { display: block; min-width: 0; max-width: 100%; -webkit-appearance: none; appearance: none; text-align: left; }
+input.input[type='date']::-webkit-date-and-time-value { text-align: left; }
+.fields-2 > * { min-width: 0; }

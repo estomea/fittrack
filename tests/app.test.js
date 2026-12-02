@@ -1313,3 +1313,23 @@ describe('Exercise library animations (v1.5)', async () => {
     assert.match(sw, /'\.\/js\/media\.js'/);
   });
 });
+
+describe('Height and BMI (v1.5.1)', async () => {
+  const ui = await import('../public/js/ui.js');
+  test('height is stored, pre-filled from the last record, and BMI is shown', () => {
+    const m = schema.cleanMeasurement({ id: 'm1', date: '2026-12-01', height: 180, bodyweight: 70 });
+    assert.equal(m.height, 180);
+    assert.equal(schema.cleanMeasurement({ id: 'm2', date: '2026-12-01', height: 999 }).height, null);
+    assert.deepEqual(ui.bmiInfo(180, 70), { bmi: 21.6, label: 'норма' });
+    assert.equal(ui.bmiInfo(null, 70), null);
+    assert.equal(ui.bmiInfo(180, 95).label, 'вище норми');
+    const ctx = {
+      settings: schema.sanitizeSettings({}), measurements: [schema.cleanMeasurement({ id: 'm3', date: '2026-12-02', bodyweight: 71 }), m],
+      workouts: [], allExercises: EXERCISES, folds: new Set(), today: '2026-12-02', serverAvailable: false, lastExport: null,
+    };
+    const html = ui.renderProfile(ctx);
+    assert.match(html, /Зріст, см<\/span><input class="input" type="number" inputmode="decimal" step="1" min="0" data-meas="height" value="180"/);
+    assert.match(html, /Індекс маси тіла: <b>21,9<\/b>/);
+    assert.match(html, /Зріст: 180 см/);
+  });
+});

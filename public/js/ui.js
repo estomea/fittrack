@@ -811,14 +811,32 @@ export function renderChart(series, units, selectedIdx) {
 }
 
 const MEAS_FIELDS = [
-  ['bodyweight', 'Вага тіла', 'кг'], ['waist', 'Талія', 'см'], ['chest', 'Груди', 'см'], ['arm', 'Біцепс', 'см'],
+  ['height', 'Зріст', 'см'], ['bodyweight', 'Вага тіла', 'кг'], ['waist', 'Талія', 'см'], ['chest', 'Груди', 'см'], ['arm', 'Біцепс', 'см'],
   ['thigh', 'Стегно', 'см'], ['hips', 'Сідниці', 'см'], ['bodyFat', '% жиру', '%'],
 ];
 
+/** Most recent recorded value of a field (height rarely changes, so it is not re-entered every time). */
+function lastKnown(list, key) {
+  const m = list.find((x) => x[key] != null);
+  return m ? m[key] : null;
+}
+
+/** Body-mass index from height (cm) and weight (kg), with the WHO category. */
+export function bmiInfo(heightCm, weightKg) {
+  if (!(heightCm >= 100 && heightCm <= 250) || !(weightKg > 20 && weightKg < 400)) return null;
+  const bmi = weightKg / ((heightCm / 100) ** 2);
+  const label = bmi < 18.5 ? 'нижче норми' : bmi < 25 ? 'норма' : bmi < 30 ? 'вище норми' : 'ожиріння';
+  return { bmi: Math.round(bmi * 10) / 10, label };
+}
+
 function renderMeasurements(ctx) {
   const list = ctx.measurements;
-  const latest = list[0];
-  const form = MEAS_FIELDS.map(([key, label, unit]) => `<label class="field"><span>${esc(label)}, ${unit}</span><input class="input" type="number" inputmode="decimal" step="0.1" min="0" data-meas="${key}" placeholder="${latest && latest[key] != null ? esc(fmtNum(latest[key], 1)) : '—'}"></label>`).join('');
+  const form = MEAS_FIELDS.map(([key, label, unit]) => {
+    const last = lastKnown(list, key);
+    const keep = key === 'height' && last != null; // height is kept from the last record unless changed
+    return `<label class="field"><span>${esc(label)}, ${unit}</span><input class="input" type="number" inputmode="decimal" step="${key === 'height' ? '1' : '0.1'}" min="0" data-meas="${key}"${keep ? ` value="${esc(String(last))}"` : ''} placeholder="${last != null ? esc(fmtNum(last, 1)) : '—'}"></label>`;
+  }).join('');
+  const bmi = bmiInfo(lastKnown(list, 'height'), lastKnown(list, 'bodyweight'));
   const rows = list.slice(0, 30).map((m) => `
     <div class="list-item"><div class="grow"><b class="small">${esc(fmtDateLong(m.date))}</b>
       <div class="muted tiny">${MEAS_FIELDS.filter(([k]) => m[k] != null).map(([k, l, u]) => `${esc(l)}: ${esc(fmtNum(m[k], 1))} ${u}`).join(' · ')}</div></div>
@@ -826,6 +844,7 @@ function renderMeasurements(ctx) {
   return `
     <div class="card stack">
       <h2>Заміри тіла</h2>
+      ${bmi ? `<p class="small">Індекс маси тіла: <b>${esc(fmtNum(bmi.bmi, 1))}</b> <span class="muted">— ${esc(bmi.label)} (здорова норма: 18,5–25)</span></p>` : ''}
       <label class="field"><span>Дата</span><input class="input" type="date" data-meas="date" value="${esc(ctx.today)}" max="${esc(ctx.today)}"></label>
       <div class="fields-2">${form}</div>
       <button type="button" class="btn btn-primary btn-block" data-action="meas-save">Зберегти замір</button>
@@ -835,7 +854,7 @@ function renderMeasurements(ctx) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '1.5.0';
+export const APP_VERSION = '1.5.1';
 
 /** Collapsible profile section; its open state survives re-renders. */
 function fold(ctx, id, title, summary, body) {

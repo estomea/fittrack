@@ -1128,7 +1128,12 @@ async function saveMeasurement() {
     const key = input.dataset.meas;
     if (key === 'date') { if (input.value) rec.date = input.value; continue; }
     const v = input.value.trim().replace(',', '.');
-    if (v !== '') { rec[key] = Number(v); any = true; }
+    if (v !== '') { rec[key] = Number(v); if (key !== 'height') any = true; }
+  }
+  // Height alone (pre-filled from the last record) is saved too, but only if it changed.
+  if (!any && rec.height != null) {
+    const last = state.measurements.find((m) => m.height != null);
+    any = !last || last.height !== rec.height;
   }
   if (!any) { toast('Заповніть хоча б одне поле'); return; }
   try {
