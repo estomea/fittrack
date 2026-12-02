@@ -181,28 +181,23 @@ export const MEDIA = Object.freeze({
   'm-cable-kickback-tri': '1728-vvNjDJS',
   'c-jog': '0685-oLrKqDH',
   'c-sprint': '0685-oLrKqDH',
+  // Same Gym visual style for every exercise (no photos).
+  'bw-squat': '1685-QChZi3x',
+  'bw-squat-sumo': '1685-QChZi3x',
+  'db-floor-press': '0519-7w6i0vE',
+  'db-woodchop': '0230-qFpAkpP',
+  'c-rower': '0861-fUBheHs',
+  'c-walk': '3666-rjiM4L3',
 });
 
 const STEM_RE = /^\d{4}-[A-Za-z0-9]{7}$/;
 
-// Exercises missing from the animation library: start/end photos from free-exercise-db
-// (public domain, github.com/yuhonas/free-exercise-db), bundled with the app and shown as
-// a looping cross-fade. They work offline from the first launch.
-export const PHOTO_ATTRIBUTION = 'Фото: free-exercise-db (суспільне надбання)';
-export const PHOTO_ATTRIBUTION_URL = 'https://github.com/yuhonas/free-exercise-db';
-export const PHOTO_PAIRS = Object.freeze(['bw-squat', 'bw-squat-sumo', 'db-floor-press', 'db-woodchop', 'c-rower', 'c-walk']);
-
 /**
  * Media for an exercise, or null when there is none:
- *   { kind: 'gif', gif, jpg }        — library animation (loaded from the internet, cached)
- *   { kind: 'frames', frames, jpg }  — two bundled photos shown as a cross-fade
+ *   { kind: 'gif', gif, jpg } — library animation (loaded from the internet, cached)
  */
 export function exerciseMedia(id) {
   if (typeof id !== 'string') return null;
-  if (PHOTO_PAIRS.includes(id)) {
-    const frames = [`./media/fedb/${id}-0.jpg`, `./media/fedb/${id}-1.jpg`];
-    return { kind: 'frames', frames, jpg: frames[0] };
-  }
   const stem = Object.prototype.hasOwnProperty.call(MEDIA, id) ? MEDIA[id] : null;
   if (!stem || !STEM_RE.test(stem)) return null;
   return { kind: 'gif', gif: `${BASE}/videos/${stem}.gif`, jpg: `${BASE}/images/${stem}.jpg` };

@@ -1795,8 +1795,6 @@ async function boot() {
     const box = img.closest('.media-box') || img.parentElement;
     const fallback = box && box.querySelector('.media-fallback');
     img.hidden = true;
-    const frames = img.closest('.frames');
-    if (frames) frames.hidden = true;
     if (fallback) fallback.hidden = false;
     const credit = box && box.querySelector('.media-credit');
     if (credit) credit.hidden = true;

@@ -396,8 +396,12 @@ body.timer-on #set-editor { bottom: calc(var(--tabbar-h) + var(--timer-h) + var(
 .tile-body svg { height: 120px; width: auto; }
 .tile-name { font-size: 13px; font-weight: 700; line-height: 1.25; }
 .tile-meta { font-size: 11px; color: var(--muted); }
-.tile-actions { position: absolute; top: 4px; right: 4px; display: flex; flex-direction: column; gap: 2px; }
-.tile-actions .icon-btn { width: 40px; height: 40px; flex-basis: 40px; background: color-mix(in srgb, var(--card) 80%, transparent); border-color: transparent; }
+.tile-actions { position: absolute; top: 14px; right: 14px; display: flex; flex-direction: column; gap: 6px; }
+.tile-actions .icon-btn {
+  width: 34px; height: 34px; flex-basis: 34px; border-radius: 50%; border-color: transparent;
+  background: rgba(255, 255, 255, 0.9); color: #1c1c1e; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+}
+.tile-actions .icon-btn .ic { width: 18px; height: 18px; }
 
 /* Anatomy */
 svg.body { display: block; }
@@ -711,7 +715,9 @@ svg.body { display: block; }
 .media-credit a, .fold-body a { color: inherit; }
 .media-thumb { display: inline-flex; align-items: center; justify-content: center; }
 .thumb-img { display: block; border-radius: 12px; background: #fff; object-fit: contain; }
-.tile-body .thumb-img { width: 120px; height: 120px; }
+.tile-body:has(.media-thumb) { height: auto; }
+.tile-body .media-thumb { display: block; width: 100%; }
+.tile-body .thumb-img { width: 100%; height: auto; aspect-ratio: 1 / 1; border-radius: 14px; }
 .pick-item .thumb-img { width: 44px; height: 44px; border-radius: 10px; }
 .pick-item { grid-template-columns: 44px 1fr; }
 .muscle-legend { display: flex; flex-direction: column; gap: 4px; }
@@ -725,12 +731,8 @@ input.input[type='date']::-webkit-date-and-time-value { text-align: left; }
 .fields-2 > * { min-width: 0; }
 
 /* two-photo cross-fade for exercises outside the animation library */
-.frames { position: relative; width: 100%; max-width: 360px; margin: 0 auto; aspect-ratio: 3 / 2; border-radius: 18px; overflow: hidden; background: #fff; }
-.frames .frame { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; aspect-ratio: auto; object-fit: cover; border-radius: 0; }
-.frames .f1 { animation: frame-swap 2.4s ease-in-out infinite; }
-@keyframes frame-swap { 0%, 30% { opacity: 0; } 50%, 80% { opacity: 1; } 100% { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .frames .f1 { animation-duration: 6s; } }
 .boot-error {
   margin: calc(16px + var(--safe-t)) 16px 0; padding: 14px 16px; border-radius: 14px;
   background: var(--card); color: var(--text); font-size: 15px; line-height: 1.4; box-shadow: var(--shadow);
 }
+.tile-body .media-fallback:not([hidden]) { display: flex; justify-content: center; height: 120px; }

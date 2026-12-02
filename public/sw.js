@@ -2,7 +2,7 @@
 // Precaches the whole app shell so it works fully offline. Bump VERSION on
 // every release so clients pick up the new files.
 
-const VERSION = 'fittrack-v1.6.2';
+const VERSION = 'fittrack-v1.6.3';
 
 // Exercise animations (third-party host) live in their own cache that survives app updates.
 const MEDIA_CACHE = 'fittrack-media-v1';
@@ -22,18 +22,6 @@ const PRECACHE = [
   './js/data.js',
   './js/svg-anatomy.js',
   './js/media.js',
-  './media/fedb/bw-squat-0.jpg',
-  './media/fedb/bw-squat-1.jpg',
-  './media/fedb/bw-squat-sumo-0.jpg',
-  './media/fedb/bw-squat-sumo-1.jpg',
-  './media/fedb/db-floor-press-0.jpg',
-  './media/fedb/db-floor-press-1.jpg',
-  './media/fedb/db-woodchop-0.jpg',
-  './media/fedb/db-woodchop-1.jpg',
-  './media/fedb/c-rower-0.jpg',
-  './media/fedb/c-rower-1.jpg',
-  './media/fedb/c-walk-0.jpg',
-  './media/fedb/c-walk-1.jpg',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
