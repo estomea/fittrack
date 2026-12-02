@@ -844,6 +844,17 @@ export const PROGRAM_TEMPLATES = Object.freeze([
       { id: 'tpl-ppl-legs', name: 'Legs (ноги)', exercises: [d('bb-squat', 4, 5, 8), d('db-rdl', 3, 8, 12), d('db-bulgarian', 3, 8, 12), d('m-leg-curl', 3, 10, 15), d('db-calf-raise', 4, 12, 20), d('bw-leg-raise-hang', 3, 10, 15)] },
     ],
   },
+  {
+    id: 'tpl-home-mwf',
+    name: 'Моя програма: Пн / Ср / Пт',
+    description: 'Домашній зал: гантелі, гриф, лава, упори. 3 дні по 50–60 хв, кожен мʼяз двічі на тиждень, акцент на плечі, груди й спину. 1–2 повтори в запасі; відпочинок 2 хв на базових, 60–90 с на ізоляції.',
+    template: true,
+    days: [
+      { id: 'tpl-home-d1', name: 'День 1: груди, плечі, ноги', exercises: [d('db-bench-30', 4, 8, 10), d('bb-rdl', 3, 10, 10), d('db-press-seated', 3, 8, 10), d('db-row-one', 3, 10, 10), d('db-lateral-stand', 3, 12, 15), d('bw-crunch', 3, 15, 15)] },
+      { id: 'tpl-home-d2', name: 'День 2: спина, ноги, руки', exercises: [d('bb-row', 4, 8, 10), d('db-bulgarian', 3, 10, 10), d('db-bench-flat', 3, 8, 10), d('db-pullover-chest', 3, 12, 12), d('bb-curl', 3, 10, 10), d('db-french-lying', 3, 10, 10), d('bw-plank', 3, 40, 60)] },
+      { id: 'tpl-home-d3', name: 'День 3: плечі, груди, спина', exercises: [d('db-press-standing', 4, 8, 10), d('bw-pushup-decline', 3, 8, 15), d('db-row-seal', 4, 10, 12), d('db-fly-flat', 3, 12, 12), d('db-rear-fly', 3, 15, 15), d('db-hammer', 2, 12, 12), d('db-overhead-two', 2, 12, 12), d('bw-leg-raise', 3, 12, 15)] },
+    ],
+  },
 ]);
 
 const BY_ID = new Map(EXERCISES.map((e) => [e.id, e]));

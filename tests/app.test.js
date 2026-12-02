@@ -552,7 +552,10 @@ describe('Exercise database', () => {
   });
   test('program templates reference existing exercises', () => {
     const names = PROGRAM_TEMPLATES.map((p) => p.name);
-    assert.deepEqual(names, ['Фулбоді лише з гантелями', 'Верх/Низ із гантелями', 'Зал: Тренажери та блоки', 'Класичний PPL']);
+    assert.deepEqual(names, ['Фулбоді лише з гантелями', 'Верх/Низ із гантелями', 'Зал: Тренажери та блоки', 'Класичний PPL', 'Моя програма: Пн / Ср / Пт']);
+    const mine = PROGRAM_TEMPLATES.find((p) => p.id === 'tpl-home-mwf');
+    assert.deepEqual(mine.days.map((x) => x.exercises.length), [6, 7, 8]);
+    assert.ok(mine.description.length <= 300);
     for (const p of PROGRAM_TEMPLATES) {
       assert.ok(schema.cleanProgram(p), p.id);
       for (const day of p.days) for (const x of day.exercises) assert.ok(getEx(x.exerciseId), `${p.id}: ${x.exerciseId}`);

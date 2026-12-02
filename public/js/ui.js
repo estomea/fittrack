@@ -827,7 +827,7 @@ function renderMeasurements(ctx) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '1.4.2';
+export const APP_VERSION = '1.4.3';
 
 /** Collapsible profile section; its open state survives re-renders. */
 function fold(ctx, id, title, summary, body) {
