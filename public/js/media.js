@@ -173,6 +173,14 @@ export const MEDIA = Object.freeze({
   'c-elliptical': '2141-rjtuP6X',
   'c-stairs': '2311-j9Q5crt',
   'c-jump-rope': '2612-e1e76I2',
+  'm-back-ext': '0573-rUXfn3R',
+  'm-pulldown-one': '3563-U5INZY6',
+  'm-smith-split': '0768-wWFspEi',
+  'm-pullthrough': '0196-OM46QHm',
+  'm-smith-shrug': '0767-OUQ0ZyW',
+  'm-cable-kickback-tri': '1728-vvNjDJS',
+  'c-jog': '0685-oLrKqDH',
+  'c-sprint': '0685-oLrKqDH',
 });
 
 const STEM_RE = /^\d{4}-[A-Za-z0-9]{7}$/;

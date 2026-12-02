@@ -8,7 +8,8 @@ import {
   fmtNum, fmtWeight, fmtTonnage, toDisplay, unitLabel, dumbbellHint, weightInMode,
   weightSteps, lastPerformance, workoutStats, weeklyStreak, dayStatus, monthGrid, muscleLoad, heatColor,
   personalRecords, exerciseSeries, calcPlates, parseDateKey, round, supersetInfo, fmtClock, gymStepKg,
-  weekStrip, monthConsistency, nextPlannedDay, planForDate, fmtPace, fmtCardio,
+  weekStrip, monthConsistency, nextPlannedDay, planForDate, fmtPace, fmtCardio, fmtPaceSpeed, cardioSeconds,
+  cardioSummary, cardioSessions,
 } from './calc.js';
 import { EQUIPMENT, GROUPS, MUSCLES, SET_TYPES } from './data.js';
 import { renderBody, exerciseThumb, exerciseBodies, groupIcon, phaseSVG, plateSVG, exerciseLoad } from './svg-anatomy.js';
@@ -79,8 +80,9 @@ function setTypeLabel(set, workingIndex) {
 
 function fmtSetValue(set, ex, units) {
   if (ex && ex.measure === 'cardio') {
-    const pace = fmtPace(set.reps, set.dist);
-    return `${set.reps || 0}<span class="unit"> хв</span>${Number(set.dist) > 0 ? ` · ${fmtNum(set.dist, 2)}<span class="unit"> км</span>` : ''}${pace ? `<span class="unit"> · ${pace}</span>` : ''}`;
+    const pace = fmtPace(cardioSeconds(set) / 60, set.dist);
+    const extra = Number(set.level) > 0 ? `<span class="unit"> · ${ex.cardioExtra === 'incline' ? `нахил ${esc(fmtNum(set.level, 1))}%` : `рівень ${esc(fmtNum(set.level, 1))}`}</span>` : '';
+    return `${Math.round(cardioSeconds(set) / 60)}<span class="unit"> хв</span>${Number(set.dist) > 0 ? ` · ${fmtNum(set.dist, 2)}<span class="unit"> км</span>` : ''}${pace ? `<span class="unit"> · ${pace}</span>` : ''}${extra}`;
   }
   if (ex && ex.measure === 'time') {
     const w = Number(set.weight) > 0 ? `${fmtNum(toDisplay(set.weight, units), 1)}<span class="unit"> ${unitLabel(units)}</span> · ` : '';
@@ -302,6 +304,7 @@ function renderActiveWorkout(ctx) {
         <div class="wk-stat"><b>${esc(fmtTonnage(stats.tonnage, units))}</b><span>Тоннаж</span></div>
         <div class="wk-stat"><b>${stats.sets}</b><span>Підходи</span></div>
         <div class="wk-stat"><b class="${ctx.prSet.size ? 'accent' : ''}">${ctx.prSet.size}</b><span>Рекорди</span></div>
+        ${stats.cardioMin ? `<div class="wk-stat"><b>${stats.cardioMin} хв</b><span>Кардіо</span></div>` : ''}
       </div>
     </div>
     ${cards || '<div class="card empty"><p>Додайте першу вправу, щоб почати.</p></div>'}
@@ -353,10 +356,18 @@ function renderSetRow(ctx, we, ex, s, working, prevSet) {
   let fields;
   let pace = '';
   if (ex.measure === 'cardio') {
-    const minInput = `<input class="sf-input" type="text" inputmode="numeric" autocomplete="off" maxlength="3" data-input="row-reps" ${ids} value="${esc(s.reps || '')}" placeholder="0" aria-label="Хвилини">`;
-    const kmInput = `<input class="sf-input" type="text" inputmode="decimal" autocomplete="off" maxlength="6" data-input="row-dist" ${ids} value="${esc(Number(s.dist) > 0 ? String(s.dist) : '')}" placeholder="0" aria-label="Кілометри">`;
-    fields = `<div class="sf-group grow">${minInput}<span class="sf-unit">хв</span></div><div class="sf-group grow">${kmInput}<span class="sf-unit">км</span></div>`;
-    pace = `<span class="set-pace" data-role="pace" data-set="${esc(s.id)}">${esc(fmtPace(s.reps, s.dist))}</span>`;
+    // Stopwatch ▶ · minutes · km · (incline % / level). Pace and speed are calculated.
+    const run = ctx.cardioRun && ctx.cardioRun.setId === s.id ? ctx.cardioRun : null;
+    const elapsed = run ? run.base + Math.floor((Date.now() - run.startedAt) / 1000) : 0;
+    const minutes = run ? Math.floor(elapsed / 60) : s.reps;
+    const timer = `<button type="button" class="sf-timer cardio-timer${run ? ' running' : ''}" data-action="cardio-timer" ${ids} aria-label="${run ? 'Зупинити секундомір і записати час' : 'Запустити секундомір'}"><span data-role="cardio-clock">${run ? esc(fmtClock(elapsed)) : '▶'}</span></button>`;
+    const minInput = `<input class="sf-input" type="text" inputmode="numeric" autocomplete="off" maxlength="3" data-input="row-reps" ${ids} value="${esc(minutes || '')}" placeholder="хв" aria-label="Час, хвилин"${run ? ' readonly' : ''}>`;
+    const kmInput = `<input class="sf-input" type="text" inputmode="decimal" autocomplete="off" maxlength="6" data-input="row-dist" ${ids} value="${esc(Number(s.dist) > 0 ? String(s.dist) : '')}" placeholder="км" aria-label="Дистанція, км">`;
+    const extra = ex.cardioExtra
+      ? `<input class="sf-input" type="text" inputmode="decimal" autocomplete="off" maxlength="4" data-input="row-level" ${ids} value="${esc(Number(s.level) > 0 ? String(s.level) : '')}" placeholder="${ex.cardioExtra === 'incline' ? '%' : 'рів.'}" aria-label="${ex.cardioExtra === 'incline' ? 'Нахил, %' : 'Рівень опору'}">`
+      : '';
+    fields = `${timer}${minInput}${kmInput}${extra}`;
+    pace = `<span class="set-pace" data-role="pace" data-set="${esc(s.id)}">${esc(fmtPaceSpeed(s))}</span>`;
   } else if (isTime && bw) {
     fields = `<div class="sf-group grow">${repsInput}<span class="sf-unit">с</span></div>
       <button type="button" class="sf-timer" data-action="set-edit" ${ids} aria-label="Відкрити таймер">⏱</button>`;
@@ -372,7 +383,7 @@ function renderSetRow(ctx, we, ex, s, working, prevSet) {
     ? `<button type="button" class="set-prev" data-action="set-copy" ${ids} aria-label="Минулого разу ${esc(prevText(prevSet, ex, ctx))}. Скопіювати" title="Минулого разу — натисніть, щоб скопіювати"><span aria-hidden="true">↺</span> ${esc(prevCompact(prevSet, ex, ctx))}</button>`
     : '';
   return `
-    <div class="set-row${s.completed ? ' done' : ''}">
+    <div class="set-row${ex.measure === 'cardio' ? ' cardio' : ''}${s.completed ? ' done' : ''}">
       <button type="button" class="set-type t-${s.type}" data-action="set-edit" ${ids} aria-label="Підхід ${esc(setTypeLabel(s, working))}: ${esc(SET_TYPES[s.type])}. Деталі">${esc(setTypeLabel(s, working))}</button>
       <div class="set-fields">${fields}</div>
       <button type="button" class="check-btn" data-action="set-done" ${ids} aria-pressed="${s.completed}" aria-label="${s.completed ? 'Скасувати виконання' : 'Позначити виконаним'}">✓</button>
@@ -397,7 +408,7 @@ function renderExerciseCard(ctx, we, letters) {
   const bw = ex.equipment === 'bodyweight';
   const cardio = ex.measure === 'cardio';
   const head = cardio
-    ? '<span>Час · дистанція</span>'
+    ? `<span class="cardio-head"><span>⏱</span><span>Хв</span><span>Км</span>${ex.cardioExtra ? `<span>${ex.cardioExtra === 'incline' ? 'Нахил' : 'Рів.'}</span>` : ''}</span>`
     : isTime && bw
     ? '<span>Час</span>'
     : bw ? '<span>Повтори</span>' : `<span>Вага, ${esc(unitLabel(units))}</span><span>${isTime ? 'Сек.' : 'Повт.'}</span>`;
@@ -517,7 +528,14 @@ export function renderSetEditor(ctx) {
       <div class="stepper km">
         <input class="st-val" type="number" inputmode="decimal" step="0.01" min="0" max="500" data-input="dist" value="${esc(km)}" placeholder="0" aria-label="Кілометри">
       </div>
-    </div>`;
+    </div>
+    ${ex.cardioExtra ? `<div class="se-row">
+      <span class="se-label">${ex.cardioExtra === 'incline' ? 'Нахил<br><span class="tiny">%</span>' : 'Рівень'}</span>
+      <div class="stepper km">
+        <input class="st-val" type="number" inputmode="decimal" step="0.5" min="0" max="40" data-input="level" value="${esc(Number(set.level) > 0 ? String(set.level) : '')}" placeholder="0" aria-label="${ex.cardioExtra === 'incline' ? 'Нахил, %' : 'Рівень опору'}">
+      </div>
+    </div>` : ''}
+    <p class="muted small">${esc(fmtPaceSpeed(set) || 'Введіть час і дистанцію — темп і швидкість порахуються самі.')}</p>`;
   } else if (isTime) {
     const hold = ctx.hold && ctx.hold.setId === set.id && ctx.hold.running ? ctx.hold : null;
     const target = Number(set.reps) || 45;
@@ -767,7 +785,15 @@ export function renderProgress(ctx) {
 
   const withHistory = [...new Set(workouts.flatMap((w) => w.exercises.filter((e) => e.sets.some((s) => s.completed && s.type !== 'W')).map((e) => e.exerciseId)))]
     .map((id) => getEx(id)).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name, 'uk'));
-  const selected = withHistory.find((e) => e.id === progress.exerciseId) || withHistory[0];
+  const strengthHistory = withHistory.filter((e) => e.measure !== 'cardio');
+  const cardio7 = cardioSummary(workouts, getEx, today, 7);
+  const cardio30 = cardioSummary(workouts, getEx, today, 30);
+  const cardioRows = cardioSessions(workouts, getEx, 8).map((c) => {
+    const e = getEx(c.exerciseId);
+    const pace = fmtPace(c.seconds / 60, c.km);
+    return `<div class="list-item"><div class="grow"><b class="small">${esc(e ? e.name : c.exerciseId)}</b><div class="muted tiny">${esc(fmtDateShort(c.date))} · ${Math.round(c.seconds / 60)} хв${c.km ? ` · ${esc(fmtNum(c.km, 2))} км` : ''}${pace ? ` · ${esc(pace)}` : ''}</div></div></div>`;
+  }).join('');
+  const selected = strengthHistory.find((e) => e.id === progress.exerciseId) || strengthHistory[0];
   const series = selected ? exerciseSeries(workouts, selected.id, getEx) : [];
   const prs = personalRecords(workouts, getEx).filter((r) => { const e = getEx(r.exerciseId); return !(e && e.measure === 'cardio' && !(r.volume > 0)); }).slice(0, 20);
 
@@ -780,11 +806,20 @@ export function renderProgress(ctx) {
       </div>
       <div class="heat-legend"><span><i class="hl-0"></i>0</span><span><i class="hl-1"></i>1–5</span><span><i class="hl-2"></i>6–11</span><span><i class="hl-3"></i>12+</span></div>
       <div data-role="muscle-info">${info}</div>
+      <p class="small cardio-note">❤️ Кардіо за 7 днів: <b>${cardio7.minutes} хв</b>${cardio7.km ? ` · <b>${esc(fmtNum(cardio7.km, 1))} км</b>` : ''} <span class="muted">(на карті — ноги: 1 підхід за кожні 10 хв)</span></p>
     </div>
+    ${cardioRows ? `<div class="card flat">
+      <div class="list-item"><h2>Кардіо</h2></div>
+      <div class="list-item"><div class="mini-stats grow">
+        <div class="mini-stat"><b>${cardio7.minutes} хв</b><span>За 7 днів · ${cardio7.sessions} ${plural(cardio7.sessions, 'сесія', 'сесії', 'сесій')}</span></div>
+        <div class="mini-stat"><b>${esc(fmtNum(cardio30.km, 1))} км</b><span>За 30 днів · ${cardio30.minutes} хв</span></div>
+      </div></div>
+      ${cardioRows}
+    </div>` : ''}
     <div class="card">
       <h2>Робоча вага та 1ПМ</h2>
-      ${withHistory.length ? `
-        <select class="input" data-change="progress-ex" aria-label="Вправа">${withHistory.map((e) => `<option value="${esc(e.id)}"${selected && e.id === selected.id ? ' selected' : ''}>${esc(e.name)}</option>`).join('')}</select>
+      ${strengthHistory.length ? `
+        <select class="input" data-change="progress-ex" aria-label="Вправа">${strengthHistory.map((e) => `<option value="${esc(e.id)}"${selected && e.id === selected.id ? ' selected' : ''}>${esc(e.name)}</option>`).join('')}</select>
         ${renderChart(series, units, progress.point)}
         <div class="chart-legend"><span><i class="lg-w"></i>Макс. вага</span><span><i class="lg-e"></i>Розрахунковий 1ПМ</span></div>
         <div class="chart-info" data-role="chart-info">${series[progress.point] ? `${esc(fmtDateLong(series[progress.point].date))}: <b>${esc(fmtWeight(series[progress.point].maxWeight, units))}</b>, 1ПМ ≈ <b>${esc(fmtWeight(series[progress.point].e1rm, units))}</b>` : '<span class="muted">Торкніться точки на графіку</span>'}</div>`
@@ -888,7 +923,7 @@ function renderMeasurements(ctx) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '1.6.0';
+export const APP_VERSION = '1.6.1';
 
 /** Collapsible profile section; its open state survives re-renders. */
 function fold(ctx, id, title, summary, body) {
@@ -1138,6 +1173,7 @@ export function modalFinish(ctx, w, prs) {
       <div class="wk-stat"><b>${esc(fmtTonnage(stats.tonnage, units))}</b><span>Тоннаж</span></div>
       <div class="wk-stat"><b>${stats.sets}</b><span>Підходи</span></div>
       <div class="wk-stat"><b>${stats.minutes} хв</b><span>Тривалість</span></div>
+      ${stats.cardioMin ? `<div class="wk-stat"><b>${stats.cardioMin} хв</b><span>Кардіо${stats.km ? ` · ${esc(fmtNum(stats.km, 2))} км` : ''}</span></div>` : ''}
     </div>
     ${prList ? `<div><h3>Нові рекорди 🏆</h3><ul class="small">${prList}</ul></div>` : '<p class="muted">Чудова робота! Продовжуйте в тому ж дусі.</p>'}`;
   return modalShell('Тренування збережено 💪', body, '<button type="button" class="btn btn-primary" data-action="modal-close">Готово</button>');

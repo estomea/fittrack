@@ -1383,7 +1383,7 @@ describe('Gym machines and cardio (v1.6)', async () => {
     assert.doesNotMatch(lib, /Жим гантелей лежачи/);
   });
 
-  test('cardio sets keep minutes and kilometres; no tonnage, no muscle volume', () => {
+  test('cardio sets keep minutes and kilometres; no tonnage, legs get cardio load', () => {
     const set = schema.cleanWorkout({ id: 'w1', date: '2026-12-02', exercises: [{ exerciseId: 'c-treadmill-run', sets: [{ reps: 30, dist: 5.256, completed: true }] }] }).exercises[0].sets[0];
     assert.equal(set.reps, 30);
     assert.equal(set.dist, 5.26);
@@ -1397,8 +1397,10 @@ describe('Gym machines and cardio (v1.6)', async () => {
     assert.equal(st.km, 5);
     assert.equal(st.cardioMin, 30);
     assert.equal(st.reps, 10);
+    assert.equal(st.minutes, 30, 'cardio time counts in the workout time');
     const load = calc.muscleLoad([w], getEx, '2026-12-02', 7);
-    assert.equal(load.quads.sets, 1, 'only the leg extension counts');
+    assert.equal(load.quads.sets, 1 + 3, 'leg extension (1) + 30 min of running (3)');
+    assert.equal(load.chest, undefined, 'cardio does not touch the upper body');
     assert.equal(calc.fmtPace(30, 5), '6:00 /км');
     assert.equal(calc.fmtPace(30, 0), '');
     assert.equal(calc.cardioSpeed(30, 5), 10);
@@ -1420,14 +1422,91 @@ describe('Gym machines and cardio (v1.6)', async () => {
       builder: null, picker: null, phaseMode: 'auto', serverAvailable: false, lastExport: null, today: '2026-12-02',
     };
     const html = ui.renderWorkout(ctx);
-    assert.match(html, /data-input="row-reps"[^>]*value="30"[^>]*aria-label="Хвилини"/);
-    assert.match(html, /data-input="row-dist"[^>]*value="5"[^>]*aria-label="Кілометри"/);
-    assert.match(html, /6:00 \/км/);
+    assert.match(html, /data-input="row-reps"[^>]*value="30"[^>]*aria-label="Час, хвилин"/);
+    assert.match(html, /data-input="row-dist"[^>]*value="5"[^>]*aria-label="Дистанція, км"/);
+    assert.match(html, /data-action="cardio-timer"/);
+    assert.match(html, /data-input="row-level"[^>]*aria-label="Нахил, %"/);
+    assert.match(html, /6:00 \/км · 10 км\/год/);
     assert.match(html, /\+ Відрізок/);
     const menu = ui.modalExerciseMenu(ctx, 'k');
     assert.doesNotMatch(menu, /Розминка/);
     const editor = ui.renderSetEditor({ ...ctx, editing: { uid: 'k', setId: 'kk' } });
     assert.match(editor, /data-input="dist"/);
     assert.doesNotMatch(editor, /data-input="weight"/);
+    assert.match(editor, /data-input="level"/);
+  });
+
+  test('more machines (65) and 12 cardio exercises, all with media and YouTube', () => {
+    assert.ok(machines.length >= 65, `machines ${machines.length}`);
+    assert.ok(cardio.length >= 12, `cardio ${cardio.length}`);
+    for (const id of ['m-back-ext', 'm-pulldown-one', 'm-smith-split', 'm-pullthrough', 'm-smith-shrug', 'm-cable-kickback-tri', 'c-jog', 'c-sprint']) {
+      const e = getEx(id);
+      assert.ok(e, id);
+      assert.ok(media.exerciseMedia(id), `media ${id}`);
+      assert.ok(e.primary.length > 0, `muscles ${id}`);
+    }
+    for (const e of EXERCISES) assert.ok(media.exerciseMedia(e.id), `media ${e.id}`);
+    const run = getEx('c-treadmill-run');
+    assert.equal(run.isCardio, true);
+    assert.equal(run.cardioExtra, 'incline');
+    assert.equal(getEx('c-bike').cardioExtra, 'level');
+    assert.equal(getEx('c-run-outdoor').cardioExtra, null);
+    assert.equal(getEx('m-leg-ext').isCardio, false);
+  });
+
+  test('stopwatch seconds and incline/level are validated', () => {
+    const clean = (s) => schema.cleanWorkout({ id: 'w', date: '2026-12-02', exercises: [{ exerciseId: 'c-treadmill-incline', sets: [s] }] }).exercises[0].sets[0];
+    const ok = clean({ reps: 31, sec: 1865.4, dist: 4, level: 12.34, completed: true });
+    assert.equal(ok.sec, 1865);
+    assert.equal(ok.level, 12.3);
+    const bad = clean({ reps: 31, sec: -5, level: 'abc' });
+    assert.equal(bad.sec, undefined);
+    assert.equal(bad.level, undefined);
+    assert.equal(clean({ reps: 5, sec: 1e9, level: 999 }).sec, 86400);
+    assert.equal(clean({ reps: 5, level: 999 }).level, 40);
+    assert.equal(clean({ reps: 5, sec: 0, level: 0 }).sec, undefined, 'zero is omitted');
+  });
+
+  test('cardio fields survive a JSON backup round-trip', () => {
+    const workout = { id: 'wb', date: '2026-12-02', startedAt: '2026-12-02T10:00:00.000Z', finishedAt: '2026-12-02T10:40:00.000Z', exercises: [
+      { exerciseId: 'c-bike', sets: [{ id: 'a', type: 'N', reps: 25, sec: 1510, dist: 10.5, level: 8, completed: true }] }] };
+    const backup = schema.buildBackup({ workouts: [workout] }, {});
+    const restored = schema.sanitizeBackup(JSON.parse(JSON.stringify(backup)));
+    assert.equal(restored.ok, true, restored.errors.join(', '));
+    const set = restored.value.data.workouts[0].exercises[0].sets[0];
+    assert.deepEqual([set.reps, set.sec, set.dist, set.level], [25, 1510, 10.5, 8]);
+  });
+
+  test('pace, speed, seconds and the 7-day cardio summary', () => {
+    assert.equal(calc.cardioSeconds({ reps: 30 }), 1800);
+    assert.equal(calc.cardioSeconds({ reps: 30, sec: 1805 }), 1805);
+    assert.equal(calc.fmtPaceSpeed({ reps: 30, dist: 5 }), '6:00 /км · 10 км/год');
+    assert.equal(calc.fmtPaceSpeed({ reps: 30 }), '');
+    const ws = [
+      { id: 'a', date: '2026-12-01', exercises: [{ exerciseId: 'c-run-outdoor', sets: [{ reps: 30, dist: 5, completed: true }] }] },
+      { id: 'b', date: '2026-12-02', exercises: [{ exerciseId: 'c-bike', sets: [{ reps: 20, completed: true }] }, { exerciseId: 'm-leg-ext', sets: [{ reps: 10, weight: 40, completed: true }] }] },
+      { id: 'c', date: '2026-11-01', exercises: [{ exerciseId: 'c-run-outdoor', sets: [{ reps: 60, dist: 10, completed: true }] }] },
+    ];
+    const sum = calc.cardioSummary(ws, getEx, '2026-12-02', 7);
+    assert.deepEqual(sum, { minutes: 50, km: 5, sessions: 2 });
+  });
+
+  test('stopwatch time keeps the workout time and the analytics show a cardio card', () => {
+    const w = { id: 'w', date: '2026-12-02', startedAt: '2026-12-02T10:00:00.000Z', finishedAt: '2026-12-02T10:10:00.000Z', exercises: [
+      { exerciseId: 'c-elliptical', sets: [{ id: 'x', type: 'N', reps: 45, sec: 2700, completed: true }] }] };
+    assert.equal(calc.workoutStats(w, getEx).minutes, 45, 'cardio longer than the timer is still counted');
+    assert.equal(calc.workoutStats(w, getEx).tonnage, 0);
+    const ctx = {
+      settings: schema.sanitizeSettings({}), getEx, allExercises: EXERCISES, workouts: [w], measurements: [], programs: PROGRAM_TEMPLATES, favorites: new Set(), notes: new Map(),
+      noteEdit: null, noteDraft: '', hold: null, draft: null, editing: null, prSet: new Set(), folds: new Set(), builder: null, picker: null, cx: null,
+      library: { sub: 'exercises', equip: 'all', group: 'all', query: '' }, calendar: { year: 2026, month: 11, selected: null },
+      progress: { exerciseId: null, muscle: null, point: null }, today: '2026-12-02', analytics: 'overview', workoutScreen: 'home',
+      phaseMode: 'auto', serverAvailable: false, lastExport: null,
+    };
+    const html = ui.renderAnalytics(ctx);
+    assert.match(html, /Кардіо за 7 днів: <b>45 хв<\/b>/);
+    assert.match(html, /<h2>Кардіо<\/h2>/);
+    assert.match(html, /Орбітрек/);
+    assert.doesNotMatch(html.replace(/"[^"]*"/g, '""'), /<[^>]*\sstyle=/);
   });
 });

@@ -111,20 +111,23 @@ export function workoutStats(workout, getEx) {
   let sets = 0;
   let reps = 0;
   let km = 0;
-  let cardioMin = 0;
+  let cardioSec = 0;
   for (const e of workout.exercises || []) {
     const ex = getEx ? getEx(e.exerciseId) : null;
     const cardio = Boolean(ex && ex.measure === 'cardio');
     for (const s of e.sets || []) {
       if (!s.completed || !isWorkingSet(s)) continue;
       sets += 1;
-      if (cardio) { km += Number(s.dist) || 0; cardioMin += Number(s.reps) || 0; } else reps += Number(s.reps) || 0;
+      if (cardio) { km += Number(s.dist) || 0; cardioSec += cardioSeconds(s); } else reps += Number(s.reps) || 0;
     }
   }
   let minutes = 0;
   if (workout.startedAt && workout.finishedAt) {
     minutes = Math.max(0, Math.round((Date.parse(workout.finishedAt) - Date.parse(workout.startedAt)) / 60000));
   }
+  const cardioMin = Math.round(cardioSec / 60);
+  // Total time covers both the clock time of the session and the logged cardio.
+  minutes = Math.max(minutes, cardioMin);
   return { tonnage: workoutTonnage(workout, getEx), sets, reps, minutes, km: Math.round(km * 100) / 100, cardioMin };
 }
 
@@ -296,11 +299,13 @@ export function muscleLoad(workouts, getEx, todayKey, days = 7) {
     if (w.deletedAt || w.date < startKey || w.date > todayKey) continue;
     for (const e of w.exercises || []) {
       const ex = getEx(e.exerciseId);
-      if (!ex || ex.measure === 'cardio') continue; // cardio is not strength volume
+      if (!ex) continue;
       for (const s of e.sets || []) {
         if (!s.completed || !isWorkingSet(s)) continue;
-        for (const p of ex.primary || []) add(p, 1, e.exerciseId);
-        for (const p of ex.secondary || []) add(p, 0.5, e.exerciseId);
+        // Cardio loads the legs by duration: one effective set per 10 minutes (1–4).
+        const value = ex.measure === 'cardio' ? Math.min(4, Math.max(1, cardioSeconds(s) / 600)) : 1;
+        for (const p of ex.primary || []) add(p, value, e.exerciseId);
+        for (const p of ex.secondary || []) add(p, value / 2, e.exerciseId);
       }
     }
   }
@@ -660,9 +665,59 @@ export function cardioSpeed(minutes, km) {
   return Math.round((d / (m / 60)) * 10) / 10;
 }
 
+/** «5:46 /км · 10,4 км/год» for a cardio part; '' without time or distance. */
+export function fmtPaceSpeed(set) {
+  const minutes = cardioSeconds(set) / 60;
+  const pace = fmtPace(minutes, set && set.dist);
+  if (!pace) return '';
+  return `${pace} · ${fmtNum(cardioSpeed(minutes, set.dist), 1)} км/год`;
+}
+
+/** Duration of a cardio part in seconds: exact stopwatch time, else whole minutes. */
+export function cardioSeconds(set) {
+  const sec = Number(set && set.sec) || 0;
+  return sec > 0 ? sec : (Number(set && set.reps) || 0) * 60;
+}
+
 /** Short cardio result: «30 хв · 5,2 км». */
 export function fmtCardio(set) {
-  const parts = [`${Number(set.reps) || 0} хв`];
+  const parts = [`${Math.round(cardioSeconds(set) / 60)} хв`];
   if (Number(set.dist) > 0) parts.push(`${fmtNum(set.dist, 2)} км`);
   return parts.join(' · ');
+}
+
+/** Cardio totals over the last `days` days: { minutes, km, sessions }. */
+export function cardioSummary(workouts, getEx, todayKey, days = 7) {
+  const startKey = addDays(todayKey, -(days - 1));
+  let seconds = 0;
+  let km = 0;
+  let sessions = 0;
+  for (const w of workouts) {
+    if (w.deletedAt || w.date < startKey || w.date > todayKey) continue;
+    for (const e of w.exercises || []) {
+      const ex = getEx(e.exerciseId);
+      if (!ex || ex.measure !== 'cardio') continue;
+      const done = (e.sets || []).filter((x) => x.completed && isWorkingSet(x));
+      if (!done.length) continue;
+      sessions += 1;
+      for (const x of done) { seconds += cardioSeconds(x); km += Number(x.dist) || 0; }
+    }
+  }
+  return { minutes: Math.round(seconds / 60), km: Math.round(km * 100) / 100, sessions };
+}
+
+/** Recent cardio sessions (newest first): [{ date, exerciseId, seconds, km }]. */
+export function cardioSessions(workouts, getEx, limit = 8) {
+  const out = [];
+  for (const w of workouts) {
+    if (w.deletedAt) continue;
+    for (const e of w.exercises || []) {
+      const ex = getEx(e.exerciseId);
+      if (!ex || ex.measure !== 'cardio') continue;
+      const done = (e.sets || []).filter((x) => x.completed && isWorkingSet(x));
+      if (!done.length) continue;
+      out.push({ date: w.date, workoutId: w.id, exerciseId: e.exerciseId, seconds: done.reduce((n, x) => n + cardioSeconds(x), 0), km: Math.round(done.reduce((n, x) => n + (Number(x.dist) || 0), 0) * 100) / 100 });
+    }
+  }
+  return out.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)).slice(0, limit);
 }

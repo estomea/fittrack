@@ -173,6 +173,10 @@ function cleanSet(s) {
     reps: Math.round(num(s.reps, 0, 3600, 0)),
     // Cardio sets: `reps` holds minutes, `dist` kilometres (omitted when 0).
     ...(num(s.dist, 0, 500, 0) > 0 ? { dist: Math.round(num(s.dist, 0, 500, 0) * 100) / 100 } : {}),
+    // Cardio extras (omitted when 0): exact seconds from the stopwatch (reps keeps whole
+    // minutes for older versions) and treadmill incline % / machine resistance level.
+    ...(num(s.sec, 0, 86400, 0) > 0 ? { sec: Math.round(num(s.sec, 0, 86400, 0)) } : {}),
+    ...(num(s.level, 0, 40, 0) > 0 ? { level: Math.round(num(s.level, 0, 40, 0) * 10) / 10 } : {}),
     completed: s.completed === true,
     inputMode: enumOf(s.inputMode, ['single', 'total'], 'single'),
     dumbbellMode: enumOf(s.dumbbellMode, ['pair', 'single'], null),
