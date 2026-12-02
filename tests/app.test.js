@@ -1344,3 +1344,90 @@ describe('Height and BMI (v1.5.1)', async () => {
     assert.match(html, /Зріст: 180 см/);
   });
 });
+
+// ============================================ v1.6: gym machines & cardio
+
+describe('Gym machines and cardio (v1.6)', async () => {
+  const ui = await import('../public/js/ui.js');
+  const media = await import('../public/js/media.js');
+  const { EQUIPMENT } = await import('../public/js/data.js');
+  const machines = EXERCISES.filter((e) => e.equipment === 'machines');
+  const cardio = EXERCISES.filter((e) => e.equipment === 'cardio');
+  const exMap = new Map(EXERCISES.map((e) => [e.id, e]));
+  const getEx = (id) => exMap.get(id) || null;
+
+  test('machines and blocks grew by 40+ exercises, with every requested movement', () => {
+    assert.ok(machines.length >= 57, `machines ${machines.length}`);
+    const names = new Set(machines.map((e) => e.name));
+    for (const n of ['Зведення рук у тренажері «Метелик» (Пек-Дек)', 'Жим від грудей сидячи в блочному тренажері', 'Жим у важільному тренажері Хаммер на верх грудей (похилий)',
+      'Жим у машині Сміта на похилій лаві (30°)', 'Зведення рук у кросовері на рівні грудей', 'Тяга верхнього блока вузьким паралельним хватом (V-рукоять)',
+      'Тяга верхнього блока зворотним хватом', 'Горизонтальна тяга нижнього блока до пояса', 'Тяга Т-грифа в тренажері з упором у груди', 'Підтягування в гравітроні',
+      'Гіперекстензія в римському стільці', 'Жим ногами під кутом 45° (широка постановка)', 'Гакк-присідання в тренажері', 'Згинання ніг сидячи в тренажері',
+      'Згинання однієї ноги стоячи в тренажері', 'Зведення ніг сидячи в тренажері', 'Розведення ніг сидячи в тренажері', 'Відведення ноги назад у тренажері на сідниці',
+      'Підйом на носки стоячи в тренажері', 'Підйом на носки сидячи в тренажері', 'Жим у тренажері на плечі сидячи', 'Жим у машині Сміта сидячи', 'Махи в сторони в тренажері',
+      'Тяга каната до обличчя (Face pull)', 'Згинання рук на біцепс у тренажері Скотта', '«Молотки» з канатом у нижньому блоці',
+      'Розгинання рук на трицепс у верхньому блоці з канатом', 'Віджимання на брусах у гравітроні', 'Скручування на прес у верхньому блоці на колінах («Молитва»)',
+      'Скручування в тренажері на прес сидячи', 'Підйом ніг в упорі на ліктях («Капітанський стілець»)']) {
+      assert.ok(names.has(n), n);
+    }
+  });
+
+  test('cardio is its own equipment tab with treadmill and running', () => {
+    assert.equal(EQUIPMENT.cardio, 'Кардіо');
+    assert.ok(cardio.length >= 8);
+    for (const id of ['c-treadmill-run', 'c-treadmill-incline', 'c-run-outdoor', 'c-elliptical']) assert.equal(getEx(id).measure, 'cardio', id);
+    for (const e of cardio) assert.ok(media.exerciseMedia(e.id), `media ${e.id}`);
+    const lib = ui.renderLibrary({ allExercises: EXERCISES, favorites: new Set(), library: { sub: 'exercises', equip: 'cardio', group: 'all', query: '' }, builder: null, getEx });
+    assert.match(lib, /data-value="cardio">Кардіо <span class="badge">\d+<\/span>/);
+    assert.match(lib, /Бігова доріжка: рівний біг/);
+    assert.doesNotMatch(lib, /Жим гантелей лежачи/);
+  });
+
+  test('cardio sets keep minutes and kilometres; no tonnage, no muscle volume', () => {
+    const set = schema.cleanWorkout({ id: 'w1', date: '2026-12-02', exercises: [{ exerciseId: 'c-treadmill-run', sets: [{ reps: 30, dist: 5.256, completed: true }] }] }).exercises[0].sets[0];
+    assert.equal(set.reps, 30);
+    assert.equal(set.dist, 5.26);
+    assert.equal(schema.cleanWorkout({ id: 'w2', date: '2026-12-02', exercises: [{ exerciseId: 'db-hammer', sets: [{ reps: 10, weight: 12 }] }] }).exercises[0].sets[0].dist, undefined);
+    const w = { id: 'w1', date: '2026-12-02', startedAt: null, finishedAt: null, exercises: [
+      { exerciseId: 'c-treadmill-run', sets: [{ id: 's1', type: 'N', reps: 30, dist: 5, weight: 0, completed: true }] },
+      { exerciseId: 'm-leg-ext', sets: [{ id: 's2', type: 'N', reps: 10, weight: 40, completed: true }] },
+    ] };
+    const st = calc.workoutStats(w, getEx);
+    assert.equal(st.tonnage, 400);
+    assert.equal(st.km, 5);
+    assert.equal(st.cardioMin, 30);
+    assert.equal(st.reps, 10);
+    const load = calc.muscleLoad([w], getEx, '2026-12-02', 7);
+    assert.equal(load.quads.sets, 1, 'only the leg extension counts');
+    assert.equal(calc.fmtPace(30, 5), '6:00 /км');
+    assert.equal(calc.fmtPace(30, 0), '');
+    assert.equal(calc.cardioSpeed(30, 5), 10);
+    assert.equal(calc.fmtCardio({ reps: 25, dist: 4.5 }), '25 хв · 4,5 км');
+  });
+
+  test('a longer distance is a cardio record', () => {
+    const mk = (id, date, dist) => ({ id, date, startedAt: `${date}T10:00:00.000Z`, exercises: [{ exerciseId: 'c-run-outdoor', sets: [{ id: `${id}s`, type: 'N', reps: 30, dist, weight: 0, completed: true }] }] });
+    const prs = calc.detectPRs(mk('b', '2026-12-02', 6), [mk('a', '2026-12-01', 5)], getEx);
+    assert.ok(prs.has('bs'));
+  });
+
+  test('workout card shows minutes, kilometres and pace for cardio', () => {
+    const draft = { id: 'd', date: '2026-12-02', name: 'Т', startedAt: '2026-12-02T10:00:00.000Z', finishedAt: null, programId: null, dayId: null, notes: '', exercises: [
+      { uid: 'k', exerciseId: 'c-treadmill-run', ss: null, sets: [{ id: 'kk', type: 'N', reps: 30, dist: 5, weight: 0, completed: false, inputMode: 'single', dumbbellMode: null }] }] };
+    const ctx = {
+      settings: schema.sanitizeSettings({}), getEx, allExercises: EXERCISES, workouts: [], measurements: [], programs: PROGRAM_TEMPLATES, favorites: new Set(), notes: new Map(),
+      noteEdit: null, noteDraft: '', hold: null, draft, editing: null, prSet: new Set(), folds: new Set(), library: { sub: 'exercises', equip: 'all', group: 'all', query: '' },
+      builder: null, picker: null, phaseMode: 'auto', serverAvailable: false, lastExport: null, today: '2026-12-02',
+    };
+    const html = ui.renderWorkout(ctx);
+    assert.match(html, /data-input="row-reps"[^>]*value="30"[^>]*aria-label="Хвилини"/);
+    assert.match(html, /data-input="row-dist"[^>]*value="5"[^>]*aria-label="Кілометри"/);
+    assert.match(html, /6:00 \/км/);
+    assert.match(html, /\+ Відрізок/);
+    const menu = ui.modalExerciseMenu(ctx, 'k');
+    assert.doesNotMatch(menu, /Розминка/);
+    const editor = ui.renderSetEditor({ ...ctx, editing: { uid: 'k', setId: 'kk' } });
+    assert.match(editor, /data-input="dist"/);
+    assert.doesNotMatch(editor, /data-input="weight"/);
+  });
+});

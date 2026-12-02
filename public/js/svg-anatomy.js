@@ -123,6 +123,7 @@ const GROUP_CROP = {
   biceps: { view: 'front', box: '22 84 156 150' },
   triceps: { view: 'back', box: '22 84 156 110' },
   core: { view: 'front', box: '52 110 96 110' },
+  cardio: { view: 'front', box: '40 200 120 200' },
 };
 
 export function groupIcon(group) {
@@ -224,12 +225,33 @@ export const PATTERNS = {
   'jump-squat': P('stand', 'none', 'none', { hx: 77, hy: 110, t: 56, th: -12, sh: -108, ua: -125, fa: -115 }, { hx: 100, hy: 70, t: 90, th: -92, sh: -98, ua: -120, fa: -105 }),
   'v-up': P('floorLie', 'mat', 'none', { hx: 100, hy: 142, t: 180, th: 0, sh: 0, ua: 178, fa: 178 }, { hx: 100, hy: 142, t: 132, th: 52, sh: 52, ua: 58, fa: 54 }),
   'mountain-climber': P('stand', 'mat', 'none', { hx: 116, hy: 120, t: 153, th: -27, sh: -27, th2: 200, sh2: -45, ua: -90, fa: -90 }, { hx: 116, hy: 120, t: 153, th: 200, sh: -45, th2: -27, sh2: -27, ua: -90, fa: -90 }),
+  // Machine additions
+  'hip-abduction': P('stand', 'none', 'none', { th: -90, sh: -90, ua: -90, fa: -90 }, { th: -62, sh: -62, ua: -90, fa: -90 }, 'front'),
+  'hip-adduction': P('stand', 'none', 'none', { th: -62, sh: -62, ua: -90, fa: -90 }, { th: -90, sh: -90, ua: -90, fa: -90 }, 'front'),
+  'kickback-leg': P('stand', 'bench-low', 'none', { hy: 90, t: 40, ua: -82, fa: -90, th: -84, sh: -92, th2: -100, sh2: -120 }, { hy: 90, t: 40, ua: -82, fa: -90, th: -84, sh: -92, th2: -175, sh2: -185 }),
+  'calf-seated': P('seat', 'seat', 'none', { th: -2, sh: -92, ua: -40, fa: -10, ft: 0 }, { hy: 102, th: 6, sh: -90, ua: -40, fa: -10, ft: -40 }),
+  'cable-crunch': P('stand', 'kneel-cable', 'cable', { hx: 96, hy: 106, t: 92, th: -90, sh: 180, ua: 120, fa: -60 }, { hx: 96, hy: 106, t: 30, th: -90, sh: 180, ua: -20, fa: -150, rel: false }),
+  'crunch-seated': P('seat', 'machine', 'none', { t: 96, ua: 30, fa: -20 }, { t: 54, ua: -20, fa: -60 }),
+  'captain-chair': P('stand', 'chair-captain', 'none', { hx: 96, hy: 92, ua: -90, fa: 0, th: -88, sh: -92 }, { hx: 96, hy: 92, ua: -90, fa: 0, th: 8, sh: -70 }),
+  // Cardio
+  run: P('stand', 'treadmill', 'none', { hy: 86, t: 82, th: -55, sh: -110, th2: -118, sh2: -160, ua: -130, fa: -40, ua2: -50, fa2: 20 }, { hy: 86, t: 82, th: -118, sh: -160, th2: -55, sh2: -110, ua: -50, fa: 20, ua2: -130, fa2: -40 }),
+  walk: P('stand', 'none', 'none', { th: -76, sh: -90, th2: -104, sh2: -110, ua: -105, fa: -80, ua2: -75, fa2: -60 }, { th: -104, sh: -110, th2: -76, sh2: -90, ua: -75, fa: -60, ua2: -105, fa2: -80 }),
+  'walk-incline': P('stand', 'treadmill-incline', 'none', { hy: 76, t: 84, th: -70, sh: -96, th2: -108, sh2: -116, ua: -105, fa: -80, ua2: -75, fa2: -50 }, { hy: 76, t: 84, th: -108, sh: -116, th2: -70, sh2: -96, ua: -75, fa: -50, ua2: -105, fa2: -80 }),
+  bike: P('stand', 'bike', 'none', { hx: 98, hy: 104, t: 72, ua: -24, fa: -4, th: -10, sh: -110, th2: -60, sh2: -80 }, { hx: 98, hy: 104, t: 72, ua: -24, fa: -4, th: -60, sh: -80, th2: -10, sh2: -110 }),
+  elliptical: P('stand', 'elliptical', 'none', { hy: 76, t: 88, ua: -40, fa: 40, ua2: -100, fa2: 10, th: -70, sh: -100, th2: -104, sh2: -100 }, { hy: 76, t: 88, ua: -100, fa: 10, ua2: -40, fa2: 40, th: -104, sh: -100, th2: -70, sh2: -100 }),
+  rower: P('floorSeat', 'rower', 'none', { hx: 104, hy: 136, t: 64, th: 60, sh: -40, ua: -20, fa: -4 }, { hx: 60, hy: 136, t: 108, th: 4, sh: -4, ua: -110, fa: 10 }),
+  stairs: P('stand', 'stairs', 'none', { hx: 92, hy: 74, t: 84, th: -40, sh: -120, th2: -100, sh2: -100, ua: -100, fa: -70, ua2: -80, fa2: -60 }, { hx: 100, hy: 62, t: 84, th: -100, sh: -100, th2: -60, sh2: -116, ua: -80, fa: -60, ua2: -100, fa2: -70 }),
+  'jump-rope': P('stand', 'none', 'none', { hy: 82, ua: -100, fa: -20, ft: -20 }, { hy: 72, ua: -100, fa: -20, ft: -40 }),
   generic: P('stand', 'none', 'none', {}, { hy: 84 }),
 };
 
 /** Load to draw for an exercise: bodyweight movements never show dumbbells. */
 export function exerciseLoad(ex) {
-  return ex && ex.equipment === 'bodyweight' ? 'none' : undefined;
+  if (!ex) return undefined;
+  if (ex.equipment === 'bodyweight' || ex.equipment === 'cardio') return 'none';
+  // Machines borrow free-weight movement patterns: no dumbbells in the hands.
+  if (ex.equipment === 'machines' && (PATTERNS[ex.anim] || {}).load === 'db') return 'none';
+  return undefined;
 }
 
 const DEFAULT_POSE = { hx: 100, hy: 82, t: 90, ua: -90, fa: -90, ua2: null, fa2: null, th: -90, sh: -90, th2: null, sh2: null, ft: 0, sy: 0 };
@@ -296,12 +318,20 @@ function drawProp(prop) {
     case 'sled': return '<line class="fig-prop-w" x1="102" y1="128" x2="50" y2="84"/><line class="fig-prop-l" x1="76" y1="122" x2="76" y2="150"/>';
     case 'cable-high': case 'cable-low': case 'cable-front': return '<rect class="fig-prop-ghost" x="176" y="6" width="10" height="144" rx="2"/>';
     case 'wall': return '<rect class="fig-prop" x="60" y="20" width="8" height="130" rx="2"/>';
+    case 'treadmill': return '<rect class="fig-prop" x="40" y="150" width="130" height="6" rx="3"/><line class="fig-prop-w" x1="160" y1="150" x2="170" y2="70"/><line class="fig-prop-l" x1="150" y1="78" x2="176" y2="74"/>';
+    case 'treadmill-incline': return '<line class="fig-prop-w" x1="36" y1="154" x2="168" y2="136"/><line class="fig-prop-w" x1="160" y1="138" x2="170" y2="66"/><line class="fig-prop-l" x1="150" y1="74" x2="176" y2="70"/>';
+    case 'bike': return '<rect class="fig-prop" x="84" y="106" width="28" height="6" rx="3"/><line class="fig-prop-l" x1="98" y1="112" x2="110" y2="150"/><line class="fig-prop-w" x1="110" y1="150" x2="150" y2="150"/><line class="fig-prop-l" x1="140" y1="150" x2="150" y2="76"/><line class="fig-prop-l" x1="140" y1="78" x2="156" y2="76"/><circle class="fig-prop-ghost" cx="116" cy="134" r="10"/>';
+    case 'elliptical': return '<line class="fig-prop-w" x1="40" y1="150" x2="170" y2="150"/><line class="fig-prop-l" x1="150" y1="150" x2="156" y2="40"/><circle class="fig-prop-ghost" cx="150" cy="128" r="14"/>';
+    case 'rower': return '<line class="fig-prop-w" x1="24" y1="146" x2="180" y2="146"/><rect class="fig-prop" x="160" y="120" width="20" height="26" rx="4"/>';
+    case 'stairs': return '<path class="fig-prop" d="M40 150 H70 V136 H100 V122 H130 V108 H170 V150 Z"/>';
+    case 'chair-captain': return '<line class="fig-prop-w" x1="70" y1="54" x2="120" y2="54"/><line class="fig-prop-w" x1="72" y1="30" x2="72" y2="150"/><line class="fig-prop-l" x1="120" y1="54" x2="120" y2="150"/>';
+    case 'kneel-cable': return '<rect class="fig-prop-ghost" x="176" y="6" width="10" height="144" rx="2"/><rect class="fig-prop-ghost" x="30" y="148" width="150" height="4" rx="2"/>';
     case 'mat': return '<rect class="fig-prop-ghost" x="30" y="148" width="150" height="4" rx="2"/>';
     default: return '';
   }
 }
 
-const PULLEY = { 'cable-high': { x: 181, y: 10 }, 'cable-low': { x: 181, y: 146 }, 'cable-front': { x: 181, y: 66 } };
+const PULLEY = { 'kneel-cable': { x: 181, y: 10 }, 'cable-high': { x: 181, y: 10 }, 'cable-low': { x: 181, y: 146 }, 'cable-front': { x: 181, y: 66 } };
 
 function figureSide(p, pat) {
   const hip = { x: p.hx, y: p.hy };

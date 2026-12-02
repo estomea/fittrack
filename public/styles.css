@@ -228,7 +228,7 @@ textarea.input { min-height: 80px; resize: vertical; }
 .wk-topbar { display: flex; align-items: center; margin: -4px 0 -6px -8px; }
 .back-btn { display: inline-flex; align-items: center; gap: 2px; min-height: 44px; padding: 0 8px; border: 0; background: none; color: var(--accent); font-size: 17px; font-weight: 500; }
 .back-btn .ic { width: 22px; height: 22px; }
-.wk-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; }
+.wk-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); gap: 8px; text-align: center; }
 .wk-stat b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
 .wk-stat span { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.4px; }
 .ex-card { padding: 12px; }
@@ -277,6 +277,7 @@ textarea.input { min-height: 80px; resize: vertical; }
 .sf-bw { flex: 1 1 auto; font-size: 13px; color: var(--muted); min-width: 0; }
 .sf-timer { flex: 0 0 auto; height: 48px; padding: 0 16px; border-radius: 10px; border: 0; background: var(--card-3); font-size: 18px; }
 .set-sub { grid-column: 2 / 4; display: flex; align-items: center; gap: 6px; padding: 0 2px 2px; }
+.set-pace { margin-left: auto; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .set-prev { border: 0; background: none; padding: 0; min-height: 20px; font-size: 13px; color: var(--muted); text-align: left; font-variant-numeric: tabular-nums; }
 .check-btn {
   width: 44px; height: 44px; justify-self: center; border-radius: 50%; border: 2px solid var(--card-3);
@@ -344,6 +345,7 @@ body.timer-on #set-editor { bottom: calc(var(--tabbar-h) + var(--timer-h) + var(
 .se-label { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; }
 .stepper { display: grid; grid-template-columns: 48px 48px minmax(64px, 1fr) 48px 48px; gap: 6px; align-items: center; }
 .stepper.reps { grid-template-columns: 56px minmax(64px, 1fr) 56px; }
+.stepper.km { grid-template-columns: 1fr; }
 .st-btn { height: 48px; border-radius: 12px; border: 0; background: var(--card-2); font-weight: 750; font-size: 14px; font-variant-numeric: tabular-nums; }
 .st-btn:active { background: var(--accent-soft); }
 .st-val { height: 48px; width: 100%; text-align: center; font-size: 22px; font-weight: 800; border-radius: 12px; border: 1.5px solid transparent; background: var(--field); font-variant-numeric: tabular-nums; }

@@ -349,6 +349,7 @@ function newSet(ex, base = {}) {
     type: base.type || 'N',
     weight: base.weight || 0,
     reps: base.reps || 0,
+    ...(ex && ex.measure === 'cardio' && Number(base.dist) > 0 ? { dist: Number(base.dist) } : {}),
     completed: false,
     inputMode: state.settings.dumbbellInputMode,
     dumbbellMode: ex ? ex.dumbbellMode : null,
@@ -365,6 +366,12 @@ function buildExerciseEntry(ex, setsCount = 3, repsTarget = 10) {
   const prev = calc.lastPerformance(state.workouts, ex.id, null);
   const prevWorking = prev ? prev.sets.filter((s) => s.type !== 'W') : [];
   const sets = [];
+  if (ex.measure === 'cardio') {
+    // One cardio session = one entry: minutes and kilometres, prefilled from last time.
+    const p = prevWorking[0] || null;
+    sets.push(newSet(ex, { reps: p ? p.reps : (repsTarget > 10 ? repsTarget : 20), dist: p ? p.dist : 0 }));
+    return { uid: uid(), exerciseId: ex.id, ss: null, sets };
+  }
   for (let i = 0; i < setsCount; i += 1) {
     const p = prevWorking[i] || prevWorking[prevWorking.length - 1] || null;
     sets.push(newSet(ex, { weight: carryWeight(p, ex), reps: p ? p.reps : repsTarget }));
@@ -469,7 +476,9 @@ function completeSet(we, set) {
   set.completed = true;
   persistDraft();
   const ex = getEx(we.exerciseId);
-  if (calc.shouldStartRest(state.draft.exercises, we.uid)) {
+  if (ex && ex.measure === 'cardio') {
+    // No rest timer after cardio.
+  } else if (calc.shouldStartRest(state.draft.exercises, we.uid)) {
     startRest(calc.restSeconds(ex, state.settings));
   } else {
     const info = calc.supersetInfo(state.draft.exercises, we.uid);
@@ -758,7 +767,7 @@ async function handlePick(exId) {
     toast(`Замінено на: ${ex.name}`);
   } else if (p.purpose === 'builder' && state.builder) {
     const day = state.builder.days[p.day];
-    if (day) day.exercises.push({ exerciseId: ex.id, sets: 3, repsMin: 8, repsMax: 12 });
+    if (day) day.exercises.push(ex.measure === 'cardio' ? { exerciseId: ex.id, sets: 1, repsMin: 20, repsMax: 30 } : { exerciseId: ex.id, sets: 3, repsMin: 8, repsMax: 12 });
     closeModal();
     renderView('library');
   }
@@ -1099,7 +1108,7 @@ async function saveCustomExercise() {
       dumbbellMode: c.equipment === 'dumbbells' ? c.dumbbellMode : null,
       perSide: c.perSide,
       compound: c.compound,
-      measure: c.time ? 'time' : 'reps',
+      measure: c.equipment === 'cardio' ? 'cardio' : c.time ? 'time' : 'reps',
       anim: existing ? existing.anim : 'generic',
       steps: c.steps.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
       alternatives: existing ? existing.alternatives : [],
@@ -1223,6 +1232,7 @@ async function onClick(e) {
         set.inputMode = state.settings.dumbbellInputMode;
         set.weight = carryWeight(prevSet, ex);
         set.reps = prevSet.reps;
+        if (ex && ex.measure === 'cardio') { if (Number(prevSet.dist) > 0) set.dist = prevSet.dist; else delete set.dist; }
         afterDraftChange();
       }
       break;
@@ -1232,7 +1242,9 @@ async function onClick(e) {
       if (!entry) break;
       const ex = getEx(entry.exerciseId);
       const last = entry.sets[entry.sets.length - 1];
-      const s = newSet(ex, last ? { weight: calc.weightInMode(last, state.settings.dumbbellInputMode), reps: last.reps } : { reps: 10 });
+      const s = newSet(ex, last
+        ? { weight: calc.weightInMode(last, state.settings.dumbbellInputMode), reps: last.reps, dist: last.dist }
+        : { reps: ex && ex.measure === 'cardio' ? 20 : 10 });
       entry.sets.push(s);
       afterDraftChange();
       break;
@@ -1501,6 +1513,20 @@ function onInput(e) {
       if (startBtn) startBtn.textContent = `▶ Старт · ${calc.fmtClock(set.reps)}`;
       break;
     }
+    case 'row-dist': case 'dist': {
+      const { set } = key === 'dist' ? currentEditing() : findSet(el.dataset.uid, el.dataset.set);
+      if (!set) return;
+      const raw = el.value.replace(',', '.').trim();
+      const v = raw === '' ? 0 : Number(raw);
+      if (!Number.isFinite(v) || v < 0) return;
+      const km = Math.round(Math.min(500, v) * 100) / 100;
+      if (km > 0) set.dist = km; else delete set.dist;
+      persistDraft();
+      refreshWorkoutStats();
+      const pace = qs(`[data-role="pace"][data-set="${set.id}"]`);
+      if (pace) pace.textContent = calc.fmtPace(set.reps, set.dist);
+      break;
+    }
     case 'row-weight': case 'row-reps': {
       const { set } = findSet(el.dataset.uid, el.dataset.set);
       if (!set) return;
@@ -1512,6 +1538,8 @@ function onInput(e) {
         set.inputMode = set.inputMode || state.settings.dumbbellInputMode;
       } else {
         set.reps = Math.min(3600, Math.round(v));
+        const pace = qs(`[data-role="pace"][data-set="${set.id}"]`);
+        if (pace) pace.textContent = calc.fmtPace(set.reps, set.dist);
       }
       persistDraft();
       refreshWorkoutStats();

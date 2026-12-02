@@ -122,6 +122,57 @@ export const MEDIA = Object.freeze({
   'bw-wall-sit': '0624-sVQCCeG',
   'bw-pushup-pike': '3662-XPUDTt7',
   'db-leg-raise': '0620-WhuFnR7',
+  // v1.6: gym machines, blocks and cardio
+  'm-chest-press': '0577-T0yTjgW',
+  'm-hammer-incline': '1299-jHAnWmT',
+  'm-smith-incline-30': '0757-5v7KYld',
+  'm-smith-incline-45': '0757-5v7KYld',
+  'm-cross-mid': '0188-xLYSdtg',
+  'm-pulldown-v': '2616-4c9BhzB',
+  'm-pulldown-rev': '0245-xBYcQHj',
+  'm-straight-pulldown': '0238-x69MAlq',
+  'm-rope-pullover': '0237-DT14T9T',
+  'm-hammer-row-one': '1313-oROuvrX',
+  'm-tbar-row': '0606-aaXr7ld',
+  'm-assisted-pullup': '0017-kiJ4Z2K',
+  'm-hyper-roman': '0489-zhMwOwE',
+  'm-row-one-cable': '0214-vpp9Ku2',
+  'm-leg-press-wide': '0740-tj41Nu6',
+  'm-hack-squat': '0743-Qa55kX1',
+  'm-leg-curl-seated': '0599-Zg3XY7P',
+  'm-leg-curl-standing': '0582-nnmCTLN',
+  'm-adductor': '0598-oHsrypV',
+  'm-abductor': '0597-CHpahtl',
+  'm-glute-kickback': '2286-OPqShYN',
+  'm-cable-kickback': '0228-Kpajagk',
+  'm-calf-standing': '0605-ykUOVze',
+  'm-calf-seated': '0594-bOOdeyc',
+  'm-leg-press-calf': '1391-ykHcWme',
+  'm-hip-thrust': '0756-CqhoytW',
+  'm-shoulder-press': '0603-67n3r98',
+  'm-smith-ohp': '0765-xUwnBMT',
+  'm-lateral-machine': '0584-dRTfGZT',
+  'm-cable-front-raise': '0162-u2X71Np',
+  'm-cable-upright-row': '0246-cALKspW',
+  'm-preacher-machine': '0592-b6hQYMb',
+  'm-rope-hammer': '0165-HPlPoQA',
+  'm-cable-curl-high': '1636-wDUqY2u',
+  'm-pushdown-bar': '0201-3ZflifB',
+  'm-pushdown-v': '0241-gAwDzB3',
+  'm-cable-overhead-ext': '0194-2IxROQ1',
+  'm-assisted-dip': '0019-J60bN17',
+  'm-cable-crunch': '0175-WW95auq',
+  'm-ab-machine': '1452-Wgaz7pm',
+  'm-captain-chair': '2963-weoDEpH',
+  'm-cable-woodchop': '0862-fhZQPlV',
+  'c-treadmill-run': '0684-y5p0H8a',
+  'c-treadmill-incline': '3666-rjiM4L3',
+  'c-treadmill-intervals': '0684-y5p0H8a',
+  'c-run-outdoor': '0685-oLrKqDH',
+  'c-bike': '2138-H1PESYI',
+  'c-elliptical': '2141-rjtuP6X',
+  'c-stairs': '2311-j9Q5crt',
+  'c-jump-rope': '2612-e1e76I2',
 });
 
 const STEM_RE = /^\d{4}-[A-Za-z0-9]{7}$/;
@@ -131,7 +182,7 @@ const STEM_RE = /^\d{4}-[A-Za-z0-9]{7}$/;
 // a looping cross-fade. They work offline from the first launch.
 export const PHOTO_ATTRIBUTION = 'Фото: free-exercise-db (суспільне надбання)';
 export const PHOTO_ATTRIBUTION_URL = 'https://github.com/yuhonas/free-exercise-db';
-export const PHOTO_PAIRS = Object.freeze(['bw-squat', 'bw-squat-sumo', 'db-floor-press', 'db-woodchop']);
+export const PHOTO_PAIRS = Object.freeze(['bw-squat', 'bw-squat-sumo', 'db-floor-press', 'db-woodchop', 'c-rower', 'c-walk']);
 
 /**
  * Media for an exercise, or null when there is none:

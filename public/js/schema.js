@@ -171,6 +171,8 @@ function cleanSet(s) {
     type: SET_TYPES.has(s.type) ? s.type : 'N',
     weight: Math.round(num(s.weight, 0, 1000, 0) * 10000) / 10000,
     reps: Math.round(num(s.reps, 0, 3600, 0)),
+    // Cardio sets: `reps` holds minutes, `dist` kilometres (omitted when 0).
+    ...(num(s.dist, 0, 500, 0) > 0 ? { dist: Math.round(num(s.dist, 0, 500, 0) * 100) / 100 } : {}),
     completed: s.completed === true,
     inputMode: enumOf(s.inputMode, ['single', 'total'], 'single'),
     dumbbellMode: enumOf(s.dumbbellMode, ['pair', 'single'], null),
@@ -235,7 +237,7 @@ export function cleanCustomExercise(x) {
     dumbbellMode: equipment === 'dumbbells' ? enumOf(x.dumbbellMode, ['pair', 'single'], 'pair') : null,
     perSide: x.perSide === true,
     compound: x.compound === true,
-    measure: enumOf(x.measure, ['reps', 'time'], 'reps'),
+    measure: equipment === 'cardio' ? 'cardio' : enumOf(x.measure, ['reps', 'time'], 'reps'),
     anim: typeof x.anim === 'string' && /^[a-z-]{1,30}$/.test(x.anim) ? x.anim : 'generic',
     steps: Array.isArray(x.steps) ? x.steps.slice(0, 8).map((s) => str(s, 300)).filter(Boolean) : [],
     alternatives: idList(x.alternatives, 8),
