@@ -30,6 +30,7 @@
   --muscle-idle: #d1d8e1;
   --shadow: 0 -8px 40px rgba(17, 24, 39, 0.12);
   --chrome: #ffffff;
+  --inset: #ffffff;         /* tiles inside a card */
   --radius: 16px;
   --gap: 16px;
   --font: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', Roboto, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
@@ -66,6 +67,7 @@
   --muscle-idle: #3a3a3c;
   --shadow: 0 -8px 40px rgba(0, 0, 0, 0.5);
   --chrome: #000000;
+  --inset: #2c2c2e;
   color-scheme: dark;
 }
 
@@ -600,14 +602,14 @@ svg.body { display: block; }
 .plan-card h2 { margin: 0; font-size: 17px; }
 .streak-pill {
   display: inline-flex; align-items: center; gap: 4px; padding: 5px 10px; border-radius: 999px;
-  background: var(--bg); font-size: 13px; font-weight: 700; white-space: nowrap;
+  background: var(--inset); font-size: 13px; font-weight: 700; white-space: nowrap;
 }
 .week-strip { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
 .wd {
   display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; min-height: 44px;
   padding: 8px 0 6px; border: 0; border-radius: 14px; background: transparent; color: var(--text);
 }
-.wd.today { background: var(--bg); box-shadow: 0 1px 2px rgba(17, 24, 39, 0.06); }
+.wd.today { background: var(--accent-soft); }
 .wd-dow { font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; }
 .wd.today .wd-dow { color: var(--accent); }
 .wd-dot {
@@ -629,7 +631,7 @@ svg.body { display: block; }
 .dot.done { background: var(--accent); }
 .dot.rest { background: var(--card-3); }
 .mini-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.mini-stat { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border-radius: 14px; background: var(--bg); }
+.mini-stat { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border-radius: 14px; background: var(--inset); }
 .mini-stat b { font-size: 22px; font-weight: 800; letter-spacing: -0.3px; font-variant-numeric: tabular-nums; }
 .mini-stat span { font-size: 12px; color: var(--muted); line-height: 1.3; }
 

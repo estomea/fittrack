@@ -2,7 +2,7 @@
 // Precaches the whole app shell so it works fully offline. Bump VERSION on
 // every release so clients pick up the new files.
 
-const VERSION = 'fittrack-v1.4.3';
+const VERSION = 'fittrack-v1.4.4';
 
 const PRECACHE = [
   './',

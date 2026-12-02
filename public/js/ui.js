@@ -62,7 +62,7 @@ function icon(name) {
     plates: 'M3 12h18M6 7v10M9 5v14M15 5v14M18 7v10',
     chevL: 'M15 6l-6 6 6 6',
     chevR: 'M9 6l6 6-6 6',
-    gear: 'M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM19.4 13.5l1.6 1.2-1.8 3.1-1.9-.7a7.6 7.6 0 0 1-1.9 1.1L15 20.9h-3.6l-.4-2.7a7.6 7.6 0 0 1-1.9-1.1l-1.9.7-1.8-3.1 1.6-1.2a7.7 7.7 0 0 1 0-2.2L5.4 10l1.8-3.1 1.9.7a7.6 7.6 0 0 1 1.9-1.1L11.4 3.1H15l.4 2.7a7.6 7.6 0 0 1 1.9 1.1l1.9-.7L21 9.3l-1.6 1.2a7.7 7.7 0 0 1 0 2.2z',
+    gear: 'M10.87 2.47 L13.13 2.47 L13.67 4.79 L15.92 5.72 L17.94 4.46 L19.54 6.06 L18.28 8.08 L19.21 10.33 L21.53 10.87 L21.53 13.13 L19.21 13.67 L18.28 15.92 L19.54 17.94 L17.94 19.54 L15.92 18.28 L13.67 19.21 L13.13 21.53 L10.87 21.53 L10.33 19.21 L8.08 18.28 L6.06 19.54 L4.46 17.94 L5.72 15.92 L4.79 13.67 L2.47 13.13 L2.47 10.87 L4.79 10.33 L5.72 8.08 L4.46 6.06 L6.06 4.46 L8.08 5.72 L10.33 4.79Z M15.2 12a3.2 3.2 0 1 1-6.4 0 3.2 3.2 0 0 1 6.4 0z',
   };
   return `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
 }
@@ -223,7 +223,7 @@ function renderHome(ctx) {
       <p class="muted tiny center">Натисніть на день, щоб змінити</p>
       <div class="mini-stats">
         <div class="mini-stat"><b>${streak.streak} ${plural(streak.streak, 'тиждень', 'тижні', 'тижнів')}</b><span>Серія поспіль без пропусків</span></div>
-        <div class="mini-stat"><b>${consistency.pct === null ? '—' : `${consistency.pct}%`}</b><span>Стабільність за місяць${consistency.planned ? ` (${consistency.done}/${consistency.planned})` : ''}</span></div>
+        <div class="mini-stat"><b>${consistency.pct === null ? '—' : `${consistency.pct}%`}</b><span>${consistency.pct === null ? 'Стабільність за місяць' : `Стабільність за місяць (${consistency.done}/${consistency.planned})`}</span></div>
       </div>
     </section>
     <section class="hero-card" aria-label="${esc(hero.kicker)}">
@@ -827,7 +827,7 @@ function renderMeasurements(ctx) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '1.4.3';
+export const APP_VERSION = '1.4.4';
 
 /** Collapsible profile section; its open state survives re-renders. */
 function fold(ctx, id, title, summary, body) {
