@@ -113,15 +113,40 @@ export const MEDIA = Object.freeze({
   'bw-crunch': '0274-TFqbd8t',
   'bw-leg-raise': '0620-WhuFnR7',
   'bw-mountain-climber': '0630-RJgzwny',
+  'bw-bicycle': '0003-1ZFqTDN',
+  'bw-v-up': '0507-mbkgB44',
+  'db-spider': '0374-mwpPcr1',
+  'm-face-pull': '0233-ZfyAGhK',
+  'db-t-row': '0606-aaXr7ld',
+  'bw-plank': '2135-VBAWRPG',
+  'bw-wall-sit': '0624-sVQCCeG',
+  'bw-pushup-pike': '3662-XPUDTt7',
+  'db-leg-raise': '0620-WhuFnR7',
 });
 
 const STEM_RE = /^\d{4}-[A-Za-z0-9]{7}$/;
 
-/** { gif, jpg } URLs for an exercise, or null when there is no library animation. */
+// Exercises missing from the animation library: start/end photos from free-exercise-db
+// (public domain, github.com/yuhonas/free-exercise-db), bundled with the app and shown as
+// a looping cross-fade. They work offline from the first launch.
+export const PHOTO_ATTRIBUTION = 'Фото: free-exercise-db (суспільне надбання)';
+export const PHOTO_ATTRIBUTION_URL = 'https://github.com/yuhonas/free-exercise-db';
+export const PHOTO_PAIRS = Object.freeze(['bw-squat', 'bw-squat-sumo', 'db-floor-press', 'db-woodchop']);
+
+/**
+ * Media for an exercise, or null when there is none:
+ *   { kind: 'gif', gif, jpg }        — library animation (loaded from the internet, cached)
+ *   { kind: 'frames', frames, jpg }  — two bundled photos shown as a cross-fade
+ */
 export function exerciseMedia(id) {
+  if (typeof id !== 'string') return null;
+  if (PHOTO_PAIRS.includes(id)) {
+    const frames = [`./media/fedb/${id}-0.jpg`, `./media/fedb/${id}-1.jpg`];
+    return { kind: 'frames', frames, jpg: frames[0] };
+  }
   const stem = Object.prototype.hasOwnProperty.call(MEDIA, id) ? MEDIA[id] : null;
   if (!stem || !STEM_RE.test(stem)) return null;
-  return { gif: `${BASE}/videos/${stem}.gif`, jpg: `${BASE}/images/${stem}.jpg` };
+  return { kind: 'gif', gif: `${BASE}/videos/${stem}.gif`, jpg: `${BASE}/images/${stem}.jpg` };
 }
 
 /** Every animation URL (for «save for offline»). */

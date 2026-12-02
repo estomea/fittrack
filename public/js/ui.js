@@ -13,7 +13,7 @@ import {
 import { EQUIPMENT, GROUPS, MUSCLES, SET_TYPES } from './data.js';
 import { renderBody, exerciseThumb, exerciseBodies, groupIcon, phaseSVG, plateSVG, exerciseLoad } from './svg-anatomy.js';
 import { PLATE_SIZES, youtubeLink, isValidYoutubeInput } from './schema.js';
-import { exerciseMedia, MEDIA_ATTRIBUTION, MEDIA_ATTRIBUTION_URL } from './media.js';
+import { exerciseMedia, MEDIA_ATTRIBUTION, MEDIA_ATTRIBUTION_URL, PHOTO_ATTRIBUTION, PHOTO_ATTRIBUTION_URL } from './media.js';
 
 // ------------------------------------------------------------- helpers
 
@@ -854,7 +854,7 @@ function renderMeasurements(ctx) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '1.5.1';
+export const APP_VERSION = '1.5.2';
 
 /** Collapsible profile section; its open state survives re-renders. */
 function fold(ctx, id, title, summary, body) {
@@ -952,6 +952,16 @@ function phaseBox(ex, ctx, hidden = false) {
 function techVisual(ex, ctx) {
   const media = exerciseMedia(ex.id);
   if (!media) return phaseBox(ex, ctx);
+  if (media.kind === 'frames') {
+    return `<figure class="media-box">
+      <div class="frames" role="img" aria-label="Виконання: ${esc(ex.name)}">
+        <img class="ex-media frame f0" src="${esc(media.frames[0])}" alt="" decoding="async" data-media-fallback>
+        <img class="ex-media frame f1" src="${esc(media.frames[1])}" alt="" decoding="async">
+      </div>
+      <figcaption class="media-credit"><a href="${esc(PHOTO_ATTRIBUTION_URL)}" target="_blank" rel="noopener noreferrer">${esc(PHOTO_ATTRIBUTION)}</a></figcaption>
+      ${phaseBox(ex, ctx, true)}
+    </figure>`;
+  }
   return `<figure class="media-box">
       <img class="ex-media" src="${esc(media.gif)}" alt="Анімація виконання: ${esc(ex.name)}" width="180" height="180" decoding="async" data-media-fallback>
       <figcaption class="media-credit">Анімація <a href="${esc(MEDIA_ATTRIBUTION_URL)}" target="_blank" rel="noopener noreferrer">${esc(MEDIA_ATTRIBUTION)}</a></figcaption>

@@ -694,9 +694,9 @@ describe('UI rendering', async () => {
       assert.doesNotMatch(structure, /<[^>]*\son[a-z]+=/, 'inline event handler attribute');
       // The only images allowed are exercise animations from the pinned media library.
       for (const m of html.matchAll(/<img\b[^>]*>/g)) {
-        assert.match(m[0], /^<img class="(ex-media|thumb-img)" src="https:\/\/raw\.githubusercontent\.com\/hasaneyldrm\/exercises-dataset\/[0-9a-f]{40}\/(videos|images)\/\d{4}-[A-Za-z0-9]{7}\.(gif|jpg)"/, 'unexpected image');
+        assert.match(m[0], /^<img class="(ex-media|thumb-img|ex-media frame f[01])" src="(https:\/\/raw\.githubusercontent\.com\/hasaneyldrm\/exercises-dataset\/[0-9a-f]{40}\/(videos|images)\/\d{4}-[A-Za-z0-9]{7}\.(gif|jpg)|\.\/media\/fedb\/[a-z0-9-]+-[01]\.jpg)"/, 'unexpected image');
       }
-      const withoutMedia = html.replace(/<img class="(ex-media|thumb-img)" src="https:\/\/raw\.githubusercontent\.com\/[^"]*"[^>]*>/g, '').replace(/"[^"]*"/g, '""');
+      const withoutMedia = html.replace(/<img class="(ex-media|thumb-img|ex-media frame f[01])" src="(https:\/\/raw\.githubusercontent\.com\/|\.\/media\/fedb\/)[^"]*"[^>]*>/g, '').replace(/"[^"]*"/g, '""');
       assert.doesNotMatch(withoutMedia, /<(img|script|iframe)\b/, 'injected element');
     }
     assert.match(outputs[1], /PR/);
@@ -1281,6 +1281,12 @@ describe('Exercise library animations (v1.5)', async () => {
     const ids = new Set(EXERCISES.map((e) => e.id));
     const keys = Object.keys(media.MEDIA);
     assert.ok(keys.length >= 100, `${keys.length} exercises have animations`);
+    // every built-in exercise now has a demonstration (library animation or bundled photos)
+    for (const ex of EXERCISES) assert.ok(media.exerciseMedia(ex.id), `no media for ${ex.id}`);
+    for (const id of media.PHOTO_PAIRS) {
+      assert.ok(!keys.includes(id), `${id} is in both sources`);
+      for (const f of media.exerciseMedia(id).frames) assert.ok(fs.existsSync(path.join(PUBLIC, f)), `missing ${f}`);
+    }
     for (const k of keys) assert.ok(ids.has(k), `unknown exercise ${k}`);
     for (const url of media.allMediaUrls()) {
       assert.match(url, /^https:\/\/raw\.githubusercontent\.com\/hasaneyldrm\/exercises-dataset\/[0-9a-f]{40}\/(videos\/\d{4}-[A-Za-z0-9]{7}\.gif|images\/\d{4}-[A-Za-z0-9]{7}\.jpg)$/);
@@ -1298,8 +1304,12 @@ describe('Exercise library animations (v1.5)', async () => {
     assert.match(html, /© Gym visual/);
     assert.match(html, /class="phase-box media-fallback" hidden/);
     assert.match(html, /Цільові мʼязи/);
-    const noMedia = ui.modalTechnique(c, getEx('bw-plank'));
-    assert.doesNotMatch(noMedia, /class="ex-media"/);
+    const photos = ui.modalTechnique(c, getEx('bw-squat'));
+    assert.match(photos, /<img class="ex-media frame f0" src="\.\/media\/fedb\/bw-squat-0\.jpg"/);
+    assert.match(photos, /free-exercise-db/);
+    const custom = schema.cleanCustomExercise({ id: 'cx-no-media', name: 'Своя', equipment: 'dumbbells', group: 'chest', primary: ['chestUpper'] });
+    const noMedia = ui.modalTechnique({ ...c, getEx: () => null }, custom);
+    assert.doesNotMatch(noMedia, /class="ex-media/);
     assert.match(noMedia, /class="phase-box"/);
   });
 
@@ -1311,6 +1321,7 @@ describe('Exercise library animations (v1.5)', async () => {
     const sw = fs.readFileSync(path.join(PUBLIC, 'sw.js'), 'utf8');
     assert.match(sw, /k !== MEDIA_CACHE/, 'saved animations survive app updates');
     assert.match(sw, /'\.\/js\/media\.js'/);
+    for (const id of media.PHOTO_PAIRS) assert.match(sw, new RegExp(`'\\./media/fedb/${id}-1\\.jpg'`), 'bundled photos are precached');
   });
 });
 

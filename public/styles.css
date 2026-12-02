@@ -713,3 +713,10 @@ svg.body { display: block; }
 input.input[type='date'] { display: block; min-width: 0; max-width: 100%; -webkit-appearance: none; appearance: none; text-align: left; }
 input.input[type='date']::-webkit-date-and-time-value { text-align: left; }
 .fields-2 > * { min-width: 0; }
+
+/* two-photo cross-fade for exercises outside the animation library */
+.frames { position: relative; width: 100%; max-width: 360px; margin: 0 auto; aspect-ratio: 3 / 2; border-radius: 18px; overflow: hidden; background: #fff; }
+.frames .frame { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; aspect-ratio: auto; object-fit: cover; border-radius: 0; }
+.frames .f1 { animation: frame-swap 2.4s ease-in-out infinite; }
+@keyframes frame-swap { 0%, 30% { opacity: 0; } 50%, 80% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .frames .f1 { animation-duration: 6s; } }
