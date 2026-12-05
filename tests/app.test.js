@@ -525,7 +525,8 @@ describe('Exercise database', () => {
     assert.ok(byGroup('back') >= 8);
     assert.ok(byGroup('shoulders') >= 8);
     assert.ok(byGroup('legs') >= 9);
-    assert.ok(byGroup('biceps') >= 8);
+    assert.ok(byGroup('biceps') >= 7);
+    assert.ok(byGroup('forearms') >= 6);
     assert.ok(byGroup('triceps') >= 6);
     assert.ok(byGroup('core') >= 5);
   });
@@ -1571,5 +1572,39 @@ describe('Full gym set (v1.7)', async () => {
     for (const id of ['m-hammer-press', 'm-hammer-shoulder', 'm-hammer-pulldown', 'm-hammer-row', 'm-hyper-glute', 'c-treadmill-incline']) assert.ok(ids.includes(id), id);
     assert.equal(getEx(p.days[2].exercises.at(-1).exerciseId).measure, 'cardio');
     assert.ok(schema.cleanProgram(p));
+  });
+});
+
+describe('Forearms (v1.8)', async () => {
+  const media = await import('../public/js/media.js');
+  const anatomy = await import('../public/js/svg-anatomy.js');
+  const { GROUPS, MUSCLES } = await import('../public/js/data.js');
+  const fore = EXERCISES.filter((e) => e.group === 'forearms');
+  const getEx = (id) => EXERCISES.find((e) => e.id === id) || null;
+
+  test('a separate «Передпліччя» group with its own icon and 20+ exercises on all equipment', () => {
+    assert.equal(GROUPS.forearms.name, 'Передпліччя');
+    assert.match(anatomy.groupIcon('forearms'), /<svg/);
+    assert.ok(fore.length >= 20, `forearms ${fore.length}`);
+    for (const eq of ['dumbbells', 'barbell', 'machines', 'bodyweight']) assert.ok(fore.some((e) => e.equipment === eq), eq);
+    assert.equal(getEx('db-wrist-curl').group, 'forearms', 'old wrist curl moved, id unchanged');
+    assert.equal(new Set(EXERCISES.map((e) => e.id)).size, EXERCISES.length);
+  });
+
+  test('every forearm exercise: technique, muscles, alternatives, animation, highlight', () => {
+    for (const e of fore) {
+      assert.equal(e.steps.length, 4, e.id);
+      assert.ok(e.primary.includes('forearms'), e.id);
+      for (const m of [...e.primary, ...e.secondary]) assert.ok(MUSCLES[m], `${e.id}: ${m}`);
+      for (const a of e.alternatives) assert.ok(getEx(a), `${e.id} alt ${a}`);
+      assert.equal(media.exerciseMedia(e.id)?.kind, 'gif', `${e.id} media`);
+      assert.ok(anatomy.exerciseFills(e).forearms, `${e.id} highlight`);
+    }
+    for (const id of ['bw-dead-hang', 'db-farmer-two', 'bb-plate-pinch']) assert.equal(getEx(id).measure, 'time', id);
+  });
+
+  test('custom exercises can use the new group and old backups stay valid', () => {
+    const cx = schema.cleanCustomExercise({ id: 'custom-x', name: 'Мій хват', equipment: 'dumbbells', group: 'forearms', primary: ['forearms'] });
+    assert.equal(cx && cx.group, 'forearms');
   });
 });

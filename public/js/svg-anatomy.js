@@ -122,6 +122,7 @@ const GROUP_CROP = {
   legs: { view: 'front', box: '40 200 120 200' },
   biceps: { view: 'front', box: '22 84 156 150' },
   triceps: { view: 'back', box: '22 84 156 110' },
+  forearms: { view: 'front', box: '24 146 152 90' },
   core: { view: 'front', box: '52 110 96 110' },
   cardio: { view: 'front', box: '40 200 120 200' },
 };
