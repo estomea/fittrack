@@ -345,7 +345,8 @@ function rowStep(ex, set, ctx) {
 function renderSetRow(ctx, we, ex, s, working, prevSet) {
   const units = ctx.settings.units;
   const ids = `data-uid="${esc(we.uid)}" data-set="${esc(s.id)}"`;
-  const pr = ctx.prSet.has(s.id) ? '<span class="pr-badge">PR</span>' : '';
+  const isPr = ctx.prSet.has(s.id);
+  const pr = isPr ? '<span class="pr-badge">🏆 Рекорд</span>' : '';
   const isTime = ex.measure === 'time';
   const bw = ex.equipment === 'bodyweight';
   const step = rowStep(ex, s, ctx);
@@ -383,10 +384,10 @@ function renderSetRow(ctx, we, ex, s, working, prevSet) {
     ? `<button type="button" class="set-prev" data-action="set-copy" ${ids} aria-label="Минулого разу ${esc(prevText(prevSet, ex, ctx))}. Скопіювати" title="Минулого разу — натисніть, щоб скопіювати"><span aria-hidden="true">↺</span> ${esc(prevCompact(prevSet, ex, ctx))}</button>`
     : '';
   return `
-    <div class="set-row${ex.measure === 'cardio' ? ' cardio' : ''}${s.completed ? ' done' : ''}">
+    <div class="set-row${ex.measure === 'cardio' ? ' cardio' : ''}${s.completed ? ' done' : ''}${isPr && s.completed ? ' pr' : ''}">
       <button type="button" class="set-type t-${s.type}" data-action="set-edit" ${ids} aria-label="Підхід ${esc(setTypeLabel(s, working))}: ${esc(SET_TYPES[s.type])}. Деталі">${esc(setTypeLabel(s, working))}</button>
       <div class="set-fields">${fields}</div>
-      <button type="button" class="check-btn" data-action="set-done" ${ids} aria-pressed="${s.completed}" aria-label="${s.completed ? 'Скасувати виконання' : 'Позначити виконаним'}">✓</button>
+      <button type="button" class="check-btn" data-action="set-done" ${ids} aria-pressed="${s.completed ? 'true' : 'false'}" aria-label="${s.completed ? 'Скасувати виконання' : 'Позначити виконаним'}">✓</button>
       ${prevLine || pr || pace ? `<div class="set-sub">${prevLine}${pr}${pace}</div>` : ''}
     </div>`;
 }
@@ -923,7 +924,7 @@ function renderMeasurements(ctx) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '1.8.0';
+export const APP_VERSION = '1.9.0';
 
 /** Collapsible profile section; its open state survives re-renders. */
 function fold(ctx, id, title, summary, body) {

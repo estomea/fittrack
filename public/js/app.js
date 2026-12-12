@@ -53,6 +53,7 @@ const state = {
   draft: null,
   editing: null,
   prSet: new Set(),
+  flash: null, // разова анімація відміченого підходу
   library: { sub: 'exercises', equip: 'dumbbells', group: 'all', query: '' },
   builder: null,
   calendar: { year: 2026, month: 0, selected: null },
@@ -174,7 +175,7 @@ function switchTab(tab) {
 function applyTheme() {
   document.documentElement.dataset.theme = state.settings.theme;
   const meta = qs('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', state.settings.theme === 'dark' ? '#000000' : '#ffffff');
+  if (meta) meta.setAttribute('content', state.settings.theme === 'dark' ? '#121314' : '#f3f0e9');
 }
 
 function updateNetStatus() {
@@ -187,10 +188,11 @@ function updateNetStatus() {
 // ============================================================== toast
 
 let toastTimer = 0;
-function toast(text, ms = 2400) {
+function toast(text, ms = 2400, kind = '') {
   const el = byId('toast');
   if (!el) return;
   el.textContent = text;
+  el.className = kind; // 'pr' — помаранчевий тост рекорду
   el.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.hidden = true; }, ms);
@@ -494,10 +496,27 @@ function completeSet(we, set) {
     const nextEx = getEx(state.draft.exercises[info.start + info.position + 1].exerciseId);
     toast(`Суперсет: далі ${nextEx ? nextEx.name : 'наступна вправа'}`, 1800);
   }
-  if (!before && state.prSet.has(set.id)) {
-    toast('🏆 Новий особистий рекорд!');
+  const isPr = !before && state.prSet.has(set.id);
+  state.flash = { setId: set.id, pr: isPr }; // разова анімація рядка після рендеру
+  if (isPr) {
+    toast('🏆 Новий особистий рекорд!', 3000, 'pr');
     vibrate([60, 40, 60]);
+  } else {
+    vibrate(15);
   }
+}
+
+/** Програє анімацію «підхід виконано» / «рекорд» один раз (класи, без inline-стилів — CSP). */
+function playSetFlash() {
+  const f = state.flash;
+  state.flash = null;
+  if (!f) return;
+  const btn = document.querySelector(`.check-btn[data-set="${CSS.escape(f.setId)}"]`);
+  const row = btn && btn.closest('.set-row');
+  if (!row) return;
+  row.classList.add('just-done');
+  if (f.pr) row.classList.add('just-pr');
+  setTimeout(() => row.classList.remove('just-done', 'just-pr'), 1200);
 }
 
 // ===================================================== cardio stopwatch
@@ -1279,6 +1298,7 @@ async function onClick(e) {
       if (!set) break;
       if (set.completed) { set.completed = false; persistDraft(); } else completeSet(we, set);
       afterDraftChange();
+      playSetFlash();
       break;
     }
     case 'set-copy': {
