@@ -700,7 +700,8 @@ describe('UI rendering', async () => {
       const withoutMedia = html.replace(/<img class="(ex-media|thumb-img)" src="https:\/\/raw\.githubusercontent\.com\/[^"]*"[^>]*>/g, '').replace(/"[^"]*"/g, '""');
       assert.doesNotMatch(withoutMedia, /<(img|script|iframe)\b/, 'injected element');
     }
-    assert.match(outputs[1], /PR/);
+    assert.match(outputs[1], /class="pr-badge">🏆 Рекорд</);
+    assert.match(outputs[1], /class="set-row done pr"/);
     assert.match(outputs[2], /= 36 кг разом/);
     assert.match(outputs[1], /Минулого разу 16 кг × 10/);
     assert.match(outputs[1], /↺<\/span> 16×10/);
@@ -1062,23 +1063,32 @@ describe('Native mobile shell (iOS HIG / Material 3)', () => {
     return m[2];
   };
 
-  test('safe areas, clean 4-tab bar, light-first palette and system fonts', () => {
+  test('safe areas, clean 4-tab bar, «Залізо» palette (dark first) and local Cyrillic fonts', () => {
     assert.match(html, /viewport-fit=cover/);
     assert.match(css, /env\(safe-area-inset-top/);
     assert.match(css, /env\(safe-area-inset-bottom/);
     assert.match(rule('.tabbar'), /grid-template-columns: repeat\(4, 1fr\)/);
-    assert.match(css, /-apple-system, BlinkMacSystemFont, 'SF Pro Display'.*Roboto/);
-    // light theme by default …
-    assert.match(rule(':root'), /--bg: #ffffff/);
-    assert.match(rule(':root'), /--card: #f4f6f9/);
-    assert.match(rule(':root'), /--text: #111827/);
-    assert.match(rule(':root'), /--muted: #6b7280/);
-    assert.match(rule(':root'), /--accent: #2563eb/);
-    assert.match(html, /<html lang="uk" data-theme="light">/);
-    // … and a dark theme for dim gyms
-    assert.match(rule(":root[data-theme='dark']"), /--bg: #000000/);
-    assert.match(rule(":root[data-theme='dark']"), /--card: #1c1c1e/);
-    assert.match(rule(":root[data-theme='dark']"), /--accent: #3b82f6/);
+    // local fonts with Cyrillic (і, ї, є, ґ = U+0400-045F, U+0490-0491) and system fallbacks
+    assert.match(rule(':root'), /--font: 'Onest', -apple-system, BlinkMacSystemFont/);
+    assert.match(rule(':root'), /--f-display: 'Unbounded'/);
+    for (const fam of ['unbounded', 'onest', 'jetbrains-mono']) {
+      for (const sub of ['cyrillic', 'latin']) {
+        assert.match(css, new RegExp(`url\\(fonts/${fam}-${sub}\\.woff2\\)`));
+        assert.ok(fs.existsSync(path.join(PUBLIC, 'fonts', `${fam}-${sub}.woff2`)), `${fam}-${sub}`);
+      }
+    }
+    assert.match(css, /unicode-range: U\+0301, U\+0400-045F, U\+0490-0491/);
+    // dark «Залізо» theme by default …
+    assert.match(rule(':root'), /--bg: #121314/);
+    assert.match(rule(':root'), /--text: #f2efe9/);
+    assert.match(rule(':root'), /--accent: #ff6b2c/);
+    assert.match(rule(':root'), /--done: #c6f432/);
+    assert.match(rule(':root'), /--accent-ink: #141414/);
+    assert.match(html, /<html lang="uk" data-theme="dark">/);
+    // … and a light theme via the switch
+    assert.match(rule(":root[data-theme='light']"), /--bg: #f3f0e9/);
+    assert.match(rule(":root[data-theme='light']"), /--text: #141414/);
+    assert.match(rule(":root[data-theme='light']"), /--accent-text: #c2410c/);
     // content never slides under the tab bar
     assert.match(rule('main#views'), /calc\(84px \+ env\(safe-area-inset-bottom\)\)/);
     assert.match(rule('.card'), /border: 0; border-radius: var\(--radius\)/);
@@ -1117,9 +1127,10 @@ describe('Weekly plan, stability and home dashboard', async () => {
   const today = '2026-12-01';
   const settings = (over = {}) => schema.sanitizeSettings({ schedule: [1, 3, 5], activeProgramId: program.id, ...over });
 
-  test('settings: light theme by default, dark only when chosen; plan maps are validated', () => {
-    assert.equal(schema.sanitizeSettings({}).theme, 'light');
-    assert.equal(schema.sanitizeSettings({ theme: 'dark' }).theme, 'light', 'old implicit dark default migrates to light');
+  test('settings: dark theme by default, an explicitly chosen theme is kept; plan maps are validated', () => {
+    assert.equal(schema.sanitizeSettings({}).theme, 'dark');
+    assert.equal(schema.sanitizeSettings({ theme: 'light' }).theme, 'dark', 'implicit theme follows the new dark default');
+    assert.equal(schema.sanitizeSettings({ theme: 'light', themeChosen: true }).theme, 'light', 'a light theme the user picked is kept');
     assert.equal(schema.sanitizeSettings({ theme: 'dark', themeChosen: true }).theme, 'dark');
     const s = schema.sanitizeSettings({
       dayPlan: { 1: 'tpl-ul-l1', 9: 'x', 3: '<bad id>', __proto__: { 2: 'evil' } },
@@ -1246,9 +1257,8 @@ describe('Weekly plan, stability and home dashboard', async () => {
     assert.match(profile, /<h1>Заміри<\/h1>/);
     assert.match(profile, /Заміри тіла/);
     assert.match(profile, /id="settings"/);
-    assert.match(profile, /data-change="theme-dark"/);
-    assert.doesNotMatch(profile, /data-change="theme-dark" checked/);
-    assert.match(ui.renderProfile(ctx({ settings: settings({ theme: 'dark', themeChosen: true }) })), /data-change="theme-dark" checked/);
+    assert.match(profile, /data-change="theme-dark" checked/, 'dark theme is on by default');
+    assert.doesNotMatch(ui.renderProfile(ctx({ settings: settings({ theme: 'light', themeChosen: true }) })), /data-change="theme-dark" checked/);
   });
 });
 
