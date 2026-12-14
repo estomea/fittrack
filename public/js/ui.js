@@ -15,6 +15,7 @@ import { EQUIPMENT, GROUPS, MUSCLES, SET_TYPES } from './data.js';
 import { renderBody, exerciseThumb, exerciseBodies, groupIcon, phaseSVG, plateSVG, exerciseLoad } from './svg-anatomy.js';
 import { PLATE_SIZES, youtubeLink, isValidYoutubeInput } from './schema.js';
 import { exerciseMedia, MEDIA_ATTRIBUTION, MEDIA_ATTRIBUTION_URL } from './media.js';
+import { NOTIF_TYPES, NOTIF_LABELS } from './bot.js';
 
 // ------------------------------------------------------------- helpers
 
@@ -1082,7 +1083,69 @@ function renderTodayCard(input) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '2.0.0';
+export const APP_VERSION = '2.1.0';
+
+// ------------------------------------------------------ Telegram bot (2.1.0)
+
+let tzCache = null;
+/** IANA time zones for the picker (Intl.supportedValuesOf when available). */
+export function timeZoneList(current) {
+  if (!tzCache) {
+    try { tzCache = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []; } catch { tzCache = []; }
+    if (!tzCache.length) tzCache = ['Europe/Kyiv', 'Europe/Warsaw', 'Europe/Berlin', 'Europe/London', 'America/New_York', 'Asia/Tbilisi', 'UTC'];
+  }
+  return current && !tzCache.includes(current) ? [current, ...tzCache] : tzCache;
+}
+
+function fmtSyncTime(iso) {
+  if (!iso) return 'ще не було';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'ще не було';
+  return d.toLocaleString('uk-UA', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
+/** Card «Telegram-бот та нагадування»: off / idle / waiting / linked. */
+export function renderTelegram(tg) {
+  const head = '<h2>Telegram-бот та нагадування</h2>';
+  const err = tg && tg.error ? `<p class="tg-error small" role="alert">${esc(tg.error)}</p>` : '';
+  if (!tg || tg.phase === 'off') {
+    return `<div class="card stack tg-card" id="telegram">${head}
+      <p class="muted small">Telegram-бот ще не налаштований для цієї копії FitTrack. Усе інше працює як завжди.</p></div>`;
+  }
+  if (tg.phase === 'idle') {
+    return `<div class="card stack tg-card" id="telegram">${head}
+      <p class="muted small">Нагадування про тренування, добавки й сон, а також статистика й рекорди — прямо в Telegram. Без паролів: одна кнопка і Start у боті.</p>
+      <button type="button" class="btn btn-primary btn-block" data-action="tg-connect"${tg.busy ? ' disabled' : ''}>${tg.busy ? 'Підключаємо…' : 'Підключити Telegram'}</button>
+      ${err}</div>`;
+  }
+  if (tg.phase === 'waiting') {
+    return `<div class="card stack tg-card" id="telegram">${head}
+      <p class="small">Відкрийте Telegram і натисніть <b>Start</b> (Почати) у чаті з ботом. Посилання одноразове й діє 15 хвилин.</p>
+      ${tg.linkUrl ? `<a class="btn btn-primary btn-block" href="${esc(tg.linkUrl)}" target="_blank" rel="noopener noreferrer">Відкрити Telegram</a>` : ''}
+      <div class="tg-wait" aria-live="polite">${tg.polling ? '<span class="spinner" aria-hidden="true"></span><span>Очікуємо підтвердження…</span>' : '<span>Ще не підтверджено. Натиснули Start? Поверніться сюди — статус оновиться.</span>'}</div>
+      <button type="button" class="btn btn-block" data-action="tg-cancel">Скасувати</button>
+      ${err}</div>`;
+  }
+  const rows = NOTIF_TYPES.map((type) => {
+    const n = tg.notify[type];
+    const [label, hint] = NOTIF_LABELS[type];
+    return `<div class="set-line tg-line"><div class="lbl">${esc(label)}<small>${esc(hint)}</small></div>
+      <div class="tg-ctrl"><input class="input tg-time" type="time" data-change="tg-time" data-key="${type}" value="${esc(n.time)}" aria-label="${esc(`Час: ${label}`)}"${n.on ? '' : ' disabled'}>
+      <label class="switch"><input type="checkbox" data-change="tg-on" data-key="${type}"${n.on ? ' checked' : ''} aria-label="${esc(label)}"><span></span></label></div></div>`;
+  }).join('');
+  const zones = timeZoneList(tg.timezone).map((z) => `<option value="${esc(z)}"${!tg.tzAuto && z === tg.timezone ? ' selected' : ''}>${esc(z)}</option>`).join('');
+  return `<div class="card stack tg-card" id="telegram">${head}
+    <div class="tg-status"><span class="tg-dot${tg.active ? '' : ' warn'}" aria-hidden="true"></span><b class="${tg.active ? 'ok' : ''}">Підключено</b>${tg.telegramName ? `<span class="muted small">· ${esc(tg.telegramName)}</span>` : ''}</div>
+    <p class="muted tiny">Синхронізовано: ${esc(fmtSyncTime(tg.lastSyncAt))}${tg.pending ? ' · є зміни, що чекають на мережу' : ''}</p>
+    ${tg.active ? '' : '<p class="tg-warn small">Бот зупинив нагадування: схоже, його заблоковано в Telegram. Відкрийте чат із ботом і натисніть Start — нагадування відновляться.</p>'}
+    ${rows}
+    <label class="field"><span>Часовий пояс</span><select class="input" data-change="tg-tz"><option value="auto"${tg.tzAuto ? ' selected' : ''}>${esc(`Автоматично (${tg.detectedTz})`)}</option>${zones}</select></label>
+    <div class="row">
+      <button type="button" class="btn grow" data-action="tg-sync"${tg.busy ? ' disabled' : ''}>Синхронізувати зараз</button>
+      <button type="button" class="btn btn-danger grow" data-action="tg-disconnect"${tg.busy ? ' disabled' : ''}>Відключити Telegram</button>
+    </div>
+    ${err}</div>`;
+}
 
 /** Collapsible profile section; its open state survives re-renders. */
 function fold(ctx, id, title, summary, body) {
@@ -1107,6 +1170,7 @@ export function renderProfile(input) {
     <div class="subtabs">${seg([['body', 'Тіло'], ['sleep', 'Сон'], ['supps', 'Добавки']], ctx.profileSub, 'profile-sub')}</div>
     ${ctx.profileSub === 'sleep' ? renderSleep(ctx) : ctx.profileSub === 'supps' ? renderSupplements(ctx) : renderMeasurements(ctx)}
     <h3 class="fold-title" id="settings">Налаштування</h3>
+    ${renderTelegram(ctx.tg)}
     <div class="card">
       <h2>Вигляд та одиниці</h2>
       <div class="set-line"><div class="lbl">Темна тема<small>Для залу з приглушеним світлом</small></div><label class="switch"><input type="checkbox" data-change="theme-dark"${s.theme === 'dark' ? ' checked' : ''} aria-label="Темна тема"><span></span></label></div>

@@ -4,3 +4,8 @@ data/*.json
 !data/.gitkeep
 data/*.tmp-*
 .test-tmp-*/
+
+# Cloudflare Worker (Telegram bot)
+.wrangler/
+.dev.vars
+worker/.dev.vars

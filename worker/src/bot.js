@@ -1,0 +1,127 @@
+// FitTrack bot — bot.js
+// POST /api/webhook/telegram: verifies Telegram's secret header, then answers
+// commands, menu buttons and the inline «disconnect» confirmation.
+
+import { secretEquals } from './crypto.js';
+import { localParts } from './time.js';
+import { notifyFromJSON, snapshotFromJSON, safeParse } from './validate.js';
+import { sendMessage, tgCall, menuKeyboard, appButton, MENU } from './telegram.js';
+import {
+  userByChat, linkTelegram, reactivate, unlinkStatements, telegramName, userTimeZone,
+} from './accounts.js';
+import * as T from './messages.js';
+
+const MAX_UPDATE_BYTES = 64 * 1024;
+
+const BUTTON_TO_COMMAND = {
+  [MENU.today]: 'today',
+  [MENU.stats]: 'stats',
+  [MENU.supplements]: 'supplements',
+  [MENU.sleep]: 'sleep',
+  [MENU.settings]: 'settings',
+  [MENU.disconnect]: 'disconnect',
+};
+
+/** '/start abc', '/today@FitTrackBot' or a menu button → { command, arg }. */
+export function parseCommand(text) {
+  if (typeof text !== 'string') return null;
+  const t = text.trim();
+  if (BUTTON_TO_COMMAND[t]) return { command: BUTTON_TO_COMMAND[t], arg: '' };
+  const m = /^\/([a-z_]{1,32})(?:@[A-Za-z0-9_]{3,64})?(?:\s+(\S{1,128}))?\s*$/i.exec(t);
+  return m ? { command: m[1].toLowerCase(), arg: m[2] || '' } : null;
+}
+
+export async function handleTelegramWebhook(request, env) {
+  const got = request.headers.get('X-Telegram-Bot-Api-Secret-Token') || '';
+  if (!(await secretEquals(got, env.WEBHOOK_SECRET))) {
+    return new Response('Forbidden', { status: 403 });
+  }
+  const len = Number(request.headers.get('Content-Length') || 0);
+  if (len > MAX_UPDATE_BYTES) return new Response('Too large', { status: 413 });
+  let update;
+  try {
+    const text = await request.text();
+    if (text.length > MAX_UPDATE_BYTES) return new Response('Too large', { status: 413 });
+    update = safeParse(text);
+  } catch {
+    return new Response('Bad request', { status: 400 });
+  }
+  try {
+    if (update && update.message) await onMessage(env, update.message);
+    else if (update && update.callback_query) await onCallback(env, update.callback_query);
+  } catch (err) {
+    // Answer 200 anyway: Telegram would otherwise resend the same update again and again.
+    console.error('webhook error:', err && err.message);
+  }
+  return new Response('ok', { status: 200 });
+}
+
+async function onMessage(env, msg) {
+  const chat = msg.chat;
+  if (!chat || chat.type !== 'private' || !Number.isSafeInteger(chat.id)) return;
+  const chatId = chat.id;
+  const cmd = parseCommand(msg.text);
+  const user = await userByChat(env, chatId);
+  const now = Date.now();
+
+  if (cmd && cmd.command === 'start') {
+    if (cmd.arg) {
+      const res = await linkTelegram(env, cmd.arg, chatId, telegramName(msg.from), now);
+      if (!res.ok) {
+        await sendMessage(env, chatId, T.linkInvalidText(res.expired), user ? { reply_markup: menuKeyboard() } : {});
+        return;
+      }
+      await sendMessage(env, chatId, T.welcomeText(msg.from && msg.from.first_name), { reply_markup: menuKeyboard() });
+      return;
+    }
+    if (!user) { await sendMessage(env, chatId, T.notLinkedText(), { reply_markup: appButton(env) }); return; }
+    const reactivated = !user.telegram_active;
+    if (reactivated) await reactivate(env, user, now);
+    await sendMessage(env, chatId, T.statusText(user.telegram_name, reactivated), { reply_markup: menuKeyboard() });
+    return;
+  }
+
+  if (!user) {
+    await sendMessage(env, chatId, T.notLinkedText(), { reply_markup: appButton(env) });
+    return;
+  }
+  // Any message from a user who had blocked the bot means they are back.
+  if (!user.telegram_active) await reactivate(env, user, now);
+
+  const tz = userTimeZone(user);
+  const date = localParts(now, tz).date;
+  const snap = snapshotFromJSON(user.snapshot_json);
+  const reply = (html, extra = {}) => sendMessage(env, chatId, html, { reply_markup: menuKeyboard(), ...extra });
+
+  switch (cmd && cmd.command) {
+    case 'today': await reply(T.todayText(snap, date)); break;
+    case 'stats': await reply(T.statsText(snap, date)); break;
+    case 'supplements': await reply(T.supplementsText(snap, date)); break;
+    case 'sleep': await reply(T.sleepText(snap, date)); break;
+    case 'settings': await reply(T.settingsText(notifyFromJSON(user.settings_json), tz)); break;
+    case 'disconnect':
+      await sendMessage(env, chatId, T.DISCONNECT_ASK, {
+        reply_markup: { inline_keyboard: [[{ text: '✅ Так, відключити', callback_data: 'disc:yes' }, { text: '↩️ Ні', callback_data: 'disc:no' }]] },
+      });
+      break;
+    case 'help': await reply(T.statusText(user.telegram_name, false)); break;
+    default: await reply(T.UNKNOWN_TEXT); break;
+  }
+}
+
+async function onCallback(env, cq) {
+  const msg = cq.message;
+  const chatId = msg && msg.chat && msg.chat.id;
+  await tgCall(env, 'answerCallbackQuery', { callback_query_id: String(cq.id) });
+  if (!Number.isSafeInteger(chatId) || (msg.chat.type && msg.chat.type !== 'private')) return;
+  // Only the chat owner can press the buttons of a private chat; still make sure the presser is that chat.
+  if (cq.from && cq.from.id !== chatId) return;
+  const data = typeof cq.data === 'string' ? cq.data : '';
+  const edit = (text) => tgCall(env, 'editMessageText', { chat_id: chatId, message_id: msg.message_id, text, parse_mode: 'HTML' });
+  if (data === 'disc:no') { await edit(T.DISCONNECT_CANCELLED); return; }
+  if (data !== 'disc:yes') return;
+  const user = await userByChat(env, chatId);
+  if (user) await env.DB.batch(unlinkStatements(env.DB, user.id));
+  await edit(T.DISCONNECT_DONE);
+  await sendMessage(env, chatId, 'Меню прибрано. Гарних тренувань! 💪', { reply_markup: { remove_keyboard: true } });
+}

@@ -2,7 +2,7 @@
 // Precaches the whole app shell so it works fully offline. Bump VERSION on
 // every release so clients pick up the new files.
 
-const VERSION = 'fittrack-v2.0.0';
+const VERSION = 'fittrack-v2.1.0';
 
 // Exercise animations (third-party host) live in their own cache that survives app updates.
 const MEDIA_CACHE = 'fittrack-media-v1';
@@ -22,6 +22,8 @@ const PRECACHE = [
   './js/data.js',
   './js/svg-anatomy.js',
   './js/media.js',
+  './js/bot.js',
+  './js/config.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
@@ -58,6 +60,8 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(mediaResponse(req));
     return;
   }
+  // Other origins — including the Telegram-bot API on Cloudflare Workers (/api/*) —
+  // are never intercepted: the browser always sends them to the network (NetworkOnly).
   if (url.origin !== self.location.origin) return;
   // Backup API: always network, never cached.
   if (url.pathname.includes('/api/')) return;

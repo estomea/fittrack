@@ -569,7 +569,7 @@ describe('Exercise database', () => {
 describe('Front-end integrity audit', () => {
   const read = (p) => fs.readFileSync(path.join(PUBLIC, p), 'utf8');
   const indexHtml = read('index.html');
-  const jsFiles = ['app.js', 'ui.js', 'storage.js', 'calc.js', 'schema.js', 'data.js', 'svg-anatomy.js'];
+  const jsFiles = ['app.js', 'ui.js', 'storage.js', 'calc.js', 'schema.js', 'data.js', 'svg-anatomy.js', 'bot.js', 'config.js'];
 
   test('every browser ES module links in Node (imports/exports match)', async () => {
     for (const f of jsFiles) {
@@ -1322,10 +1322,14 @@ describe('Exercise library animations (v1.5)', async () => {
     assert.match(noMedia, /class="phase-box"/);
   });
 
-  test('CSP allows the media host for images and offline download only', () => {
+  test('CSP allows the media host for images and offline download only', async () => {
     const html = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8');
     assert.match(html, /img-src 'self' data: blob: https:\/\/raw\.githubusercontent\.com;/);
-    assert.match(html, /connect-src 'self' https:\/\/raw\.githubusercontent\.com;/);
+    // connect-src: the media host plus, once configured, exactly the Telegram-bot API origin (npm run set-api-url).
+    const { BOT_API_URL } = await import('../public/js/config.js');
+    const botOrigin = BOT_API_URL ? ` ${new URL(BOT_API_URL).origin}` : '';
+    assert.ok(html.includes(`connect-src 'self' https://raw.githubusercontent.com${botOrigin};`), 'connect-src matches config.js');
+    assert.ok(CSP.includes(`connect-src 'self' https://raw.githubusercontent.com${botOrigin};`), 'server.js CSP matches config.js');
     assert.match(html, /script-src 'self';/);
     const sw = fs.readFileSync(path.join(PUBLIC, 'sw.js'), 'utf8');
     assert.match(sw, /k !== MEDIA_CACHE/, 'saved animations survive app updates');
@@ -1627,8 +1631,9 @@ describe('Sleep, supplements and bot snapshot (v2.0.0)', async () => {
   const evil = '<img src=x onerror=alert(1)>"\'&';
   const supp = (over = {}) => schema.cleanSupplement({ id: 'sp-crea', name: 'Креатин', dose: '5 г', times: ['09:00'], days: [0, 1, 2, 3, 4, 5, 6], ...over });
 
-  test('IndexedDB v3 adds three stores without touching the old ones', () => {
-    assert.equal(storage.DB_VERSION, 3);
+  test('IndexedDB v3 adds three stores without touching the old ones (v4 in 2.1.0 adds only sync_queue)', () => {
+    assert.equal(storage.DB_VERSION, 4);
+    assert.ok(!schema.STORES.includes('sync_queue') && !schema.STORES.includes('meta'), 'bot queue and secrets never go into backups');
     for (const s of ['workouts', 'measurements', 'customExercises', 'programs', 'favorites', 'notes', 'supplements', 'supplementLogs', 'sleep']) assert.ok(schema.STORES.includes(s), s);
     assert.equal(schema.STORE_KEYS.sleep, 'id');
     assert.equal(schema.SCHEMA_VERSION, 1, 'backups stay readable by 1.x');
@@ -1728,7 +1733,17 @@ describe('Sleep, supplements and bot snapshot (v2.0.0)', async () => {
       settings, workouts: [w1, w2], program, getEx, today: '2026-12-14', now: new Date('2026-12-14T10:00:00Z'),
       supplements: [supp()], supplementLogs: [], sleep: [schema.cleanSleep({ date: '2026-12-14', bedtime: '23:00', wakeTime: '07:00', quality: 4 })],
     });
-    assert.equal(snap.schema, 1);
+    assert.equal(snap.schema, 2);
+    assert.equal(snap.units, 'kg');
+    assert.equal(snap.plan.upcoming.length, 8);
+    assert.equal(snap.plan.upcoming[0].date, '2026-12-14');
+    assert.equal(snap.plan.upcoming[0].done, true);
+    assert.equal(snap.plan.upcoming[2].date, '2026-12-16');
+    assert.equal(snap.plan.upcoming[2].train, true, 'Wednesday is a training day');
+    assert.ok(snap.plan.upcoming[2].exercises.length > 0);
+    assert.equal(snap.plan.upcoming[1].train, false, 'Tuesday is a rest day');
+    assert.deepEqual(snap.supplements.plan, [{ name: 'Креатин', dose: '5 г', times: ['09:00'], days: [0, 1, 2, 3, 4, 5, 6], since: null }]);
+    assert.equal(snap.sleep.lastDate, '2026-12-14');
     assert.equal(snap.plan.today.train, true);
     assert.equal(snap.plan.today.done, true);
     assert.ok(snap.plan.today.dayName);
@@ -1737,7 +1752,7 @@ describe('Sleep, supplements and bot snapshot (v2.0.0)', async () => {
     assert.equal(snap.workouts.week.workouts, 2);
     assert.ok(snap.workouts.week.tonnageKg > 0);
     assert.equal(snap.prs[0].weightKg, 24);
-    assert.deepEqual(snap.supplements, { today: [{ name: 'Креатин', dose: '5 г', time: '09:00', taken: false }], taken: 0, total: 1 });
+    assert.deepEqual({ ...snap.supplements, plan: undefined }, { today: [{ name: 'Креатин', dose: '5 г', time: '09:00', taken: false }], taken: 0, total: 1, plan: undefined });
     assert.equal(snap.sleep.avgMinutes, 480);
     assert.equal(snap.sleep.loggedToday, true);
     const json = JSON.stringify(snap);
@@ -1786,7 +1801,7 @@ describe('Sleep, supplements and bot snapshot (v2.0.0)', async () => {
     assert.match(outs.home, /😴 Сон: <b>7 год 50 хв<\/b>/);
     assert.match(outs.home, /💊 1\/1/);
     assert.match(outs.emptyHome, /data-action="profile-open" data-sub="supps"/);
-    assert.equal(ui.APP_VERSION, '2.0.0');
+    assert.equal(ui.APP_VERSION, '2.1.0');
     assert.equal(ui.daysLabel([1, 2, 3, 4, 5]), 'у будні');
     assert.equal(ui.daysLabel([1, 3, 5]), 'Пн, Ср, Пт');
   });

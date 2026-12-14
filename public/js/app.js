@@ -9,6 +9,7 @@ import * as storage from './storage.js';
 import * as ui from './ui.js';
 import { phaseFrame, exerciseLoad } from './svg-anatomy.js';
 import { allMediaUrls, MEDIA_HOST } from './media.js';
+import { createBotClient } from './bot.js';
 
 /** Static element ids of index.html (verified by the test suite). */
 export const VIEW_IDS = {
@@ -80,6 +81,7 @@ const state = {
   lastExport: null,
   folds: new Set(),
   cardioRun: null, // { uid, setId, startedAt, base, tick } while the cardio stopwatch runs
+  bot: null, // Telegram-bot client (2.1.0); its device secret never leaves bot.js
 };
 
 // ================================================================ data
@@ -106,6 +108,8 @@ async function refreshData() {
   state.exMap = new Map(EXERCISES.map((e) => [e.id, e]));
   for (const c of state.raw.customExercises) state.exMap.set(c.id, c);
   state.allExercises = EXERCISES.concat(live(state.raw.customExercises));
+  // Any data change (workout, sleep, supplements, programs…) → queue a debounced bot sync.
+  if (state.bot) state.bot.schedule('data').catch(() => {});
 }
 
 function allPrograms() {
@@ -147,6 +151,7 @@ function ctx() {
     phaseMode: state.phaseMode,
     serverAvailable: state.serverAvailable,
     lastExport: state.lastExport,
+    tg: state.bot ? state.bot.view() : null,
     today: todayKey(),
   };
 }
@@ -1119,6 +1124,79 @@ async function serverPull() {
 function saveSettings(patch) {
   state.settings = storage.saveSettings({ ...state.settings, ...patch });
   applyTheme();
+  // Schedule, day plan, active program and units change what the bot shows.
+  if (state.bot) state.bot.schedule('settings').catch(() => {});
+}
+
+// ================================================== Telegram bot (2.1.0)
+
+/** The bot's snapshot of the current data (no secrets, no raw history). */
+function botSnapshot() {
+  return calc.buildBotSnapshot({
+    settings: state.settings,
+    workouts: state.workouts,
+    program: activeProgramObj(),
+    getEx,
+    supplements: state.supplements,
+    supplementLogs: state.supplementLogs,
+    sleep: state.sleep,
+    today: todayKey(),
+  });
+}
+
+function initBot() {
+  state.bot = createBotClient({
+    store: storage,
+    getSnapshot: botSnapshot,
+    onChange: (event) => {
+      if (event === 'linked') toast('Telegram підключено ✅', 3500);
+      if (state.tab === 'profile' && !state.modal && !isEditingField()) renderView('profile');
+    },
+  });
+  state.bot.init().catch(() => {});
+}
+
+/** Do not re-render the profile under the user's fingers (time picker or select open). */
+function isEditingField() {
+  const el = document.activeElement;
+  return Boolean(el && el.closest && el.closest('#telegram') && el.matches('input, select'));
+}
+
+async function tgConnect() {
+  try {
+    const url = await state.bot.connect();
+    // Popup blockers may stop this after an await — the card shows «Відкрити Telegram» as well.
+    try { window.open(url, '_blank', 'noopener,noreferrer'); } catch { /* the link in the card works */ }
+  } catch (err) {
+    toast(err.message, 5000);
+  }
+}
+
+async function tgSyncNow() {
+  try {
+    const changed = await state.bot.syncNow();
+    toast(changed === false ? 'Дані вже актуальні' : 'Синхронізовано з ботом');
+  } catch (err) {
+    toast(err.message, 5000);
+  }
+  renderView('profile');
+}
+
+function tgDisconnect() {
+  confirmModal({
+    title: 'Відключити Telegram',
+    text: 'Нагадування припиняться, а ваші дані буде видалено із сервера бота. Тренування на цьому пристрої залишаться. Продовжити?',
+    confirmLabel: 'Відключити',
+    danger: true,
+  }, async () => {
+    try {
+      await state.bot.disconnect();
+      toast('Telegram відключено, дані на сервері видалено');
+    } catch (err) {
+      toast(err.message, 5000);
+    }
+    renderView('profile');
+  });
 }
 
 function setDumbbellMode(mode) {
@@ -1690,6 +1768,10 @@ async function onClick(e) {
     case 'import-apply': await applyImport(d.mode); break;
     case 'server-push': await serverPush(); break;
     case 'server-pull': await serverPull(); break;
+    case 'tg-connect': await tgConnect(); break;
+    case 'tg-cancel': state.bot.cancel(); break;
+    case 'tg-sync': await tgSyncNow(); break;
+    case 'tg-disconnect': tgDisconnect(); break;
 
     // ----- rest timer
     case 'timer-minus': adjustRest(-15); break;
@@ -1835,6 +1917,9 @@ function onChange(e) {
     case 'cx-bool': state.cx[el.dataset.key] = el.checked; break;
     case 'sleep-date': if (el.value && el.value <= todayKey()) { state.sleepForm = sleepFormFor(el.value); renderView('profile'); } break;
     case 'supp-active': if (state.suppForm) state.suppForm.active = el.checked; break;
+    case 'tg-on': state.bot.setNotify(el.dataset.key, { on: el.checked }).then(() => renderView('profile')).catch((err) => toast(err.message, 4000)); break;
+    case 'tg-time': if (el.value) state.bot.setNotify(el.dataset.key, { time: el.value }).catch((err) => toast(err.message, 4000)); break;
+    case 'tg-tz': state.bot.setTimeZone(el.value).catch((err) => toast(err.message, 4000)); break;
     default: break;
   }
 }
@@ -1962,11 +2047,14 @@ async function boot() {
     if (e.target.open) state.folds.add(id); else state.folds.delete(id);
   }, true);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') { requestWakeLock(); tickRest(); tickHold(); }
+    if (document.visibilityState === 'visible') { requestWakeLock(); tickRest(); tickHold(); if (state.bot) state.bot.onVisible(); }
   });
   window.addEventListener('online', updateNetStatus);
+  // Back online: send what was queued while offline (finished workouts, sleep, supplements, settings).
+  window.addEventListener('online', () => { if (state.bot) state.bot.flush().catch(() => {}); });
   window.addEventListener('offline', updateNetStatus);
 
+  initBot();
   render();
   updateNetStatus();
   setInterval(tickElapsed, 1000);

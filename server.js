@@ -51,7 +51,7 @@ export const CSP = [
   "script-src 'self'",
   "style-src 'self'",
   "img-src 'self' data: blob: https://raw.githubusercontent.com",
-  "connect-src 'self' https://raw.githubusercontent.com",
+  "connect-src 'self' https://raw.githubusercontent.com https://fittrack-bot.fittrack-bot.workers.dev",
   "font-src 'self'",
   "manifest-src 'self'",
   "worker-src 'self'",

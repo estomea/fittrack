@@ -1,13 +1,18 @@
 {
   "name": "fittrack",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "FitTrack — PWA-щоденник силових тренувань з акцентом на гантелі",
   "type": "module",
   "private": true,
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test tests/*.test.js"
+    "test": "node --test tests/*.test.js",
+    "set-api-url": "node scripts/set-api-url.mjs",
+    "bot:install": "npm --prefix worker install",
+    "bot:deploy": "npm --prefix worker run deploy",
+    "bot:migrate": "npm --prefix worker run db:migrate:remote",
+    "bot:logs": "npm --prefix worker run tail"
   },
   "engines": {
     "node": ">=22"

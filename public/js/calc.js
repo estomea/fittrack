@@ -803,7 +803,12 @@ export function supplementAdherence(supplements, logs, todayKey, days = 7) {
  * Compact, serialisable summary of the user's data for the Telegram bot (FitTrack 2.1.0).
  * Contains no secrets and no raw history — only what the bot needs to answer /today, /stats,
  * /supplements and /sleep and to decide which reminders to send.
+ * Schema 2 adds `plan.upcoming` (today + 7 days), `supplements.plan`, `sleep.lastDate` and `units`,
+ * so reminders stay correct on the following days even when the phone has not synced yet.
  */
+export const BOT_SNAPSHOT_SCHEMA = 2;
+const BOT_UPCOMING_DAYS = 8;
+
 export function buildBotSnapshot({ settings, workouts, program, getEx, supplements, supplementLogs, sleep, today, now = new Date() }) {
   const live = (workouts || []).filter((w) => !w.deletedAt && w.finishedAt);
   const kg = (x) => Math.round(x * 10) / 10;
@@ -832,18 +837,27 @@ export function buildBotSnapshot({ settings, workouts, program, getEx, supplemen
   const supp = supplementDay(supplements, supplementLogs, today);
   const sl = sleepSummary(sleep, today, 7);
   const last = live.slice().sort((a, b) => (workoutSortKey(a) < workoutSortKey(b) ? 1 : -1))[0];
+  const dayExercises = (p) => (p.day ? p.day.exercises.map((e) => ({ name: name(e.exerciseId), sets: e.sets, reps: `${e.repsMin}–${e.repsMax}` })) : []);
+  const upcoming = Array.from({ length: BOT_UPCOMING_DAYS }, (_, i) => {
+    const key = addDays(today, i);
+    const p = planForDate(key, settings, program);
+    return { date: key, train: p.train, dayName: p.day ? p.day.name : null, done: live.some((w) => w.date === key), exercises: p.train ? dayExercises(p) : [] };
+  });
+  const lastSleep = (sleep || []).filter((n) => !n.deletedAt && n.date <= today).reduce((m, n) => (n.date > m ? n.date : m), '');
   return {
-    schema: 1,
+    schema: BOT_SNAPSHOT_SCHEMA,
     generatedAt: now.toISOString(),
     today,
+    units: settings.units === 'lbs' ? 'lbs' : 'kg',
     plan: {
       today: {
         train: plan.train,
         dayName: plan.day ? plan.day.name : null,
-        exercises: plan.day ? plan.day.exercises.map((e) => ({ name: name(e.exerciseId), sets: e.sets, reps: `${e.repsMin}–${e.repsMax}` })) : [],
+        exercises: dayExercises(plan),
         done: doneToday,
       },
       week,
+      upcoming,
       programName: program ? program.name : null,
     },
     workouts: {
@@ -856,12 +870,15 @@ export function buildBotSnapshot({ settings, workouts, program, getEx, supplemen
       today: supp.items.map((i) => ({ name: i.name, dose: i.dose, time: i.time, taken: i.taken })),
       taken: supp.taken,
       total: supp.total,
+      plan: (supplements || []).filter((s) => !s.deletedAt && s.active !== false).slice(0, 50)
+        .map((s) => ({ name: s.name, dose: s.dose, times: s.times, days: s.days, since: s.since || null })),
     },
     sleep: {
       last7: sl.series,
       avgMinutes: sl.avgMinutes,
       avgQuality: sl.avgQuality,
       loggedToday: sl.series[sl.series.length - 1].minutes !== null,
+      lastDate: lastSleep || null,
     },
   };
 }

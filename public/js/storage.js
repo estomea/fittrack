@@ -2,6 +2,8 @@
 // Multi-tier persistence:
 //   1. IndexedDB "FitTrackDB" — workouts, measurements, custom exercises,
 //      programs, favourites (all with updatedAt + deletedAt tombstones).
+//      Since 2.1.0 also "sync_queue" (pending Telegram-bot syncs) and the bot
+//      account in "meta" — neither is part of exports or backups.
 //   2. localStorage — settings and the crash-recovery workout draft.
 //   3. JSON backups — export/import, server sync and conflict resolution.
 // No DOM access at import time, so the module can be imported by Node tests.
@@ -13,7 +15,7 @@ import {
 } from './schema.js';
 
 export const DB_NAME = 'FitTrackDB';
-export const DB_VERSION = 3; // v2: "notes" store · v3 (app 2.0.0): supplements, supplementLogs, sleep
+export const DB_VERSION = 4; // v2: "notes" store · v3 (app 2.0.0): supplements, supplementLogs, sleep · v4 (2.1.0): sync_queue
 const LS_SETTINGS = 'fittrack.settings.v1';
 const LS_DRAFT = 'fittrack.draft.v1';
 const LS_BUILDER = 'fittrack.builder.v1';
@@ -60,6 +62,8 @@ export function openDB() {
       make('supplements', 'id', [['updatedAt', 'updatedAt']]);
       make('supplementLogs', 'id', [['date', 'date'], ['updatedAt', 'updatedAt']]);
       make('sleep', 'id', [['date', 'date'], ['updatedAt', 'updatedAt']]);
+      // v4 (2.1.0): offline queue of Telegram-bot syncs. Only added — nothing else changes.
+      make('sync_queue', 'id', []);
     };
     req.onsuccess = () => {
       const db = req.result;
@@ -161,6 +165,36 @@ export async function setMeta(key, value) {
 export async function getMeta(key) {
   const rec = await getOne('meta', key);
   return rec ? rec.value : null;
+}
+
+export async function deleteMeta(key) {
+  const db = await openDB();
+  const tx = db.transaction('meta', 'readwrite');
+  tx.objectStore('meta').delete(key);
+  await txDone(tx);
+}
+
+// ------------------------------------------------- Telegram-bot sync queue (2.1.0)
+// Entries are { id: reason, queuedAt } — one per reason, so repeated changes coalesce.
+
+export async function queuePut(item) {
+  const db = await openDB();
+  const tx = db.transaction('sync_queue', 'readwrite');
+  tx.objectStore('sync_queue').put(item);
+  await txDone(tx);
+}
+
+export async function queueAll() {
+  return getAll('sync_queue');
+}
+
+export async function queueDelete(ids) {
+  if (!ids || !ids.length) return;
+  const db = await openDB();
+  const tx = db.transaction('sync_queue', 'readwrite');
+  const os = tx.objectStore('sync_queue');
+  for (const id of ids) os.delete(id);
+  await txDone(tx);
 }
 
 /** Ask the browser not to evict our data under storage pressure. */
