@@ -721,3 +721,147 @@ export function cardioSessions(workouts, getEx, limit = 8) {
   }
   return out.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)).slice(0, limit);
 }
+
+// ============================================ sleep & supplements (v2.0.0)
+
+/** Minutes between bedtime and wake time ('HH:MM'); crossing midnight is handled. */
+export function sleepMinutes(bedtime, wakeTime) {
+  const toMin = (t) => { const [h, m] = String(t).split(':').map(Number); return h * 60 + m; };
+  const a = toMin(bedtime);
+  const b = toMin(wakeTime);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return 0;
+  const d = b - a;
+  return d > 0 ? d : d + 24 * 60;
+}
+
+/** 445 → «7 год 25 хв». */
+export function fmtDuration(minutes) {
+  const m = Math.max(0, Math.round(Number(minutes) || 0));
+  const h = Math.floor(m / 60);
+  const r = m % 60;
+  if (!h) return `${r} хв`;
+  return r ? `${h} год ${r} хв` : `${h} год`;
+}
+
+/**
+ * Sleep over the last `days` days ending today (by wake-up date).
+ * series is oldest → newest, one entry per day (minutes null when not logged).
+ */
+export function sleepSummary(sleep, todayKey, days = 7) {
+  const from = addDays(todayKey, -(days - 1));
+  const byDate = new Map((sleep || []).filter((n) => !n.deletedAt && n.date >= from && n.date <= todayKey).map((n) => [n.date, n]));
+  const series = [];
+  for (let i = days - 1; i >= 0; i -= 1) {
+    const key = addDays(todayKey, -i);
+    const n = byDate.get(key);
+    series.push({ date: key, minutes: n ? n.minutes : null, quality: n ? n.quality : null });
+  }
+  const nights = [...byDate.values()];
+  const rated = nights.filter((n) => n.quality);
+  return {
+    nights: nights.length,
+    avgMinutes: nights.length ? Math.round(nights.reduce((s, n) => s + n.minutes, 0) / nights.length) : null,
+    avgQuality: rated.length ? Math.round((rated.reduce((s, n) => s + n.quality, 0) / rated.length) * 10) / 10 : null,
+    series,
+  };
+}
+
+/** Active supplements scheduled on a date, one item per intake time, sorted by time. */
+export function supplementsForDay(supplements, key) {
+  const dow = parseDateKey(key).getDay();
+  const out = [];
+  for (const s of supplements || []) {
+    if (s.deletedAt || s.active === false || !(s.days || []).includes(dow)) continue;
+    if (s.since && key < s.since) continue; // not planned before it was added
+    (s.times || []).forEach((time, slot) => out.push({ supplement: s, slot, time }));
+  }
+  return out.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : a.supplement.name.localeCompare(b.supplement.name, 'uk')));
+}
+
+/** Today's checklist: { items: [{ id, name, dose, time, slot, taken }], taken, total }. */
+export function supplementDay(supplements, logs, key) {
+  const done = new Set((logs || []).filter((l) => !l.deletedAt && l.date === key).map((l) => `${l.supplementId}|${l.slot}`));
+  const items = supplementsForDay(supplements, key).map(({ supplement: s, slot, time }) => ({
+    id: s.id, name: s.name, dose: s.dose, time, slot, taken: done.has(`${s.id}|${slot}`),
+  }));
+  return { items, taken: items.filter((i) => i.taken).length, total: items.length };
+}
+
+/** Share of planned intakes taken over the last `days` days (null when nothing was planned). */
+export function supplementAdherence(supplements, logs, todayKey, days = 7) {
+  let planned = 0;
+  let taken = 0;
+  for (let i = 0; i < days; i += 1) {
+    const d = supplementDay(supplements, logs, addDays(todayKey, -i));
+    planned += d.total;
+    taken += d.taken;
+  }
+  return planned ? { pct: Math.round((taken / planned) * 100), taken, planned } : null;
+}
+
+/**
+ * Compact, serialisable summary of the user's data for the Telegram bot (FitTrack 2.1.0).
+ * Contains no secrets and no raw history — only what the bot needs to answer /today, /stats,
+ * /supplements and /sleep and to decide which reminders to send.
+ */
+export function buildBotSnapshot({ settings, workouts, program, getEx, supplements, supplementLogs, sleep, today, now = new Date() }) {
+  const live = (workouts || []).filter((w) => !w.deletedAt && w.finishedAt);
+  const kg = (x) => Math.round(x * 10) / 10;
+  const period = (days) => {
+    const from = addDays(today, -(days - 1));
+    const list = live.filter((w) => w.date >= from && w.date <= today);
+    const stats = list.map((w) => workoutStats(w, getEx));
+    return {
+      workouts: list.length,
+      tonnageKg: kg(stats.reduce((s, x) => s + x.tonnage, 0)),
+      minutes: stats.reduce((s, x) => s + x.minutes, 0),
+    };
+  };
+  const plan = planForDate(today, settings, program);
+  const doneToday = live.some((w) => w.date === today);
+  const name = (id) => { const ex = getEx(id); return ex ? ex.name : id; };
+  const week = weekKeys(today).map((key) => {
+    const p = planForDate(key, settings, program);
+    return { date: key, train: p.train, dayName: p.day ? p.day.name : null, done: live.some((w) => w.date === key) };
+  });
+  const prs = personalRecords(live, getEx)
+    .filter((r) => r.weight > 0)
+    .sort((a, b) => (b.weightDate > a.weightDate ? 1 : b.weightDate < a.weightDate ? -1 : 0))
+    .slice(0, 5)
+    .map((r) => ({ exercise: name(r.exerciseId), weightKg: kg(r.weight), reps: r.weightReps, e1rmKg: kg(r.e1rm), date: r.weightDate }));
+  const supp = supplementDay(supplements, supplementLogs, today);
+  const sl = sleepSummary(sleep, today, 7);
+  const last = live.slice().sort((a, b) => (workoutSortKey(a) < workoutSortKey(b) ? 1 : -1))[0];
+  return {
+    schema: 1,
+    generatedAt: now.toISOString(),
+    today,
+    plan: {
+      today: {
+        train: plan.train,
+        dayName: plan.day ? plan.day.name : null,
+        exercises: plan.day ? plan.day.exercises.map((e) => ({ name: name(e.exerciseId), sets: e.sets, reps: `${e.repsMin}–${e.repsMax}` })) : [],
+        done: doneToday,
+      },
+      week,
+      programName: program ? program.name : null,
+    },
+    workouts: {
+      week: period(7),
+      month: period(30),
+      last: last ? { date: last.date, name: last.name, tonnageKg: kg(workoutTonnage(last, getEx)) } : null,
+    },
+    prs,
+    supplements: {
+      today: supp.items.map((i) => ({ name: i.name, dose: i.dose, time: i.time, taken: i.taken })),
+      taken: supp.taken,
+      total: supp.total,
+    },
+    sleep: {
+      last7: sl.series,
+      avgMinutes: sl.avgMinutes,
+      avgQuality: sl.avgQuality,
+      loggedToday: sl.series[sl.series.length - 1].minutes !== null,
+    },
+  };
+}

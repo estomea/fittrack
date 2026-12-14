@@ -505,7 +505,7 @@ describe('Conflict resolution (merge)', () => {
     assert.equal(data.favorites.length, 1);
     assert.ok(data.favorites[0].deletedAt);
     assert.equal(stats.byStore.workouts.added, 1);
-    assert.deepEqual(schema.countLive(data), { workouts: 2, measurements: 0, customExercises: 0, programs: 0, favorites: 0, notes: 0 });
+    assert.deepEqual(schema.countLive(data), { workouts: 2, measurements: 0, customExercises: 0, programs: 0, favorites: 0, notes: 0, supplements: 0, supplementLogs: 0, sleep: 0 });
   });
 });
 
@@ -1616,5 +1616,178 @@ describe('Forearms (v1.8)', async () => {
   test('custom exercises can use the new group and old backups stay valid', () => {
     const cx = schema.cleanCustomExercise({ id: 'custom-x', name: 'Мій хват', equipment: 'dumbbells', group: 'forearms', primary: ['forearms'] });
     assert.equal(cx && cx.group, 'forearms');
+  });
+});
+
+// ================================================= v2.0.0: sleep & supplements
+
+describe('Sleep, supplements and bot snapshot (v2.0.0)', async () => {
+  const ui = await import('../public/js/ui.js');
+  const storage = await import('../public/js/storage.js');
+  const evil = '<img src=x onerror=alert(1)>"\'&';
+  const supp = (over = {}) => schema.cleanSupplement({ id: 'sp-crea', name: 'Креатин', dose: '5 г', times: ['09:00'], days: [0, 1, 2, 3, 4, 5, 6], ...over });
+
+  test('IndexedDB v3 adds three stores without touching the old ones', () => {
+    assert.equal(storage.DB_VERSION, 3);
+    for (const s of ['workouts', 'measurements', 'customExercises', 'programs', 'favorites', 'notes', 'supplements', 'supplementLogs', 'sleep']) assert.ok(schema.STORES.includes(s), s);
+    assert.equal(schema.STORE_KEYS.sleep, 'id');
+    assert.equal(schema.SCHEMA_VERSION, 1, 'backups stay readable by 1.x');
+  });
+
+  test('supplement validation: name required, times HH:MM sorted (max 4), days 0–6', () => {
+    assert.equal(schema.cleanSupplement({ id: 'a', name: '  ' }), null);
+    const s = schema.cleanSupplement({ id: 'a', name: 'Омега-3', times: ['21:00', '08:00', '25:00', 'x', '08:00', '12:00', '13:00', '14:00'], days: [1, 9, 1, -1, 3] });
+    assert.deepEqual(s.times, ['08:00', '12:00', '13:00', '14:00']);
+    assert.deepEqual(s.days, [1, 3]);
+    assert.equal(s.active, true);
+    const d = schema.cleanSupplement({ id: 'b', name: 'Вітамін D', times: [], days: [] });
+    assert.deepEqual(d.times, ['09:00']);
+    assert.deepEqual(d.days, [0, 1, 2, 3, 4, 5, 6]);
+    assert.equal(schema.cleanSupplement({ id: 'c', name: 'x'.repeat(200) }).name.length, 60);
+  });
+
+  test('intake log id is deterministic and mismatching ids are rejected', () => {
+    const l = schema.cleanSupplementLog({ date: '2026-12-14', supplementId: 'sp-crea', slot: 1 });
+    assert.equal(l.id, '2026-12-14_sp-crea_1');
+    assert.equal(schema.cleanSupplementLog({ id: 'other', date: '2026-12-14', supplementId: 'sp-crea', slot: 0 }), null);
+    assert.equal(schema.cleanSupplementLog({ date: '2026-13-40', supplementId: 'sp-crea' }), null);
+    assert.equal(schema.cleanSupplementLog({ date: '2026-12-14', supplementId: 'sp', slot: 9 }).slot, 0);
+  });
+
+  test('sleep: one record per wake-up date, duration across midnight, quality 1–5', () => {
+    const n = schema.cleanSleep({ date: '2026-12-14', bedtime: '23:40', wakeTime: '07:10', quality: 4 });
+    assert.equal(n.id, '2026-12-14');
+    assert.equal(n.minutes, 450);
+    assert.equal(schema.cleanSleep({ date: '2026-12-14', bedtime: '01:00', wakeTime: '09:30' }).minutes, 510);
+    assert.equal(schema.cleanSleep({ date: '2026-12-14', bedtime: '23:00', wakeTime: '7:00' }), null);
+    assert.equal(schema.cleanSleep({ id: '2026-12-13', date: '2026-12-14', bedtime: '23:00', wakeTime: '07:00' }), null);
+    assert.equal(schema.cleanSleep({ date: '2026-12-14', bedtime: '23:00', wakeTime: '07:00', quality: 9 }).quality, null);
+    assert.equal(calc.sleepMinutes('22:30', '06:00'), 450);
+    assert.equal(calc.fmtDuration(450), '7 год 30 хв');
+    assert.equal(calc.fmtDuration(480), '8 год');
+  });
+
+  test('backups: new stores round-trip; a 1.9.0 backup without them still imports', () => {
+    const data = {
+      supplements: [supp()],
+      supplementLogs: [schema.cleanSupplementLog({ date: '2026-12-14', supplementId: 'sp-crea', slot: 0, updatedAt: '2026-12-14T09:01:00Z' })],
+      sleep: [schema.cleanSleep({ date: '2026-12-14', bedtime: '23:00', wakeTime: '07:00', quality: 5 })],
+    };
+    const back = schema.sanitizeBackup(JSON.parse(JSON.stringify(schema.buildBackup(data, {}))));
+    assert.equal(back.ok, true);
+    assert.equal(back.value.data.supplements[0].name, 'Креатин');
+    assert.equal(back.value.data.supplementLogs[0].id, '2026-12-14_sp-crea_0');
+    assert.equal(back.value.data.sleep[0].minutes, 480);
+    const old = schema.sanitizeBackup({ app: 'FitTrack', schemaVersion: 1, data: { workouts: [], measurements: [] } });
+    assert.equal(old.ok, true);
+    assert.deepEqual(old.value.data.sleep, []);
+    const merged = schema.mergeData({ sleep: [data.sleep[0]] }, { sleep: [{ ...data.sleep[0], quality: 2, updatedAt: '2030-01-01T00:00:00Z' }] });
+    assert.equal(merged.data.sleep.length, 1, 'same night is never duplicated');
+    assert.equal(merged.data.sleep[0].quality, 2);
+  });
+
+  test('supplement checklist for a day, weekday filter and 7-day adherence', () => {
+    const list = [supp(), supp({ id: 'sp-om', name: 'Омега-3', times: ['08:00', '20:00'] }), supp({ id: 'sp-wk', name: 'Цинк', days: [6] }), supp({ id: 'sp-off', name: 'Пауза', active: false })];
+    const logs = [schema.cleanSupplementLog({ date: '2026-12-14', supplementId: 'sp-om', slot: 1 })];
+    const day = calc.supplementDay(list, logs, '2026-12-14'); // Monday
+    assert.deepEqual(day.items.map((i) => `${i.time} ${i.name}`), ['08:00 Омега-3', '09:00 Креатин', '20:00 Омега-3']);
+    assert.equal(day.taken, 1);
+    assert.equal(day.total, 3);
+    assert.equal(calc.supplementDay(list, [], '2026-12-19').total, 4, 'Saturday adds zinc');
+    const adh = calc.supplementAdherence(list, logs, '2026-12-14', 7);
+    assert.equal(adh.taken, 1);
+    assert.ok(adh.planned >= 21);
+    // a supplement added today is not counted as missed on earlier days
+    const fresh = [supp({ since: '2026-12-14' })];
+    assert.deepEqual(calc.supplementAdherence(fresh, [schema.cleanSupplementLog({ date: '2026-12-14', supplementId: 'sp-crea', slot: 0 })], '2026-12-14', 7), { pct: 100, taken: 1, planned: 1 });
+    assert.equal(calc.supplementDay(fresh, [], '2026-12-13').total, 0);
+    assert.equal(schema.cleanSupplement({ id: 'z', name: 'Z', since: 'bad' }).since, null);
+  });
+
+  test('sleep summary over 7 days', () => {
+    const sleep = [
+      schema.cleanSleep({ date: '2026-12-14', bedtime: '23:00', wakeTime: '07:00', quality: 4 }),
+      schema.cleanSleep({ date: '2026-12-12', bedtime: '00:30', wakeTime: '06:30', quality: 2 }),
+      schema.cleanSleep({ date: '2026-12-01', bedtime: '22:00', wakeTime: '06:00' }),
+    ];
+    const s = calc.sleepSummary(sleep, '2026-12-14', 7);
+    assert.equal(s.nights, 2);
+    assert.equal(s.avgMinutes, 420);
+    assert.equal(s.avgQuality, 3);
+    assert.equal(s.series.length, 7);
+    assert.equal(s.series[6].minutes, 480);
+    assert.equal(s.series[5].minutes, null);
+  });
+
+  test('buildBotSnapshot: plan, week/month stats, PRs, supplements, sleep — and no secrets', () => {
+    const program = PROGRAM_TEMPLATES.find((p) => p.id === 'tpl-gym-lever');
+    const settings = schema.sanitizeSettings({ schedule: [1, 3, 5], activeProgramId: program.id, serverToken: 'top-secret' });
+    const w1 = makeWorkout('2026-12-10', [{ uid: 'a', exerciseId: 'db-bench-flat', sets: [makeSet({ weight: 20, reps: 10 }), makeSet({ weight: 22, reps: 8 })] }]);
+    const w2 = makeWorkout('2026-12-14', [{ uid: 'b', exerciseId: 'db-bench-flat', sets: [makeSet({ weight: 24, reps: 8 })] }]);
+    const snap = calc.buildBotSnapshot({
+      settings, workouts: [w1, w2], program, getEx, today: '2026-12-14', now: new Date('2026-12-14T10:00:00Z'),
+      supplements: [supp()], supplementLogs: [], sleep: [schema.cleanSleep({ date: '2026-12-14', bedtime: '23:00', wakeTime: '07:00', quality: 4 })],
+    });
+    assert.equal(snap.schema, 1);
+    assert.equal(snap.plan.today.train, true);
+    assert.equal(snap.plan.today.done, true);
+    assert.ok(snap.plan.today.dayName);
+    assert.ok(snap.plan.today.exercises.length > 0);
+    assert.equal(snap.plan.week.length, 7);
+    assert.equal(snap.workouts.week.workouts, 2);
+    assert.ok(snap.workouts.week.tonnageKg > 0);
+    assert.equal(snap.prs[0].weightKg, 24);
+    assert.deepEqual(snap.supplements, { today: [{ name: 'Креатин', dose: '5 г', time: '09:00', taken: false }], taken: 0, total: 1 });
+    assert.equal(snap.sleep.avgMinutes, 480);
+    assert.equal(snap.sleep.loggedToday, true);
+    const json = JSON.stringify(snap);
+    assert.doesNotMatch(json, /top-secret|serverToken/);
+    assert.ok(json.length < 16000, 'compact enough for a sync request');
+  });
+
+  test('screens: Заміри subtabs, sleep form, supplements list, sheet and home «Сьогодні» card — escaped, no inline styles', () => {
+    const exMap = new Map(EXERCISES.map((e) => [e.id, e]));
+    const evilSupp = supp({ id: 'sp-evil', name: evil, dose: evil, notes: evil });
+    const base = {
+      settings: schema.sanitizeSettings({}), getEx: (id) => exMap.get(id) || null, allExercises: EXERCISES, workouts: [], measurements: [],
+      programs: PROGRAM_TEMPLATES, favorites: new Set(), notes: new Map(), draft: null, editing: null, prSet: new Set(), folds: new Set(),
+      library: { sub: 'exercises', equip: 'all', group: 'all', query: '' }, calendar: { year: 2026, month: 11, selected: null },
+      progress: { exerciseId: null, muscle: null, point: null }, phaseMode: 'auto', serverAvailable: false, lastExport: null, today: '2026-12-14',
+      supplements: [evilSupp], supplementLogs: [schema.cleanSupplementLog({ date: '2026-12-14', supplementId: 'sp-evil', slot: 0 })],
+      sleep: [schema.cleanSleep({ date: '2026-12-14', bedtime: '23:10', wakeTime: '07:00', quality: 5, notes: evil })],
+      sleepForm: { date: '2026-12-14', bedtime: '23:10', wakeTime: '07:00', quality: 5, notes: evil },
+      suppForm: { id: null, name: evil, dose: evil, times: ['09:00', '21:00'], days: [1, 3], notes: evil, active: true },
+    };
+    const outs = {
+      body: ui.renderProfile({ ...base, profileSub: 'body' }),
+      sleep: ui.renderProfile({ ...base, profileSub: 'sleep' }),
+      supps: ui.renderProfile({ ...base, profileSub: 'supps' }),
+      sheet: ui.modalSupplement(base),
+      home: ui.renderWorkout(base),
+      emptyHome: ui.renderWorkout({ ...base, supplements: [], supplementLogs: [], sleep: [] }),
+    };
+    for (const [k, html] of Object.entries(outs)) {
+      assert.ok(!html.includes(evil), `${k}: raw input leaked`);
+      assert.doesNotMatch(html.replace(/"[^"]*"/g, '""'), /<[^>]*\s(style|on[a-z]+)=/, k);
+    }
+    assert.match(outs.body, /data-action="profile-sub" data-value="sleep"/);
+    assert.match(outs.body, /Заміри тіла/);
+    assert.match(outs.sleep, /Сон за 7 днів/);
+    assert.match(outs.sleep, /7 год 50 хв/);
+    assert.match(outs.sleep, /<svg class="chart sleep-chart"/);
+    assert.match(outs.sleep, /data-action="sleep-q" data-value="5" aria-pressed="true"/);
+    assert.match(outs.sleep, /Оновити запис/);
+    assert.match(outs.supps, /<b class="supp-count">1\/1<\/b>/);
+    assert.match(outs.supps, /class="supp-check done"/);
+    assert.match(outs.supps, /data-action="supp-new"/);
+    assert.match(outs.supps, /щодня/);
+    assert.match(outs.sheet, /data-input="supp-time" data-idx="1" value="21:00"/);
+    assert.match(outs.sheet, /data-action="supp-day" data-value="1" aria-pressed="true"/);
+    assert.match(outs.home, /😴 Сон: <b>7 год 50 хв<\/b>/);
+    assert.match(outs.home, /💊 1\/1/);
+    assert.match(outs.emptyHome, /data-action="profile-open" data-sub="supps"/);
+    assert.equal(ui.APP_VERSION, '2.0.0');
+    assert.equal(ui.daysLabel([1, 2, 3, 4, 5]), 'у будні');
+    assert.equal(ui.daysLabel([1, 3, 5]), 'Пн, Ср, Пт');
   });
 });

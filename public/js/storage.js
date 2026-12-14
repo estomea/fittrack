@@ -9,10 +9,11 @@
 import {
   STORES, STORE_KEYS, sanitizeSettings, sanitizeBackup, safeParse, buildBackup, mergeData, nowISO,
   cleanWorkout, cleanMeasurement, cleanCustomExercise, cleanProgram, cleanFavorite, cleanNote,
+  cleanSupplement, cleanSupplementLog, cleanSleep,
 } from './schema.js';
 
 export const DB_NAME = 'FitTrackDB';
-export const DB_VERSION = 2; // v2: added the "notes" store
+export const DB_VERSION = 3; // v2: "notes" store · v3 (app 2.0.0): supplements, supplementLogs, sleep
 const LS_SETTINGS = 'fittrack.settings.v1';
 const LS_DRAFT = 'fittrack.draft.v1';
 const LS_BUILDER = 'fittrack.builder.v1';
@@ -24,6 +25,9 @@ const CLEANERS = {
   programs: cleanProgram,
   favorites: cleanFavorite,
   notes: cleanNote,
+  supplements: cleanSupplement,
+  supplementLogs: cleanSupplementLog,
+  sleep: cleanSleep,
 };
 
 // ------------------------------------------------------------ IndexedDB
@@ -52,6 +56,10 @@ export function openDB() {
       make('favorites', 'exerciseId', [['updatedAt', 'updatedAt']]);
       make('notes', 'exerciseId', [['updatedAt', 'updatedAt']]);
       make('meta', 'key', []);
+      // v3: new stores are only added — existing workouts and measurements are untouched.
+      make('supplements', 'id', [['updatedAt', 'updatedAt']]);
+      make('supplementLogs', 'id', [['date', 'date'], ['updatedAt', 'updatedAt']]);
+      make('sleep', 'id', [['date', 'date'], ['updatedAt', 'updatedAt']]);
     };
     req.onsuccess = () => {
       const db = req.result;

@@ -9,7 +9,7 @@ import {
   weightSteps, lastPerformance, workoutStats, weeklyStreak, dayStatus, monthGrid, muscleLoad, heatColor,
   personalRecords, exerciseSeries, calcPlates, parseDateKey, round, supersetInfo, fmtClock, gymStepKg,
   weekStrip, monthConsistency, nextPlannedDay, planForDate, fmtPace, fmtCardio, fmtPaceSpeed, cardioSeconds,
-  cardioSummary, cardioSessions,
+  cardioSummary, cardioSessions, fmtDuration, sleepMinutes, sleepSummary, supplementDay, supplementAdherence,
 } from './calc.js';
 import { EQUIPMENT, GROUPS, MUSCLES, SET_TYPES } from './data.js';
 import { renderBody, exerciseThumb, exerciseBodies, groupIcon, phaseSVG, plateSVG, exerciseLoad } from './svg-anatomy.js';
@@ -254,6 +254,7 @@ function renderHome(ctx) {
         <button type="button" class="hero-play" ${hero.action} aria-label="${esc(hero.label)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg></button>
       </div>
     </section>
+    ${renderTodayCard(ctx)}
     <details class="card fold" data-fold="start-other"${ctx.folds && ctx.folds.has('start-other') ? ' open' : ''}>
       <summary><span class="fold-name">Інше тренування</span><span class="fold-sum">${program ? esc(program.name) : ''}</span></summary>
       <div class="fold-body stack">
@@ -922,9 +923,166 @@ function renderMeasurements(ctx) {
     ${rows ? `<div class="card flat">${rows}</div>` : ''}`;
 }
 
+
+// ================================================= SLEEP & SUPPLEMENTS (2.0.0)
+
+export const SLEEP_QUALITY = ['', 'Погано', 'Так собі', 'Нормально', 'Добре', 'Чудово'];
+const QUALITY_EMOJI = ['', '😫', '😕', '😐', '🙂', '😴'];
+
+/** Context with the 2.0.0 fields filled in (older callers and tests may not pass them). */
+function daily(ctx) {
+  return {
+    ...ctx,
+    supplements: ctx.supplements || [],
+    supplementLogs: ctx.supplementLogs || [],
+    sleep: ctx.sleep || [],
+    profileSub: ctx.profileSub || 'body',
+    sleepForm: ctx.sleepForm || { date: ctx.today, bedtime: '23:00', wakeTime: '07:00', quality: null, notes: '' },
+  };
+}
+
+/** «щодня» · «будні» · «Пн, Ср, Пт». */
+export function daysLabel(days) {
+  const set = [...new Set(days || [])];
+  if (set.length === 7) return 'щодня';
+  if (set.length === 5 && [1, 2, 3, 4, 5].every((d) => set.includes(d))) return 'у будні';
+  if (set.length === 2 && set.includes(0) && set.includes(6)) return 'у вихідні';
+  return [1, 2, 3, 4, 5, 6, 0].filter((d) => set.includes(d)).map((d) => DOW_SHORT[d]).join(', ');
+}
+
+/** Small bar chart of the last nights (SVG attributes only — the CSP forbids inline styles). */
+function sleepChart(series) {
+  const W = 320;
+  const H = 120;
+  const top = 10;
+  const bottom = 22;
+  const maxMin = Math.max(600, ...series.map((p) => p.minutes || 0));
+  const bw = W / series.length;
+  const y8 = top + (1 - 480 / maxMin) * (H - top - bottom);
+  const bars = series.map((p, i) => {
+    const x = round(i * bw + bw * 0.2, 1);
+    const w = round(bw * 0.6, 1);
+    const day = DOW_SHORT[parseDateKey(p.date).getDay()];
+    const label = `<text class="axis-t" x="${round(i * bw + bw / 2, 1)}" y="${H - 6}" text-anchor="middle">${esc(day)}</text>`;
+    if (!p.minutes) return `<rect class="sleep-bar empty" x="${x}" y="${H - bottom - 3}" width="${w}" height="3" rx="1.5"/>${label}`;
+    const h = round((p.minutes / maxMin) * (H - top - bottom), 1);
+    const cls = p.minutes >= 420 ? 'good' : p.minutes >= 360 ? 'ok' : 'low';
+    return `<rect class="sleep-bar ${cls}" x="${x}" y="${round(H - bottom - h, 1)}" width="${w}" height="${h}" rx="4"><title>${esc(fmtDateShort(p.date))}: ${esc(fmtDuration(p.minutes))}</title></rect>${label}`;
+  }).join('');
+  return `<svg class="chart sleep-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Сон за 7 днів">
+    <line class="grid goal" x1="0" x2="${W}" y1="${round(y8, 1)}" y2="${round(y8, 1)}"/><text class="axis-t" x="${W - 2}" y="${round(y8 - 3, 1)}" text-anchor="end">8 год</text>${bars}</svg>`;
+}
+
+function renderSleep(ctx) {
+  const f = ctx.sleepForm;
+  const sum = sleepSummary(ctx.sleep, ctx.today, 7);
+  const qualityChips = [1, 2, 3, 4, 5].map((q) => `<button type="button" class="chip q-chip${f.quality === q ? ' active' : ''}" data-action="sleep-q" data-value="${q}" aria-pressed="${f.quality === q}" aria-label="${esc(SLEEP_QUALITY[q])}"><span aria-hidden="true">${QUALITY_EMOJI[q]}</span><small>${esc(SLEEP_QUALITY[q])}</small></button>`).join('');
+  const exists = ctx.sleep.some((n) => n.date === f.date);
+  const rows = ctx.sleep.slice(0, 21).map((n) => `
+    <div class="list-item"><div class="grow"><b class="small">${esc(fmtDateLong(n.date))}</b>
+      <div class="muted tiny">${esc(n.bedtime)} → ${esc(n.wakeTime)} · ${esc(fmtDuration(n.minutes))}${n.quality ? ` · ${QUALITY_EMOJI[n.quality]} ${esc(SLEEP_QUALITY[n.quality])}` : ''}${n.notes ? ` · ${esc(n.notes)}` : ''}</div></div>
+      <button type="button" class="icon-btn" data-action="sleep-del" data-id="${esc(n.id)}" aria-label="Видалити запис сну">${icon('trash')}</button></div>`).join('');
+  return `
+    <div class="card stack">
+      <h2>Сон за 7 днів</h2>
+      <div class="mini-stats three">
+        <div class="mini-stat"><b>${sum.avgMinutes ? esc(fmtDuration(sum.avgMinutes)) : '—'}</b><span>В середньому за ніч</span></div>
+        <div class="mini-stat"><b>${sum.nights}/7</b><span>Записано ночей</span></div>
+        <div class="mini-stat"><b>${sum.avgQuality ? esc(fmtNum(sum.avgQuality, 1)) : '—'}</b><span>Якість, з 5</span></div>
+      </div>
+      ${sleepChart(sum.series)}
+      <p class="muted tiny">Для відновлення після силових тренувань дорослим зазвичай радять 7–9 годин сну.</p>
+    </div>
+    <div class="card stack" id="sleep-form">
+      <h2>${exists ? 'Змінити запис сну' : 'Записати сон'}</h2>
+      <label class="field"><span>Ранок (дата пробудження)</span><input class="input" type="date" data-change="sleep-date" value="${esc(f.date)}" max="${esc(ctx.today)}"></label>
+      <div class="fields-2">
+        <label class="field"><span>Ліг спати</span><input class="input" type="time" data-input="sleep-field" data-key="bedtime" value="${esc(f.bedtime)}"></label>
+        <label class="field"><span>Прокинувся</span><input class="input" type="time" data-input="sleep-field" data-key="wakeTime" value="${esc(f.wakeTime)}"></label>
+      </div>
+      <p class="small">Тривалість: <b data-role="sleep-dur">${esc(fmtDuration(sleepMinutes(f.bedtime, f.wakeTime)))}</b></p>
+      <div class="field"><span>Як спалося?</span><div class="q-row">${qualityChips}</div></div>
+      <label class="field"><span>Нотатка (необовʼязково)</span><input class="input" type="text" maxlength="200" data-input="sleep-field" data-key="notes" value="${esc(f.notes)}" placeholder="Напр., пізня кава, прокидався"></label>
+      <button type="button" class="btn btn-primary btn-block" data-action="sleep-save">${exists ? 'Оновити запис' : 'Зберегти сон'}</button>
+    </div>
+    ${rows ? `<div class="card flat">${rows}</div>` : ''}`;
+}
+
+function suppCheckItem(i, compact = false) {
+  return `<button type="button" class="supp-check${i.taken ? ' done' : ''}${compact ? ' compact' : ''}" data-action="supp-toggle" data-id="${esc(i.id)}" data-slot="${i.slot}" aria-pressed="${i.taken}">
+      <span class="supp-box" aria-hidden="true">${i.taken ? '✓' : ''}</span>
+      <span class="grow"><b>${esc(i.name)}</b>${i.dose ? ` <span class="muted">${esc(i.dose)}</span>` : ''}</span>
+      <span class="supp-time">${esc(i.time)}</span>
+    </button>`;
+}
+
+function renderSupplements(ctx) {
+  const day = supplementDay(ctx.supplements, ctx.supplementLogs, ctx.today);
+  const adh = supplementAdherence(ctx.supplements, ctx.supplementLogs, ctx.today, 7);
+  const pctWidth = day.total ? Math.round((day.taken / day.total) * 20) * 5 : 0;
+  const list = ctx.supplements.map((s) => `
+    <div class="list-item${s.active === false ? ' paused' : ''}"><div class="grow"><b class="small">${esc(s.name)}</b>${s.dose ? ` <span class="muted small">${esc(s.dose)}</span>` : ''}
+      <div class="muted tiny">${esc(s.times.join(', '))} · ${esc(daysLabel(s.days))}${s.active === false ? ' · на паузі' : ''}${s.notes ? ` · ${esc(s.notes)}` : ''}</div></div>
+      <button type="button" class="icon-btn" data-action="supp-edit" data-id="${esc(s.id)}" aria-label="Змінити ${esc(s.name)}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM14 6l4 4"/></svg></button>
+      <button type="button" class="icon-btn" data-action="supp-del" data-id="${esc(s.id)}" aria-label="Видалити ${esc(s.name)}">${icon('trash')}</button></div>`).join('');
+  return `
+    <div class="card stack">
+      <div class="row-between"><h2>Сьогодні</h2><b class="supp-count">${day.taken}/${day.total}</b></div>
+      ${day.total ? `<div class="hero-bar supp-bar"><div class="hero-fill w${pctWidth}"></div></div>
+        <div class="supp-list">${day.items.map((i) => suppCheckItem(i)).join('')}</div>`
+    : `<p class="muted small">${ctx.supplements.length ? 'На сьогодні прийомів не заплановано.' : 'Додайте свої добавки чи вітаміни — і відмічайте прийом одним дотиком.'}</p>`}
+      ${adh ? `<p class="muted small">За 7 днів прийнято ${adh.taken} з ${adh.planned} (${adh.pct}%).</p>` : ''}
+    </div>
+    <div class="card flat">
+      <div class="card-pad row-between"><h2>Мої добавки</h2><button type="button" class="btn btn-primary" data-action="supp-new">${icon('plus')} Додати</button></div>
+      ${list || '<p class="muted small card-pad">Поки що порожньо. Напр.: креатин 5 г щодня о 09:00, вітамін D, омега-3.</p>'}
+    </div>
+    <p class="muted tiny center">FitTrack лише нагадує й записує прийом. Дозування узгоджуйте з лікарем.</p>`;
+}
+
+/** Bottom sheet: add or edit a supplement. */
+export function modalSupplement(ctx) {
+  const f = ctx.suppForm;
+  const times = f.times.map((t, i) => `<div class="row time-row"><input class="input" type="time" data-input="supp-time" data-idx="${i}" value="${esc(t)}" aria-label="Час прийому ${i + 1}">${f.times.length > 1 ? `<button type="button" class="icon-btn" data-action="supp-time-del" data-idx="${i}" aria-label="Прибрати час">${icon('close')}</button>` : ''}</div>`).join('');
+  const days = [1, 2, 3, 4, 5, 6, 0].map((d) => `<button type="button" class="chip${f.days.includes(d) ? ' active' : ''}" data-action="supp-day" data-value="${d}" aria-pressed="${f.days.includes(d)}">${DOW_SHORT[d]}</button>`).join('');
+  const body = `
+    <label class="field"><span>Назва</span><input class="input" type="text" maxlength="60" data-input="supp-field" data-key="name" value="${esc(f.name)}" placeholder="Креатин" autocomplete="off"></label>
+    <label class="field"><span>Доза (необовʼязково)</span><input class="input" type="text" maxlength="40" data-input="supp-field" data-key="dose" value="${esc(f.dose)}" placeholder="5 г" autocomplete="off"></label>
+    <div class="field"><span>Час прийому</span><div class="stack">${times}</div>
+      ${f.times.length < 4 ? `<button type="button" class="btn btn-ghost" data-action="supp-time-add">${icon('plus')} Ще один прийом</button>` : ''}</div>
+    <div class="field"><span>Дні</span><div class="days-row">${days}</div>
+      <div class="row"><button type="button" class="btn btn-ghost grow" data-action="supp-days" data-value="all">Щодня</button><button type="button" class="btn btn-ghost grow" data-action="supp-days" data-value="work">Будні</button></div></div>
+    <label class="field"><span>Нотатка (необовʼязково)</span><input class="input" type="text" maxlength="200" data-input="supp-field" data-key="notes" value="${esc(f.notes)}" placeholder="Після їжі, з водою" autocomplete="off"></label>
+    <div class="set-line"><div class="lbl">Активна<small>Вимкніть, щоб тимчасово не показувати в списку на день</small></div><label class="switch"><input type="checkbox" data-change="supp-active"${f.active ? ' checked' : ''} aria-label="Активна"><span></span></label></div>`;
+  const foot = `<button type="button" class="btn btn-primary btn-block" data-action="supp-save">${f.id ? 'Зберегти зміни' : 'Додати добавку'}</button>
+    <button type="button" class="btn btn-block" data-action="modal-close">Скасувати</button>`;
+  return modalShell(f.id ? 'Змінити добавку' : 'Нова добавка', body, foot);
+}
+
+/** «Сьогодні» card on the workout home screen: supplements checklist and last night's sleep. */
+function renderTodayCard(input) {
+  const ctx = daily(input);
+  const day = supplementDay(ctx.supplements, ctx.supplementLogs, ctx.today);
+  const night = ctx.sleep.find((n) => n.date === ctx.today);
+  if (!day.total && !ctx.supplements.length && !ctx.sleep.length && night === undefined) {
+    return `<section class="card today-card" aria-label="Сьогодні">
+      <div class="row-between"><h2>Сон і добавки</h2></div>
+      <p class="muted small">Записуйте сон і відмічайте прийом добавок — це допомагає бачити, як відновлення впливає на тренування.</p>
+      <div class="row"><button type="button" class="btn grow" data-action="profile-open" data-sub="sleep">😴 Записати сон</button><button type="button" class="btn grow" data-action="profile-open" data-sub="supps">💊 Додати добавки</button></div>
+    </section>`;
+  }
+  return `<section class="card today-card" aria-label="Сьогодні">
+      <div class="row-between"><h2>Сьогодні</h2>${day.total ? `<b class="supp-count">💊 ${day.taken}/${day.total}</b>` : ''}</div>
+      ${night
+    ? `<button type="button" class="today-line" data-action="profile-open" data-sub="sleep"><span>😴 Сон: <b>${esc(fmtDuration(night.minutes))}</b>${night.quality ? ` · ${QUALITY_EMOJI[night.quality]}` : ''}</span><span class="accent">${icon('chevR')}</span></button>`
+    : '<button type="button" class="today-line" data-action="profile-open" data-sub="sleep"><span>😴 Сон минулої ночі не записано</span><span class="accent">Записати</span></button>'}
+      ${day.total ? `<div class="supp-list">${day.items.map((i) => suppCheckItem(i, true)).join('')}</div>` : ''}
+    </section>`;
+}
+
 // ============================================================ PROFILE
 
-export const APP_VERSION = '1.9.0';
+export const APP_VERSION = '2.0.0';
 
 /** Collapsible profile section; its open state survives re-renders. */
 function fold(ctx, id, title, summary, body) {
@@ -935,7 +1093,8 @@ function fold(ctx, id, title, summary, body) {
     </details>`;
 }
 
-export function renderProfile(ctx) {
+export function renderProfile(input) {
+  const ctx = daily(input);
   const s = ctx.settings;
   const plates = PLATE_SIZES.map((p) => `
     <div class="plate-cell"><b>${esc(fmtNum(Number(p), 2))} кг</b><span class="muted tiny">пар: </span>
@@ -944,8 +1103,9 @@ export function renderProfile(ctx) {
   const sw = (key, label, hint) => `<div class="set-line"><div class="lbl">${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ''}</div><label class="switch"><input type="checkbox" data-change="set-bool" data-key="${key}"${s[key] ? ' checked' : ''} aria-label="${esc(label)}"><span></span></label></div>`;
   const restLine = (key, label) => `<div class="set-line"><div class="lbl">${esc(label)}</div><div class="mini-stepper"><button type="button" data-action="set-step" data-key="${key}" data-delta="-15" aria-label="Менше">−</button><span class="small">${s[key]}с</span><button type="button" data-action="set-step" data-key="${key}" data-delta="15" aria-label="Більше">+</button></div></div>`;
   return `
-    <div class="screen-head"><div><h1>Заміри</h1><p class="screen-date">Тіло, профіль і налаштування</p></div></div>
-    ${renderMeasurements(ctx)}
+    <div class="screen-head"><div><h1>Заміри</h1><p class="screen-date">Тіло, сон, добавки й налаштування</p></div></div>
+    <div class="subtabs">${seg([['body', 'Тіло'], ['sleep', 'Сон'], ['supps', 'Добавки']], ctx.profileSub, 'profile-sub')}</div>
+    ${ctx.profileSub === 'sleep' ? renderSleep(ctx) : ctx.profileSub === 'supps' ? renderSupplements(ctx) : renderMeasurements(ctx)}
     <h3 class="fold-title" id="settings">Налаштування</h3>
     <div class="card">
       <h2>Вигляд та одиниці</h2>
@@ -992,6 +1152,8 @@ export function renderProfile(ctx) {
         </div>` : '<p class="muted small">Сервер FitTrack недоступний — це нормально для GitHub Pages. Синхронізація з’являється, коли застосунок відкрито через <b>npm start</b>.</p>')}
     ${fold(ctx, 'data', 'Дані та версія', `FitTrack ${APP_VERSION}`, `
       <div class="set-line"><div class="lbl">Тренувань</div><b>${ctx.workouts.length}</b></div>
+      <div class="set-line"><div class="lbl">Ночей сну</div><b>${ctx.sleep.length}</b></div>
+      <div class="set-line"><div class="lbl">Добавок</div><b>${ctx.supplements.length}</b></div>
       <div class="set-line"><div class="lbl">Власних вправ</div><b>${ctx.allExercises.filter((e) => e.custom).length}</b></div>
       <div class="set-line"><div class="lbl">Вправ у базі</div><b>${ctx.allExercises.length}</b></div>
       <div class="set-line"><div class="lbl">Версія</div><span class="muted">FitTrack ${APP_VERSION}</span></div>`)}
@@ -1139,7 +1301,7 @@ export function modalImport(info) {
   const { stats, counts, exportedAt, source } = info;
   const body = `
     <p class="small">Джерело: <b>${esc(source)}</b>${exportedAt ? ` · створено ${esc(new Date(exportedAt).toLocaleString('uk-UA'))}` : ''}</p>
-    <p class="small muted">У копії: ${counts.workouts} тренувань, ${counts.measurements} замірів, ${counts.customExercises} власних вправ, ${counts.programs} програм.</p>
+    <p class="small muted">У копії: ${counts.workouts} тренувань, ${counts.measurements} замірів, ${counts.customExercises} власних вправ, ${counts.programs} програм, ${counts.sleep || 0} ночей сну, ${counts.supplements || 0} добавок.</p>
     <h3>Якщо обрати розумне злиття</h3>
     <div class="merge-stats">
       <div><b>${stats.added}</b><span class="muted small">нових</span></div>

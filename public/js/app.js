@@ -4,7 +4,7 @@
 
 import * as calc from './calc.js';
 import { EXERCISES, PROGRAM_TEMPLATES, MUSCLES } from './data.js';
-import { uid, nowISO, countLive, sanitizeYoutubeUrl, isValidYoutubeInput } from './schema.js';
+import { uid, nowISO, countLive, sanitizeYoutubeUrl, isValidYoutubeInput, cleanTime, supplementLogId } from './schema.js';
 import * as storage from './storage.js';
 import * as ui from './ui.js';
 import { phaseFrame, exerciseLoad } from './svg-anatomy.js';
@@ -39,9 +39,15 @@ const state = {
   analytics: 'overview', // 'overview' (progress) or 'calendar'
   dayEdit: null, // { date, choice, scope } while the day-plan sheet is open
   settings: null,
-  raw: { workouts: [], measurements: [], customExercises: [], programs: [], favorites: [], notes: [] },
+  raw: { workouts: [], measurements: [], customExercises: [], programs: [], favorites: [], notes: [], supplements: [], supplementLogs: [], sleep: [] },
   workouts: [],
   measurements: [],
+  supplements: [],
+  supplementLogs: [],
+  sleep: [],
+  profileSub: 'body', // 'body' | 'sleep' | 'supps' on the «Заміри» tab
+  sleepForm: null, // { date, bedtime, wakeTime, quality, notes }
+  suppForm: null, // supplement being added / edited in the bottom sheet
   customPrograms: [],
   favorites: new Set(),
   notes: new Map(),
@@ -91,6 +97,9 @@ async function refreshData() {
   const live = (arr) => arr.filter((r) => !r.deletedAt);
   state.workouts = live(state.raw.workouts).sort((a, b) => (calc.workoutSortKey(a) < calc.workoutSortKey(b) ? 1 : -1));
   state.measurements = live(state.raw.measurements).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  state.supplements = live(state.raw.supplements || []).sort((a, b) => (a.times[0] < b.times[0] ? -1 : a.times[0] > b.times[0] ? 1 : a.name.localeCompare(b.name, 'uk')));
+  state.supplementLogs = live(state.raw.supplementLogs || []);
+  state.sleep = live(state.raw.sleep || []).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   state.customPrograms = live(state.raw.programs).sort((a, b) => a.name.localeCompare(b.name, 'uk'));
   state.favorites = new Set(live(state.raw.favorites).map((f) => f.exerciseId));
   state.notes = new Map(live(state.raw.notes || []).filter((n) => n.text).map((n) => [n.exerciseId, n.text]));
@@ -110,6 +119,12 @@ function ctx() {
     allExercises: state.allExercises,
     workouts: state.workouts,
     measurements: state.measurements,
+    supplements: state.supplements,
+    supplementLogs: state.supplementLogs,
+    sleep: state.sleep,
+    profileSub: state.profileSub,
+    sleepForm: state.sleepForm || sleepFormFor(todayKey()),
+    suppForm: state.suppForm,
     programs: allPrograms(),
     favorites: state.favorites,
     notes: state.notes,
@@ -1232,6 +1247,83 @@ async function saveMeasurement() {
   }
 }
 
+// ============================================ sleep & supplements (2.0.0)
+
+/** Form values for a night: the saved record of that date, else the last used times. */
+function sleepFormFor(date) {
+  const rec = state.sleep.find((n) => n.date === date);
+  if (rec) return { date, bedtime: rec.bedtime, wakeTime: rec.wakeTime, quality: rec.quality, notes: rec.notes };
+  const last = state.sleep[0];
+  return { date, bedtime: last ? last.bedtime : '23:00', wakeTime: last ? last.wakeTime : '07:00', quality: null, notes: '' };
+}
+
+function sleepForm() {
+  if (!state.sleepForm) state.sleepForm = sleepFormFor(todayKey());
+  return state.sleepForm;
+}
+
+async function saveSleep() {
+  const f = sleepForm();
+  if (!cleanTime(f.bedtime) || !cleanTime(f.wakeTime)) { toast('Вкажіть час, коли лягли і коли прокинулися'); return; }
+  if (f.date > todayKey()) { toast('Дата не може бути в майбутньому'); return; }
+  try {
+    const rec = await storage.saveRecord('sleep', { id: f.date, date: f.date, bedtime: f.bedtime, wakeTime: f.wakeTime, quality: f.quality, notes: f.notes, deletedAt: null });
+    await refreshData();
+    state.sleepForm = sleepFormFor(f.date);
+    render();
+    toast(`Сон збережено: ${calc.fmtDuration(rec.minutes)}`);
+  } catch (err) {
+    toast(err.message, 4000);
+  }
+}
+
+async function toggleSupplement(supplementId, slot) {
+  const date = todayKey();
+  const id = supplementLogId(date, supplementId, slot);
+  const taken = state.supplementLogs.some((l) => l.id === id);
+  try {
+    if (taken) await storage.softDelete('supplementLogs', id);
+    else await storage.saveRecord('supplementLogs', { id, date, supplementId, slot, takenAt: nowISO(), deletedAt: null });
+    if (!taken && state.settings.vibration && navigator.vibrate) navigator.vibrate(15);
+    await refreshData();
+    render();
+  } catch (err) {
+    toast(err.message, 4000);
+  }
+}
+
+function openSupplementForm(id) {
+  const s = id ? state.supplements.find((x) => x.id === id) : null;
+  state.suppForm = s
+    ? { id: s.id, name: s.name, dose: s.dose, times: [...s.times], days: [...s.days], notes: s.notes, active: s.active !== false, since: s.since }
+    : { id: null, name: '', dose: '', times: ['09:00'], days: [0, 1, 2, 3, 4, 5, 6], notes: '', active: true, since: todayKey() };
+  openModal(ui.modalSupplement(ctx()), 'supp');
+}
+
+function rerenderSupplementForm() {
+  if (state.modal === 'supp' && state.suppForm) openModal(ui.modalSupplement(ctx()), 'supp');
+}
+
+async function saveSupplement() {
+  const f = state.suppForm;
+  if (!f) return;
+  if (!f.name.trim()) { toast('Вкажіть назву добавки'); return; }
+  const times = f.times.map(cleanTime).filter(Boolean);
+  if (!times.length) { toast('Вкажіть хоча б один час прийому'); return; }
+  if (!f.days.length) { toast('Оберіть хоча б один день'); return; }
+  try {
+    await storage.saveRecord('supplements', { id: f.id || uid(), name: f.name, dose: f.dose, times, days: f.days, notes: f.notes, active: f.active, since: f.since || null, deletedAt: null });
+    const isNew = !f.id;
+    state.suppForm = null;
+    closeModal();
+    await refreshData();
+    render();
+    toast(isNew ? 'Добавку додано' : 'Зміни збережено');
+  } catch (err) {
+    toast(err.message, 4000);
+  }
+}
+
 // ====================================================== event handling
 
 async function onClick(e) {
@@ -1531,6 +1623,39 @@ async function onClick(e) {
       break;
     case 'chart-point': state.progress.point = Number(d.idx); renderView('progress'); break;
     case 'meas-save': await saveMeasurement(); break;
+    case 'profile-sub': state.profileSub = d.value; renderView('profile'); break;
+    case 'profile-open':
+      state.profileSub = d.sub || 'body';
+      switchTab('profile');
+      break;
+    case 'sleep-q': { const f = sleepForm(); const q = Number(d.value); f.quality = f.quality === q ? null : q; renderView('profile'); break; }
+    case 'sleep-save': await saveSleep(); break;
+    case 'sleep-del':
+      confirmModal({ title: 'Видалити запис сну', text: `Видалити сон за ${ui.fmtDateLong(d.id)}?`, confirmLabel: 'Видалити', danger: true }, async () => {
+        await storage.softDelete('sleep', d.id);
+        await refreshData();
+        state.sleepForm = sleepFormFor(sleepForm().date);
+        renderView('profile');
+      });
+      break;
+    case 'supp-toggle': await toggleSupplement(d.id, Number(d.slot) || 0); break;
+    case 'supp-new': openSupplementForm(null); break;
+    case 'supp-edit': openSupplementForm(d.id); break;
+    case 'supp-del': {
+      const s = state.supplements.find((x) => x.id === d.id);
+      if (!s) break;
+      confirmModal({ title: 'Видалити добавку', text: `Видалити «${s.name}» зі списку? Історія прийомів залишиться в резервних копіях.`, confirmLabel: 'Видалити', danger: true }, async () => {
+        await storage.softDelete('supplements', d.id);
+        await refreshData();
+        render();
+      });
+      break;
+    }
+    case 'supp-time-add': if (state.suppForm && state.suppForm.times.length < 4) { const last = state.suppForm.times[state.suppForm.times.length - 1] || '09:00'; const h = (Number(last.slice(0, 2)) + 4) % 24; state.suppForm.times.push(`${String(h).padStart(2, '0')}:00`); rerenderSupplementForm(); } break;
+    case 'supp-time-del': if (state.suppForm && state.suppForm.times.length > 1) { state.suppForm.times.splice(Number(d.idx), 1); rerenderSupplementForm(); } break;
+    case 'supp-day': if (state.suppForm) { const v = Number(d.value); const days = state.suppForm.days; state.suppForm.days = days.includes(v) ? days.filter((x) => x !== v) : days.concat(v).sort(); rerenderSupplementForm(); } break;
+    case 'supp-days': if (state.suppForm) { state.suppForm.days = d.value === 'work' ? [1, 2, 3, 4, 5] : [0, 1, 2, 3, 4, 5, 6]; rerenderSupplementForm(); } break;
+    case 'supp-save': await saveSupplement(); break;
     case 'meas-del':
       await storage.softDelete('measurements', d.id);
       await refreshData();
@@ -1580,6 +1705,15 @@ function onInput(e) {
   if (!key) return;
   if (key.startsWith('b-') && state.builder) queueMicrotask(() => storage.saveBuilderDraft(state.builder));
   switch (key) {
+    case 'sleep-field': {
+      const f = sleepForm();
+      f[el.dataset.key] = el.value;
+      const dur = qs(`#${VIEW_IDS.profile} [data-role="sleep-dur"]`);
+      if (dur && cleanTime(f.bedtime) && cleanTime(f.wakeTime)) dur.textContent = calc.fmtDuration(calc.sleepMinutes(f.bedtime, f.wakeTime));
+      break;
+    }
+    case 'supp-field': if (state.suppForm) state.suppForm[el.dataset.key] = el.value; break;
+    case 'supp-time': if (state.suppForm) state.suppForm.times[Number(el.dataset.idx)] = el.value; break;
     case 'weight': case 'reps': {
       const { we, set } = currentEditing();
       if (!set) return;
@@ -1699,6 +1833,8 @@ function onChange(e) {
     case 'cx-group': state.cx.group = el.value; break;
     case 'theme-dark': saveSettings({ theme: el.checked ? 'dark' : 'light', themeChosen: true }); break;
     case 'cx-bool': state.cx[el.dataset.key] = el.checked; break;
+    case 'sleep-date': if (el.value && el.value <= todayKey()) { state.sleepForm = sleepFormFor(el.value); renderView('profile'); } break;
+    case 'supp-active': if (state.suppForm) state.suppForm.active = el.checked; break;
     default: break;
   }
 }

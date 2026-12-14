@@ -7,7 +7,8 @@ import { MUSCLE_IDS, EQUIPMENT_IDS, GROUP_IDS } from './data.js';
 
 export const APP_ID = 'FitTrack';
 export const SCHEMA_VERSION = 1;
-export const STORES = ['workouts', 'measurements', 'customExercises', 'programs', 'favorites', 'notes'];
+// v2.0.0: supplements (what to take and when), supplementLogs (what was taken) and sleep (one night per date).
+export const STORES = ['workouts', 'measurements', 'customExercises', 'programs', 'favorites', 'notes', 'supplements', 'supplementLogs', 'sleep'];
 export const STORE_KEYS = {
   workouts: 'id',
   measurements: 'id',
@@ -15,6 +16,9 @@ export const STORE_KEYS = {
   programs: 'id',
   favorites: 'exerciseId',
   notes: 'exerciseId',
+  supplements: 'id',
+  supplementLogs: 'id',
+  sleep: 'id',
 };
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -299,6 +303,95 @@ export function cleanNote(n) {
   };
 }
 
+// ------------------------------------------------- supplements & sleep (v2.0.0)
+
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+export const MAX_SUPPLEMENT_TIMES = 4;
+
+/** 'HH:MM' (24 h) or null. */
+export function cleanTime(v) {
+  return typeof v === 'string' && TIME_RE.test(v.trim()) ? v.trim() : null;
+}
+
+/**
+ * A supplement in the daily plan.
+ * { id, name, dose, times: ['08:00', …] (1–4, sorted), days: [0–6] (0 = Sunday), notes, active,
+ *   since: 'YYYY-MM-DD' | null (first day it is planned, so adherence ignores earlier days), updatedAt, deletedAt }
+ */
+export function cleanSupplement(x) {
+  if (!isPlainObject(x) || !idOk(x.id)) return null;
+  const name = str(x.name, 60);
+  if (!name) return null;
+  const times = Array.isArray(x.times)
+    ? [...new Set(x.times.map(cleanTime).filter(Boolean))].sort().slice(0, MAX_SUPPLEMENT_TIMES)
+    : [];
+  const days = Array.isArray(x.days)
+    ? [...new Set(x.days.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))].sort()
+    : [0, 1, 2, 3, 4, 5, 6];
+  return {
+    id: x.id,
+    name,
+    dose: str(x.dose, 40),
+    times: times.length ? times : ['09:00'],
+    days: days.length ? days : [0, 1, 2, 3, 4, 5, 6],
+    notes: str(x.notes, 200),
+    active: x.active !== false,
+    since: isDateKey(x.since) ? x.since : null,
+    updatedAt: iso(x.updatedAt, new Date(0).toISOString()),
+    deletedAt: optISO(x.deletedAt),
+  };
+}
+
+/** Log id of one intake: date + supplement + time slot (so ticking twice never duplicates). */
+export function supplementLogId(date, supplementId, slot) {
+  return `${date}_${supplementId}_${slot}`;
+}
+
+/** One intake: { id, date, supplementId, slot (index in times), takenAt, updatedAt, deletedAt }. Untick = tombstone. */
+export function cleanSupplementLog(l) {
+  if (!isPlainObject(l) || !isDateKey(l.date) || !idOk(l.supplementId)) return null;
+  const slot = Number.isInteger(l.slot) && l.slot >= 0 && l.slot < MAX_SUPPLEMENT_TIMES ? l.slot : 0;
+  const id = supplementLogId(l.date, l.supplementId, slot);
+  if (!idOk(id) || (l.id !== undefined && l.id !== id)) return null;
+  return {
+    id,
+    date: l.date,
+    supplementId: l.supplementId,
+    slot,
+    takenAt: iso(l.takenAt, `${l.date}T12:00:00.000Z`),
+    updatedAt: iso(l.updatedAt, new Date(0).toISOString()),
+    deletedAt: optISO(l.deletedAt),
+  };
+}
+
+/**
+ * One night of sleep, keyed by the date of waking up (id = date, so a night is never duplicated).
+ * { id, date, bedtime 'HH:MM', wakeTime 'HH:MM', minutes, quality 1–5 | null, notes, updatedAt, deletedAt }
+ */
+export function cleanSleep(n) {
+  if (!isPlainObject(n) || !isDateKey(n.date)) return null;
+  if (n.id !== undefined && n.id !== n.date) return null;
+  const bedtime = cleanTime(n.bedtime);
+  const wakeTime = cleanTime(n.wakeTime);
+  if (!bedtime || !wakeTime) return null;
+  const [bh, bm] = bedtime.split(':').map(Number);
+  const [wh, wm] = wakeTime.split(':').map(Number);
+  let minutes = (wh * 60 + wm) - (bh * 60 + bm);
+  if (minutes <= 0) minutes += 24 * 60; // fell asleep before midnight
+  const q = Number(n.quality);
+  return {
+    id: n.date,
+    date: n.date,
+    bedtime,
+    wakeTime,
+    minutes,
+    quality: Number.isInteger(q) && q >= 1 && q <= 5 ? q : null,
+    notes: str(n.notes, 200),
+    updatedAt: iso(n.updatedAt, new Date(0).toISOString()),
+    deletedAt: optISO(n.deletedAt),
+  };
+}
+
 const CLEANERS = {
   workouts: cleanWorkout,
   measurements: cleanMeasurement,
@@ -306,6 +399,9 @@ const CLEANERS = {
   programs: cleanProgram,
   favorites: cleanFavorite,
   notes: cleanNote,
+  supplements: cleanSupplement,
+  supplementLogs: cleanSupplementLog,
+  sleep: cleanSleep,
 };
 
 export function sanitizeSettings(s) {
