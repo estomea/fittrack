@@ -1144,10 +1144,32 @@ function botSnapshot() {
   });
 }
 
+/**
+ * «✅ Прийняв» pressed in Telegram → a normal intake in supplementLogs. The newest action wins:
+ * an intake unticked in the app after the Telegram tap stays unticked.
+ */
+async function applyBotMarks(marks) {
+  let added = 0;
+  for (const m of marks) {
+    if (!state.raw.supplements.some((s) => s.id === m.supplementId && !s.deletedAt)) continue;
+    const id = supplementLogId(m.date, m.supplementId, m.slot);
+    const existing = state.raw.supplementLogs.find((l) => l.id === id);
+    if (existing && !existing.deletedAt) continue;
+    if (existing && Date.parse(existing.updatedAt) >= Date.parse(m.takenAt)) continue;
+    await storage.saveRecord('supplementLogs', { id, date: m.date, supplementId: m.supplementId, slot: m.slot, takenAt: m.takenAt, deletedAt: null });
+    added += 1;
+  }
+  if (!added) return;
+  await refreshData();
+  render();
+  toast(`💊 Відмічено з Telegram: ${added}`);
+}
+
 function initBot() {
   state.bot = createBotClient({
     store: storage,
     getSnapshot: botSnapshot,
+    onMarks: applyBotMarks,
     onChange: (event) => {
       if (event === 'linked') toast('Telegram підключено ✅', 3500);
       if (state.tab === 'profile' && !state.modal && !isEditingField()) renderView('profile');

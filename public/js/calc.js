@@ -867,11 +867,12 @@ export function buildBotSnapshot({ settings, workouts, program, getEx, supplemen
     },
     prs,
     supplements: {
-      today: supp.items.map((i) => ({ name: i.name, dose: i.dose, time: i.time, taken: i.taken })),
+      // id + slot let the bot's «✅ Прийняв» button point at exactly this intake (2.1.0).
+      today: supp.items.map((i) => ({ id: i.id, slot: i.slot, name: i.name, dose: i.dose, time: i.time, taken: i.taken })),
       taken: supp.taken,
       total: supp.total,
       plan: (supplements || []).filter((s) => !s.deletedAt && s.active !== false).slice(0, 50)
-        .map((s) => ({ name: s.name, dose: s.dose, times: s.times, days: s.days, since: s.since || null })),
+        .map((s) => ({ id: s.id, name: s.name, dose: s.dose, times: s.times, days: s.days, since: s.since || null })),
     },
     sleep: {
       last7: sl.series,

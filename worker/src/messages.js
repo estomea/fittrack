@@ -67,18 +67,29 @@ export function planFor(snap, date) {
   return snap.plan.upcoming.find((d) => d.date === date) || snap.plan.week.find((d) => d.date === date) || null;
 }
 
-/** Supplement checklist for a date: exact (with ticks) for the snapshot's day, derived from the plan otherwise. */
-export function supplementsFor(snap, date) {
+/**
+ * Supplement checklist for a date: exact (with ticks) for the snapshot's day, derived from the plan otherwise.
+ * `marks` — «✅ Прийняв» pressed in Telegram ([{ date, supplementId, slot }]) — count as taken too.
+ */
+export function supplementsFor(snap, date, marks = []) {
   if (!snap) return null;
-  if (snap.today === date) return snap.supplements.today;
-  if (date < snap.today) return null;
-  const dow = dowOfKey(date);
-  const items = [];
-  for (const s of snap.supplements.plan) {
-    if (!s.days.includes(dow) || (s.since && date < s.since)) continue;
-    for (const time of s.times) items.push({ name: s.name, dose: s.dose, time, taken: false });
+  let items;
+  if (snap.today === date) {
+    items = snap.supplements.today.map((i) => ({ ...i }));
+  } else if (date < snap.today) {
+    return null;
+  } else {
+    const dow = dowOfKey(date);
+    items = [];
+    for (const s of snap.supplements.plan) {
+      if (!s.days.includes(dow) || (s.since && date < s.since)) continue;
+      s.times.forEach((time, slot) => items.push({ id: s.id, slot, name: s.name, dose: s.dose, time, taken: false }));
+    }
+    items.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
   }
-  return items.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
+  const marked = new Set((marks || []).filter((m) => m.date === date).map((m) => `${m.supplementId}|${m.slot}`));
+  for (const i of items) if (i.id && marked.has(`${i.id}|${i.slot}`)) i.taken = true;
+  return items;
 }
 
 /** true / false when known, null when the snapshot cannot tell. */
@@ -150,7 +161,7 @@ export function statusText(name, reactivated) {
     : `✅ <b>Бот підключено до FitTrack</b>${name ? ` (${e(name)})` : ''}.\n\nОберіть дію в меню внизу або надішліть /today.`;
 }
 
-export function todayText(snap, date) {
+export function todayText(snap, date, marks = []) {
   if (!snap) return NO_DATA;
   const lines = [`📅 <b>Сьогодні, ${e(fmtDateLong(date))}</b>`, ''];
   const plan = planFor(snap, date);
@@ -164,7 +175,7 @@ export function todayText(snap, date) {
   } else {
     lines.push('🛋 Сьогодні день відпочинку. Відновлення — теж частина прогресу.');
   }
-  const supp = supplementsFor(snap, date);
+  const supp = supplementsFor(snap, date, marks);
   if (supp && supp.length) {
     const taken = supp.filter((i) => i.taken).length;
     lines.push('', `💊 <b>Добавки</b> (${taken}/${supp.length})`, suppLines(supp));
@@ -198,16 +209,16 @@ export function statsText(snap, date) {
   return lines.join('\n') + staleNote(snap, date);
 }
 
-export function supplementsText(snap, date) {
+export function supplementsText(snap, date, marks = []) {
   if (!snap) return NO_DATA;
-  const items = supplementsFor(snap, date);
+  const items = supplementsFor(snap, date, marks);
   if (!items || !items.length) {
     return (snap.supplements.plan.length
       ? '💊 На сьогодні добавок за планом немає.'
       : '💊 Список добавок порожній. Додайте їх у FitTrack → «Заміри» → «Добавки».') + staleNote(snap, date);
   }
   const taken = items.filter((i) => i.taken).length;
-  const head = taken === items.length ? '🎯 Усе прийнято — так тримати!' : `Залишилось: <b>${items.length - taken}</b>`;
+  const head = taken === items.length ? '🎯 Усе прийнято — так тримати!' : `Залишилось: <b>${items.length - taken}</b>. Відмітьте кнопкою нижче або у FitTrack.`;
   return [`💊 <b>Добавки на сьогодні</b> (${taken}/${items.length})`, '', suppLines(items), '', head].join('\n') + staleNote(snap, date);
 }
 
@@ -242,6 +253,8 @@ export function settingsText(notify, tz) {
   return lines.join('\n');
 }
 
+export const RELINK_ASK = '⚠️ <b>Цей Telegram уже підключено до іншого FitTrack.</b>\n\nПерепідключити чат до нового пристрою? Натискайте «Так», лише якщо посилання створили ви самі у своєму FitTrack. Якщо посилання вам хтось надіслав — натисніть «Ні».';
+export const RELINK_CANCELLED = '👍 Нічого не змінено: чат залишається підключеним до попереднього FitTrack.';
 export const DISCONNECT_ASK = '🔌 <b>Відключити бота від FitTrack?</b>\n\nНагадування більше не надходитимуть. Ваші тренування у застосунку залишаться.';
 export const DISCONNECT_DONE = '👋 Бота відключено. Нагадування більше не надходитимуть.\n\nЩоб підключити знову — натисніть «Підключити Telegram» у FitTrack.';
 export const DISCONNECT_CANCELLED = '👍 Гаразд, бот залишається підключеним.';
@@ -251,7 +264,7 @@ export const UNKNOWN_TEXT = '🤔 Не зрозумів. Оберіть дію �
 // -------------------------------------------------------------- reminders
 
 /** Text of a reminder, or null when there is nothing to remind about for that local date. */
-export function reminderText(type, snap, date) {
+export function reminderText(type, snap, date, marks = []) {
   if (!snap) return null;
   if (type === 'workout') {
     const plan = planFor(snap, date);
@@ -262,10 +275,10 @@ export function reminderText(type, snap, date) {
     return lines.join('\n');
   }
   if (type === 'supplements') {
-    const items = supplementsFor(snap, date);
+    const items = supplementsFor(snap, date, marks);
     const open = (items || []).filter((i) => !i.taken);
     if (!open.length) return null;
-    return ['💊 <b>Нагадування про добавки</b>', '', 'Ще не відмічено сьогодні:', suppLines(open), '', 'Відмітьте прийом у FitTrack одним дотиком.'].join('\n');
+    return ['💊 <b>Нагадування про добавки</b>', '', 'Ще не відмічено сьогодні:', suppLines(open), '', 'Прийняли? Натисніть ✅ нижче — відмітка зʼявиться і у FitTrack.'].join('\n');
   }
   if (type === 'sleep') {
     if (sleepLoggedFor(snap, date) !== false) return null; // logged, or the snapshot cannot tell

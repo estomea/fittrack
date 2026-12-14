@@ -3,13 +3,14 @@
 // commands, menu buttons and the inline «disconnect» confirmation.
 
 import { secretEquals } from './crypto.js';
-import { localParts } from './time.js';
+import { localParts, addDaysKey } from './time.js';
 import { notifyFromJSON, snapshotFromJSON, safeParse } from './validate.js';
 import { sendMessage, tgCall, menuKeyboard, appButton, MENU } from './telegram.js';
 import {
   userByChat, linkTelegram, reactivate, unlinkStatements, telegramName, userTimeZone,
 } from './accounts.js';
 import * as T from './messages.js';
+import { marksSince, addMarkStatements, parseMarkCallback, supplementButtons } from './marks.js';
 
 const MAX_UPDATE_BYTES = 64 * 1024;
 
@@ -67,6 +68,12 @@ async function onMessage(env, msg) {
   if (cmd && cmd.command === 'start') {
     if (cmd.arg) {
       const res = await linkTelegram(env, cmd.arg, chatId, telegramName(msg.from), now);
+      if (res.needsConfirm) {
+        await sendMessage(env, chatId, T.RELINK_ASK, {
+          reply_markup: { inline_keyboard: [[{ text: '✅ Так, перепідключити', callback_data: `relink:${cmd.arg}` }, { text: '↩️ Ні', callback_data: 'relink:no' }]] },
+        });
+        return;
+      }
       if (!res.ok) {
         await sendMessage(env, chatId, T.linkInvalidText(res.expired), user ? { reply_markup: menuKeyboard() } : {});
         return;
@@ -92,11 +99,18 @@ async function onMessage(env, msg) {
   const date = localParts(now, tz).date;
   const snap = snapshotFromJSON(user.snapshot_json);
   const reply = (html, extra = {}) => sendMessage(env, chatId, html, { reply_markup: menuKeyboard(), ...extra });
+  const needsMarks = cmd && (cmd.command === 'today' || cmd.command === 'supplements');
+  const marks = needsMarks ? await marksSince(env, user.id, date) : [];
 
   switch (cmd && cmd.command) {
-    case 'today': await reply(T.todayText(snap, date)); break;
+    case 'today': await reply(T.todayText(snap, date, marks)); break;
     case 'stats': await reply(T.statsText(snap, date)); break;
-    case 'supplements': await reply(T.supplementsText(snap, date)); break;
+    case 'supplements': {
+      const buttons = supplementButtons(T.supplementsFor(snap, date, marks), date);
+      // Inline «✅» buttons replace the bottom menu for this one message (Telegram allows one keyboard per message).
+      await reply(T.supplementsText(snap, date, marks), buttons.length ? { reply_markup: { inline_keyboard: buttons } } : {});
+      break;
+    }
     case 'sleep': await reply(T.sleepText(snap, date)); break;
     case 'settings': await reply(T.settingsText(notifyFromJSON(user.settings_json), tz)); break;
     case 'disconnect':
@@ -117,11 +131,48 @@ async function onCallback(env, cq) {
   // Only the chat owner can press the buttons of a private chat; still make sure the presser is that chat.
   if (cq.from && cq.from.id !== chatId) return;
   const data = typeof cq.data === 'string' ? cq.data : '';
-  const edit = (text) => tgCall(env, 'editMessageText', { chat_id: chatId, message_id: msg.message_id, text, parse_mode: 'HTML' });
+  const edit = (text, markup) => tgCall(env, 'editMessageText', {
+    chat_id: chatId, message_id: msg.message_id, text, parse_mode: 'HTML', ...(markup ? { reply_markup: markup } : {}),
+  });
+  const mark = parseMarkCallback(data);
+  if (mark) { await onMarkPressed(env, chatId, mark, edit); return; }
   if (data === 'disc:no') { await edit(T.DISCONNECT_CANCELLED); return; }
+  if (data === 'relink:no') { await edit(T.RELINK_CANCELLED); return; }
+  if (data.startsWith('relink:')) {
+    const res = await linkTelegram(env, data.slice(7), chatId, telegramName(cq.from), Date.now(), { confirmed: true });
+    if (!res.ok) { await edit(T.linkInvalidText(res.expired)); return; }
+    await edit('✅ Чат перепідключено.');
+    await sendMessage(env, chatId, T.welcomeText(cq.from && cq.from.first_name), { reply_markup: menuKeyboard() });
+    return;
+  }
   if (data !== 'disc:yes') return;
   const user = await userByChat(env, chatId);
   if (user) await env.DB.batch(unlinkStatements(env.DB, user.id));
   await edit(T.DISCONNECT_DONE);
   await sendMessage(env, chatId, 'Меню прибрано. Гарних тренувань! 💪', { reply_markup: { remove_keyboard: true } });
+}
+
+/** «✅ Прийняв» under a supplement reminder or /supplements. */
+async function onMarkPressed(env, chatId, mark, edit) {
+  const user = await userByChat(env, chatId);
+  if (!user) { await edit(T.notLinkedText()); return; }
+  const today = localParts(Date.now(), userTimeZone(user)).date;
+  // Only today and yesterday (a late tap on last night's reminder) can be marked.
+  if (mark.date !== today && mark.date !== addDaysKey(today, -1)) {
+    await edit('⌛ Це нагадування вже застаріло. Відмітьте прийом у FitTrack.');
+    return;
+  }
+  const snap = snapshotFromJSON(user.snapshot_json);
+  const marks = await marksSince(env, user.id, mark.date);
+  const items = T.supplementsFor(snap, mark.date, marks) || [];
+  // The button must point at an intake that really is in this user's plan for that day.
+  const chosen = mark.all
+    ? items.filter((i) => !i.taken && i.id)
+    : items.filter((i) => !i.taken && i.id === mark.id && i.slot === mark.slot);
+  if (chosen.length) await env.DB.batch(addMarkStatements(env.DB, user.id, mark.date, chosen));
+  const after = await marksSince(env, user.id, mark.date);
+  const updated = T.supplementsFor(snap, mark.date, after) || [];
+  const buttons = supplementButtons(updated, mark.date);
+  const text = T.supplementsText(snap, mark.date, after) + (mark.date === today ? '' : '\n\n<i>Відмітки за вчора.</i>');
+  await edit(text, buttons.length ? { inline_keyboard: buttons } : undefined);
 }

@@ -3,13 +3,14 @@
 // tokens, status, sync and account deletion.
 
 import { randomToken, sha256Hex } from './crypto.js';
-import { isValidTimeZone } from './time.js';
+import { isValidTimeZone, localParts } from './time.js';
 import { sanitizeSnapshot, sanitizeNotify, notifyFromJSON, safeParse, MAX_SYNC_BYTES } from './validate.js';
 import { sendMessage } from './telegram.js';
 import {
   authenticate, scheduleStatements, deleteAccountStatements, nowISO, userTimeZone, LINK_TOKEN_TTL_MS,
 } from './accounts.js';
 import { ACCOUNT_DELETED } from './messages.js';
+import { recentMarks } from './marks.js';
 
 export const API_VERSION = '2.1.0';
 const LOCAL_ORIGIN_RE = /^http:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/;
@@ -100,6 +101,12 @@ export function registrationAllowed(ip, now = Date.now()) {
 
 // ---------------------------------------------------------------- routes
 
+/** status + «✅ Прийняв» marks from Telegram that the PWA should save as intakes. */
+async function statusWithMarks(user, env) {
+  const date = localParts(Date.now(), userTimeZone(user)).date;
+  return { ...statusBody(user, env), supplementMarks: user.telegram_chat_id ? await recentMarks(env, user.id, date) : [] };
+}
+
 function statusBody(user, env) {
   return {
     linked: Boolean(user.telegram_chat_id),
@@ -170,7 +177,7 @@ export async function handleApi(request, env, url) {
     return json(200, { url: `https://t.me/${env.BOT_USERNAME}?start=${token}`, expiresAt: nowISO(expiresAt) }, cors);
   }
 
-  if (path === '/api/status') return json(200, statusBody(user, env), cors);
+  if (path === '/api/status') return json(200, await statusWithMarks(user, env), cors);
 
   if (path === '/api/sync') {
     const body = await readJsonBody(request, MAX_SYNC_BYTES);
@@ -207,7 +214,7 @@ export async function handleApi(request, env, url) {
     }
     if (stmts.length) await env.DB.batch(stmts);
     const updated = { ...user, timezone: tz, settings_json: settingsJSON, last_sync_at: stmts.length ? ts : user.last_sync_at };
-    return json(200, { ok: true, changed: stmts.length > 0, ...statusBody(updated, env) }, cors);
+    return json(200, { ok: true, changed: stmts.length > 0, ...(await statusWithMarks(updated, env)) }, cors);
   }
 
   if (path === '/api/account') {

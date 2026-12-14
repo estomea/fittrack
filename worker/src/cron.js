@@ -4,11 +4,12 @@
 // not grow with the number of users. Limits respected per run on the free plan:
 // ≤ 50 subrequests (Telegram calls) and ≤ 50 D1 queries (a batch counts as one).
 
-import { localParts, nextOccurrence, isValidTimeZone, DEFAULT_TZ } from './time.js';
+import { localParts, nextOccurrence, isValidTimeZone, DEFAULT_TZ, addDaysKey } from './time.js';
 import { notifyFromJSON, snapshotFromJSON } from './validate.js';
 import { sendMessage, appButton } from './telegram.js';
 import { deactivateStatements, nowISO } from './accounts.js';
-import { reminderText } from './messages.js';
+import { reminderText, supplementsFor } from './messages.js';
+import { marksForUsers, supplementButtons, MARKS_KEEP_DAYS } from './marks.js';
 
 export const LATE_LIMIT_MS = 3 * 3600 * 1000; // a reminder more than 3 h late is skipped, not sent
 const LOG_KEEP_MS = 35 * 24 * 3600 * 1000;
@@ -26,6 +27,13 @@ export function isMaintenanceRun(now) {
   return d.getUTCHours() === 3 && d.getUTCMinutes() < 5;
 }
 
+/** Reminder buttons (e.g. «✅ Прийняв») followed by «Відкрити FitTrack». */
+function withAppButton(env, rows) {
+  const app = appButton(env);
+  const all = [...(rows || []), ...(app ? app.inline_keyboard : [])];
+  return all.length ? { inline_keyboard: all } : undefined;
+}
+
 export async function runCron(env, now = Date.now()) {
   const db = env.DB;
   const stats = { due: 0, sent: 0, skipped: 0, duplicate: 0, retry: 0, deactivated: 0 };
@@ -40,7 +48,9 @@ export async function runCron(env, now = Date.now()) {
     housekeeping.push(
       db.prepare('DELETE FROM user_snapshots WHERE user_id IN (SELECT id FROM users WHERE telegram_chat_id IS NULL AND updated_at < ?)').bind(cutoff),
       db.prepare('DELETE FROM telegram_link_tokens WHERE user_id IN (SELECT id FROM users WHERE telegram_chat_id IS NULL AND updated_at < ?)').bind(cutoff),
+      db.prepare('DELETE FROM supplement_marks WHERE user_id IN (SELECT id FROM users WHERE telegram_chat_id IS NULL AND updated_at < ?)').bind(cutoff),
       db.prepare('DELETE FROM users WHERE telegram_chat_id IS NULL AND updated_at < ?').bind(cutoff),
+      db.prepare('DELETE FROM supplement_marks WHERE date < ?').bind(addDaysKey(new Date(now).toISOString().slice(0, 10), -(MARKS_KEEP_DAYS + 1))),
     );
   }
   await db.batch(housekeeping);
@@ -60,6 +70,10 @@ export async function runCron(env, now = Date.now()) {
   stats.due = due.length;
   if (!due.length) return stats;
 
+  // «✅ Прийняв» pressed in Telegram counts as taken, so no reminder for what is already marked.
+  const suppUsers = due.filter((r) => r.notif_type === 'supplements').map((r) => r.user_id);
+  const marksByUser = suppUsers.length ? await marksForUsers(env, suppUsers, new Date(now - 2 * 86400000).toISOString().slice(0, 10)) : new Map();
+
   const final = [];      // statements of the last batch
   const candidates = []; // reminders to send now
   const snapCache = new Map();
@@ -77,9 +91,12 @@ export async function runCron(env, now = Date.now()) {
     const reschedule = db.prepare('UPDATE reminder_schedule SET due_at = ? WHERE user_id = ? AND notif_type = ?').bind(next, row.user_id, row.notif_type);
     const localDate = localParts(dueAt, tz).date;
     if (!snapCache.has(row.user_id)) snapCache.set(row.user_id, snapshotFromJSON(row.snapshot_json));
-    const text = now - dueAt > LATE_LIMIT_MS ? null : reminderText(row.notif_type, snapCache.get(row.user_id), localDate);
+    const snap = snapCache.get(row.user_id);
+    const marks = marksByUser.get(row.user_id) || [];
+    const text = now - dueAt > LATE_LIMIT_MS ? null : reminderText(row.notif_type, snap, localDate, marks);
     if (!text) { final.push(reschedule); stats.skipped += 1; continue; }
-    candidates.push({ row, localDate, text, reschedule });
+    const buttons = row.notif_type === 'supplements' ? supplementButtons(supplementsFor(snap, localDate, marks), localDate) : [];
+    candidates.push({ row, localDate, text, reschedule, buttons });
   }
 
   // 3. Reserve today's slot in notification_logs BEFORE sending: the unique index
@@ -105,7 +122,7 @@ export async function runCron(env, now = Date.now()) {
     const chunk = reserved.slice(i, i + SEND_CONCURRENCY);
     const outcomes = await Promise.all(chunk.map((c) => (throttled || blockedUsers.has(c.row.user_id)
       ? Promise.resolve({ ok: false, skippedLocally: true })
-      : sendMessage(env, c.row.chat_id, c.text, { reply_markup: appButton(env) }))));
+      : sendMessage(env, c.row.chat_id, c.text, { reply_markup: withAppButton(env, c.buttons) }))));
     chunk.forEach((c, k) => {
       const res = outcomes[k];
       if (res.ok) { final.push(c.reschedule); stats.sent += 1; return; }

@@ -1742,7 +1742,7 @@ describe('Sleep, supplements and bot snapshot (v2.0.0)', async () => {
     assert.equal(snap.plan.upcoming[2].train, true, 'Wednesday is a training day');
     assert.ok(snap.plan.upcoming[2].exercises.length > 0);
     assert.equal(snap.plan.upcoming[1].train, false, 'Tuesday is a rest day');
-    assert.deepEqual(snap.supplements.plan, [{ name: 'Креатин', dose: '5 г', times: ['09:00'], days: [0, 1, 2, 3, 4, 5, 6], since: null }]);
+    assert.deepEqual(snap.supplements.plan, [{ id: 'sp-crea', name: 'Креатин', dose: '5 г', times: ['09:00'], days: [0, 1, 2, 3, 4, 5, 6], since: null }]);
     assert.equal(snap.sleep.lastDate, '2026-12-14');
     assert.equal(snap.plan.today.train, true);
     assert.equal(snap.plan.today.done, true);
@@ -1752,7 +1752,7 @@ describe('Sleep, supplements and bot snapshot (v2.0.0)', async () => {
     assert.equal(snap.workouts.week.workouts, 2);
     assert.ok(snap.workouts.week.tonnageKg > 0);
     assert.equal(snap.prs[0].weightKg, 24);
-    assert.deepEqual({ ...snap.supplements, plan: undefined }, { today: [{ name: 'Креатин', dose: '5 г', time: '09:00', taken: false }], taken: 0, total: 1, plan: undefined });
+    assert.deepEqual({ ...snap.supplements, plan: undefined }, { today: [{ id: 'sp-crea', slot: 0, name: 'Креатин', dose: '5 г', time: '09:00', taken: false }], taken: 0, total: 1, plan: undefined });
     assert.equal(snap.sleep.avgMinutes, 480);
     assert.equal(snap.sleep.loggedToday, true);
     const json = JSON.stringify(snap);

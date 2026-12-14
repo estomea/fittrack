@@ -45,6 +45,11 @@ export function isDateKey(v) {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
 }
 
+const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+export function idOk(v) {
+  return typeof v === 'string' && ID_RE.test(v);
+}
+
 function time(v) {
   return typeof v === 'string' && TIME_RE.test(v) ? v : null;
 }
@@ -103,10 +108,15 @@ export function sanitizeSnapshot(raw) {
       date: isDateKey(r.date) ? r.date : null,
     })).filter((r) => r.exercise),
     supplements: {
-      today: arr(supp.today, 60).filter(isObj).map((i) => ({ name: str(i.name, 60), dose: str(i.dose, 40), time: time(i.time) || '', taken: i.taken === true })).filter((i) => i.name),
+      today: arr(supp.today, 60).filter(isObj).map((i) => ({
+        id: idOk(i.id) ? i.id : null,
+        slot: Number.isInteger(i.slot) && i.slot >= 0 && i.slot < 4 ? i.slot : 0,
+        name: str(i.name, 60), dose: str(i.dose, 40), time: time(i.time) || '', taken: i.taken === true,
+      })).filter((i) => i.name),
       taken: int(supp.taken, 0, 1000),
       total: int(supp.total, 0, 1000),
       plan: arr(supp.plan, 50).filter(isObj).map((s) => ({
+        id: idOk(s.id) ? s.id : null,
         name: str(s.name, 60),
         dose: str(s.dose, 40),
         times: arr(s.times, 4).map(time).filter(Boolean),

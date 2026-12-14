@@ -265,10 +265,25 @@ describe('One-time Telegram link token', () => {
     assert.equal(ctx.env.DB.rows('SELECT * FROM telegram_link_tokens').length, 1, 'token untouched');
   });
 
-  test('a chat linked to an old account moves to the new account', async () => {
+  test('a chat linked to another account moves only after confirmation (no silent hijack)', async () => {
     const old = await linked(ctx.env, 4242);
     const fresh = await register(ctx.env);
-    await webhook(ctx.env, startUpdate(4242, `/start ${await linkToken(ctx.env, fresh)}`));
+    const token = await linkToken(ctx.env, fresh);
+    ctx.sent.length = 0;
+    await webhook(ctx.env, startUpdate(4242, `/start ${token}`));
+    assert.match(ctx.sent[0].body.text, /уже підключено до іншого FitTrack/);
+    assert.equal(ctx.sent[0].body.reply_markup.inline_keyboard[0][0].callback_data, `relink:${token}`);
+    assert.equal((await call(ctx.env, 'GET', '/api/status', { headers: auth(old) })).json.linked, true, 'nothing moved yet');
+    assert.equal((await call(ctx.env, 'GET', '/api/status', { headers: auth(fresh) })).json.linked, false);
+    assert.equal(ctx.env.DB.rows('SELECT * FROM telegram_link_tokens').length, 1, 'token not consumed');
+    // «Ні» keeps everything as it was.
+    await webhook(ctx.env, { update_id: 70, callback_query: { id: 'c0', from: { id: 4242 }, data: 'relink:no', message: { message_id: 3, chat: { id: 4242, type: 'private' } } } });
+    assert.equal((await call(ctx.env, 'GET', '/api/status', { headers: auth(old) })).json.linked, true);
+    // A different person cannot press the button for this chat.
+    await webhook(ctx.env, { update_id: 71, callback_query: { id: 'c1', from: { id: 999 }, data: `relink:${token}`, message: { message_id: 3, chat: { id: 4242, type: 'private' } } } });
+    assert.equal((await call(ctx.env, 'GET', '/api/status', { headers: auth(fresh) })).json.linked, false);
+    // «Так» from the chat owner moves the chat.
+    await webhook(ctx.env, { update_id: 72, callback_query: { id: 'c2', from: { id: 4242, first_name: 'Олена' }, data: `relink:${token}`, message: { message_id: 3, chat: { id: 4242, type: 'private' } } } });
     assert.equal((await call(ctx.env, 'GET', '/api/status', { headers: auth(old) })).json.linked, false);
     assert.equal((await call(ctx.env, 'GET', '/api/status', { headers: auth(fresh) })).json.linked, true);
     assert.equal(ctx.env.DB.rows('SELECT * FROM reminder_schedule WHERE user_id = ?', old.userId).length, 0);
@@ -561,7 +576,8 @@ describe('Bot commands', () => {
       sent.length = 0;
       await webhook(env, startUpdate(8080, cmd));
       assert.match(sent[0].body.text, re, cmd);
-      assert.ok(sent[0].body.reply_markup.keyboard, `${cmd}: menu keyboard`);
+      const rm = sent[0].body.reply_markup;
+      assert.ok(rm.keyboard || rm.inline_keyboard, `${cmd}: menu keyboard (or ✅ buttons for /supplements)`);
     }
   });
 
@@ -580,3 +596,89 @@ describe('Bot commands', () => {
     assert.match(T.todayText(snap, '2026-12-16'), /Дані станом на понеділок, 14 грудня/);
   });
 });
+
+// ======================================================= «✅ Прийняв» from Telegram
+
+describe('Supplement marks from Telegram', () => {
+  const today = () => localParts(Date.now(), 'Europe/Kyiv').date;
+  const twoSupps = () => [
+    schema.cleanSupplement({ id: 'sp-crea', name: 'Креатин', dose: '5 г', times: ['09:00'], days: [0, 1, 2, 3, 4, 5, 6] }),
+    schema.cleanSupplement({ id: 'sp-omega', name: 'Омега-3', dose: '', times: ['09:00', '21:00'], days: [0, 1, 2, 3, 4, 5, 6] }),
+  ];
+  const press = (env, chatId, data, from = chatId) => webhook(env, { update_id: Math.floor(Math.random() * 1e6), callback_query: { id: 'cb', from: { id: from }, data, message: { message_id: 77, chat: { id: chatId, type: 'private' } } } });
+
+  test('/supplements shows ✅ buttons; a tap marks the intake, edits the message and reaches the PWA via /api/status', async () => {
+    const { env, sent } = makeEnv();
+    const acc = await linked(env, 1111);
+    await sync(env, acc, snapshotFor(today(), { supplements: twoSupps() }));
+    sent.length = 0;
+    await webhook(env, startUpdate(1111, '💊 Добавки'));
+    const rows = sent[0].body.reply_markup.inline_keyboard;
+    assert.equal(rows.length, 4, 'three intakes + «усі»');
+    assert.equal(rows[0][0].callback_data, `st:${today()}:0:sp-crea`);
+    assert.equal(rows[3][0].callback_data, `sa:${today()}`);
+
+    sent.length = 0;
+    await press(env, 1111, `st:${today()}:0:sp-crea`);
+    const editMsg = sent.find((m) => m.method === 'editMessageText');
+    assert.match(editMsg.body.text, /\(1\/3\)/);
+    assert.equal(editMsg.body.reply_markup.inline_keyboard.length, 3, 'two left + «усі»');
+    await press(env, 1111, `st:${today()}:0:sp-crea`); // double tap: still one mark
+    assert.equal(env.DB.rows('SELECT * FROM supplement_marks').length, 1);
+
+    const st = await call(env, 'GET', '/api/status', { headers: auth(acc) });
+    assert.deepEqual(st.json.supplementMarks.map((m) => [m.date, m.supplementId, m.slot]), [[today(), 'sp-crea', 0]]);
+
+    await press(env, 1111, `sa:${today()}`);
+    assert.equal(env.DB.rows('SELECT * FROM supplement_marks').length, 3);
+    sent.length = 0;
+    await webhook(env, startUpdate(1111, '/supplements'));
+    assert.match(sent[0].body.text, /Усе прийнято/);
+  });
+
+  test('marks are refused for intakes not in the plan, for other chats and for old dates', async () => {
+    const { env } = makeEnv();
+    const a = await linked(env, 2221);
+    const b = await linked(env, 2222);
+    await sync(env, a, snapshotFor(today(), { supplements: twoSupps() }));
+    await sync(env, b, snapshotFor(today(), { supplements: twoSupps() }));
+    await press(env, 2221, `st:${today()}:3:sp-crea`); // no 4th time slot
+    await press(env, 2221, `st:${today()}:0:sp-unknown`);
+    await press(env, 2221, `st:${today()}:0:sp-crea`, 2222); // someone else pressing in A's chat
+    await press(env, 2221, `st:2020-01-01:0:sp-crea`);
+    assert.equal(env.DB.rows('SELECT * FROM supplement_marks').length, 0);
+    await press(env, 2221, `st:${today()}:0:sp-crea`);
+    assert.deepEqual(env.DB.rows('SELECT user_id FROM supplement_marks').map((r) => r.user_id), [a.userId], 'only A');
+    assert.deepEqual((await call(env, 'GET', '/api/status', { headers: auth(b) })).json.supplementMarks, []);
+  });
+
+  test('the supplement reminder carries ✅ buttons and is skipped once everything is marked', async () => {
+    const { env, sent } = makeEnv();
+    const acc = await linked(env, 3331);
+    const day = '2026-12-14';
+    await sync(env, acc, snapshotFor(day, { supplements: [twoSupps()[0]] }));
+    const due = Date.UTC(2026, 11, 14, 8, 0);
+    env.DB.db.prepare("UPDATE reminder_schedule SET due_at = ? WHERE notif_type = 'supplements'").run(due);
+    sent.length = 0;
+    await runCron(env, due + 60000);
+    const msg = sent.find((m) => m.method === 'sendMessage');
+    assert.equal(msg.body.reply_markup.inline_keyboard[0][0].callback_data, `st:${day}:0:sp-crea`);
+    assert.match(msg.body.reply_markup.inline_keyboard.at(-1)[0].text, /Відкрити FitTrack/);
+
+    env.DB.db.prepare('INSERT INTO supplement_marks (user_id, date, supplement_id, slot, taken_at) VALUES (?, ?, ?, ?, ?)').run(acc.userId, '2026-12-15', 'sp-crea', 0, '2026-12-15T07:00:00.000Z');
+    env.DB.db.prepare("UPDATE reminder_schedule SET due_at = ? WHERE notif_type = 'supplements'").run(Date.UTC(2026, 11, 15, 8, 0));
+    sent.length = 0;
+    const s = await runCron(env, Date.UTC(2026, 11, 15, 8, 1));
+    assert.equal(s.sent, 0, 'already marked in Telegram');
+  });
+
+  test('deleting the account removes its marks', async () => {
+    const { env } = makeEnv();
+    const acc = await linked(env, 4441);
+    await sync(env, acc, snapshotFor(today(), { supplements: twoSupps() }));
+    await press(env, 4441, `sa:${today()}`);
+    await call(env, 'DELETE', '/api/account', { headers: auth(acc) });
+    assert.equal(env.DB.rows('SELECT * FROM supplement_marks').length, 0);
+  });
+});
+

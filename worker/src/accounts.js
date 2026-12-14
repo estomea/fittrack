@@ -68,6 +68,7 @@ export function deleteAccountStatements(db, userId) {
     db.prepare('DELETE FROM notification_logs WHERE user_id = ?').bind(userId),
     db.prepare('DELETE FROM telegram_link_tokens WHERE user_id = ?').bind(userId),
     db.prepare('DELETE FROM user_snapshots WHERE user_id = ?').bind(userId),
+    db.prepare('DELETE FROM supplement_marks WHERE user_id = ?').bind(userId),
     db.prepare('DELETE FROM users WHERE id = ?').bind(userId),
   ];
 }
@@ -86,17 +87,29 @@ export function userByChat(env, chatId) {
  * Returns { ok: true, user } or { ok: false, expired }.
  * The token row is deleted in the same statement that reads it, so it can be used once only.
  */
-export async function linkTelegram(env, token, chatId, name, now = Date.now()) {
+export async function linkTelegram(env, token, chatId, name, now = Date.now(), { confirmed = false } = {}) {
   const db = env.DB;
   if (typeof token !== 'string' || !TOKEN_RE.test(token)) return { ok: false, expired: false };
   const hash = await sha256Hex(token);
+  const chat = String(chatId);
+  if (!confirmed) {
+    // A chat that already belongs to another FitTrack account is never moved silently: someone may have
+    // sent this user a link created on THEIR device. The token stays unused until the user confirms.
+    const pending = await db.prepare('SELECT user_id, expires_at FROM telegram_link_tokens WHERE token_hash = ?').bind(hash).first();
+    if (!pending) return { ok: false, expired: false };
+    if (Number(pending.expires_at) < now) {
+      await db.prepare('DELETE FROM telegram_link_tokens WHERE token_hash = ?').bind(hash).run();
+      return { ok: false, expired: true };
+    }
+    const other = await db.prepare('SELECT id FROM users WHERE telegram_chat_id = ? AND id != ?').bind(chat, pending.user_id).first();
+    if (other) return { ok: false, expired: false, needsConfirm: true };
+  }
   const { results } = await db.prepare('DELETE FROM telegram_link_tokens WHERE token_hash = ? RETURNING user_id, expires_at').bind(hash).all();
   const row = results && results[0];
   if (!row) return { ok: false, expired: false };
   if (Number(row.expires_at) < now) return { ok: false, expired: true };
   const user = await db.prepare('SELECT * FROM users WHERE id = ?').bind(row.user_id).first();
   if (!user) return { ok: false, expired: false };
-  const chat = String(chatId);
   const previous = await db.prepare('SELECT id FROM users WHERE telegram_chat_id = ? AND id != ?').bind(chat, user.id).first();
   const stmts = [];
   // The chat was linked to an older FitTrack account (e.g. a reinstalled app): move it to the new one.

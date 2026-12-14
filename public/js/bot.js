@@ -47,6 +47,17 @@ export function sanitizeNotify(raw) {
   return out;
 }
 
+const MARK_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** «✅ Прийняв» marks from the server, validated: [{ date, supplementId, slot, takenAt }]. */
+export function sanitizeMarks(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, 200).filter((m) => isObj(m) && DATE_RE.test(m.date) && MARK_ID_RE.test(m.supplementId)
+    && Number.isInteger(m.slot) && m.slot >= 0 && m.slot < 4 && typeof m.takenAt === 'string' && !Number.isNaN(Date.parse(m.takenAt)))
+    .map((m) => ({ date: m.date, supplementId: m.supplementId, slot: m.slot, takenAt: new Date(m.takenAt).toISOString() }));
+}
+
 export function detectTimeZone() {
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Kyiv'; } catch { return 'Europe/Kyiv'; }
 }
@@ -77,6 +88,7 @@ function apiErrorText(status, data) {
  * store: { getMeta, setMeta, deleteMeta, queuePut, queueAll, queueDelete } (storage.js in the browser).
  * getSnapshot: () => buildBotSnapshot(...) of the current data.
  * onChange(event): called after every state change ('linked' when Telegram was just connected).
+ * onMarks(marks): «✅ Прийняв» pressed in Telegram — the app saves them as supplement intakes.
  */
 export function createBotClient({
   apiUrl = BOT_API_URL,
@@ -84,6 +96,7 @@ export function createBotClient({
   store,
   getSnapshot,
   onChange = () => {},
+  onMarks = async () => {},
   isOnline = () => !globalThis.navigator || globalThis.navigator.onLine !== false,
   timers = globalThis,
   debounceMs = 4000,
@@ -136,6 +149,12 @@ export function createBotClient({
     return data || {};
   }
 
+  async function handleMarks(data) {
+    const marks = sanitizeMarks(data && data.supplementMarks);
+    if (!marks.length) return;
+    try { await onMarks(marks); } catch { /* a failed save is retried on the next status check */ }
+  }
+
   async function saveStatus() {
     await store.setMeta(META_STATUS, { ...status });
   }
@@ -178,6 +197,7 @@ export function createBotClient({
   async function pushSync() {
     const res = await request('/api/sync', { method: 'POST', body: { snapshot: getSnapshot(), timezone: effectiveTz(), notify: prefs.notify } });
     applyStatus(res);
+    await handleMarks(res);
     status.lastSyncAt = new Date(now()).toISOString();
     await saveStatus();
     return res;
@@ -202,8 +222,10 @@ export function createBotClient({
   async function checkStatus() {
     if (!account || !api) return status;
     try {
-      applyStatus(await request('/api/status'));
+      const data = await request('/api/status');
+      applyStatus(data);
       await saveStatus();
+      await handleMarks(data);
     } catch (e) {
       if (e.status === 401) await resetAccount();
       else throw e;

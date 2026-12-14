@@ -8,7 +8,7 @@ import path from 'node:path';
 import { D1Sqlite } from './helpers/d1-sqlite.js';
 import worker from '../worker/src/index.js';
 import {
-  createBotClient, normalizeApiUrl, sanitizeNotify, DEFAULT_NOTIFY, META_ACCOUNT, META_PREFS, META_STATUS,
+  createBotClient, normalizeApiUrl, sanitizeNotify, sanitizeMarks, DEFAULT_NOTIFY, META_ACCOUNT, META_PREFS, META_STATUS,
 } from '../public/js/bot.js';
 import { DEFAULT_NOTIFY as SERVER_DEFAULT_NOTIFY } from '../worker/src/validate.js';
 import * as calc from '../public/js/calc.js';
@@ -213,6 +213,25 @@ describe('Telegram-bot client (PWA)', () => {
     assert.equal(t.store.meta.has(META_ACCOUNT), false);
     await t.client.connect();
     assert.equal(t.env.DB.rows('SELECT * FROM users').length, 1);
+  });
+
+  test('«✅ Прийняв» marks from Telegram are handed to the app (onMarks), validated', async () => {
+    const got = [];
+    const url = await t.client.connect();
+    await pressStart(t.env, url);
+    const userId = t.store.meta.get(META_ACCOUNT).userId;
+    t.env.DB.db.prepare('INSERT INTO supplement_marks (user_id, date, supplement_id, slot, taken_at) VALUES (?, ?, ?, ?, ?)')
+      .run(userId, new Date().toISOString().slice(0, 10), 'sp-crea', 0, new Date().toISOString());
+    const c2 = createBotClient({
+      apiUrl: API, store: t.store, timers: fakeTimers(), getSnapshot: snapshot, isOnline: () => true,
+      fetchImpl: async (u, i) => worker.fetch(new Request(u, { method: i.method, headers: { ...i.headers, Origin: ORIGIN }, body: i.body }), t.env, {}),
+      onMarks: async (marks) => { got.push(...marks); },
+    });
+    await c2.init();
+    assert.equal(got.length >= 1, true);
+    assert.equal(got[0].supplementId, 'sp-crea');
+    assert.equal(got[0].slot, 0);
+    assert.deepEqual(sanitizeMarks([{ date: 'x', supplementId: 'a', slot: 0, takenAt: 'now' }, { date: '2026-12-14', supplementId: '<b>', slot: 0, takenAt: '2026-12-14T00:00:00Z' }, { date: '2026-12-14', supplementId: 'ok', slot: 9, takenAt: '2026-12-14T00:00:00Z' }]), []);
   });
 
   test('client and server share the same reminder defaults; API URLs are validated', () => {
