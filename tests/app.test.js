@@ -1078,25 +1078,24 @@ describe('Native mobile shell (iOS HIG / Material 3)', () => {
     assert.match(rule('.tabbar'), /grid-template-columns: repeat\(4, 1fr\)/);
     // local fonts with Cyrillic (і, ї, є, ґ = U+0400-045F, U+0490-0491) and system fallbacks
     assert.match(rule(':root'), /--font: 'Onest', -apple-system, BlinkMacSystemFont/);
-    assert.match(rule(':root'), /--f-display: 'Unbounded'/);
-    for (const fam of ['unbounded', 'onest', 'jetbrains-mono']) {
+    assert.match(rule(':root'), /--f-display: 'Onest'/);
+    for (const fam of ['onest']) {
       for (const sub of ['cyrillic', 'latin']) {
         assert.match(css, new RegExp(`url\\(fonts/${fam}-${sub}\\.woff2\\)`));
         assert.ok(fs.existsSync(path.join(PUBLIC, 'fonts', `${fam}-${sub}.woff2`)), `${fam}-${sub}`);
       }
     }
     assert.match(css, /unicode-range: U\+0301, U\+0400-045F, U\+0490-0491/);
-    // dark «Залізо» theme by default …
+    // light «Крейда» theme by default …
+    assert.match(html, /<html lang="uk" data-theme="light">/);
+    assert.match(rule(":root[data-theme='light']"), /--bg: #f4f5f3/);
+    assert.match(rule(":root[data-theme='light']"), /--text: #1b1f1d/);
+    assert.match(rule(":root[data-theme='light']"), /--accent: #2b59d9/);
+    assert.match(rule(":root[data-theme='light']"), /--accent-ink: #ffffff/);
+    // … and the dark «Залізо» theme via the switch
     assert.match(rule(':root'), /--bg: #121314/);
     assert.match(rule(':root'), /--text: #f2efe9/);
     assert.match(rule(':root'), /--accent: #ff6b2c/);
-    assert.match(rule(':root'), /--done: #c6f432/);
-    assert.match(rule(':root'), /--accent-ink: #141414/);
-    assert.match(html, /<html lang="uk" data-theme="dark">/);
-    // … and a light theme via the switch
-    assert.match(rule(":root[data-theme='light']"), /--bg: #f3f0e9/);
-    assert.match(rule(":root[data-theme='light']"), /--text: #141414/);
-    assert.match(rule(":root[data-theme='light']"), /--accent-text: #c2410c/);
     // content never slides under the tab bar
     assert.match(rule('main#views'), /calc\(84px \+ env\(safe-area-inset-bottom\)\)/);
     assert.match(rule('.card'), /border: 0; border-radius: var\(--radius\)/);
@@ -1135,10 +1134,10 @@ describe('Weekly plan, stability and home dashboard', async () => {
   const today = '2026-12-01';
   const settings = (over = {}) => schema.sanitizeSettings({ schedule: [1, 3, 5], activeProgramId: program.id, ...over });
 
-  test('settings: dark theme by default, an explicitly chosen theme is kept; plan maps are validated', () => {
-    assert.equal(schema.sanitizeSettings({}).theme, 'dark');
-    assert.equal(schema.sanitizeSettings({ theme: 'light' }).theme, 'dark', 'implicit theme follows the new dark default');
-    assert.equal(schema.sanitizeSettings({ theme: 'light', themeChosen: true }).theme, 'light', 'a light theme the user picked is kept');
+  test('settings: light theme by default, an explicitly chosen theme is kept; plan maps are validated', () => {
+    assert.equal(schema.sanitizeSettings({}).theme, 'light');
+    assert.equal(schema.sanitizeSettings({ theme: 'dark' }).theme, 'light', 'implicit theme follows the new light default');
+    assert.equal(schema.sanitizeSettings({ theme: 'dark', themeChosen: true }).theme, 'dark', 'a dark theme the user picked is kept');
     assert.equal(schema.sanitizeSettings({ theme: 'dark', themeChosen: true }).theme, 'dark');
     const s = schema.sanitizeSettings({
       dayPlan: { 1: 'tpl-ul-l1', 9: 'x', 3: '<bad id>', __proto__: { 2: 'evil' } },
@@ -1265,8 +1264,8 @@ describe('Weekly plan, stability and home dashboard', async () => {
     assert.match(profile, /<h1>Заміри<\/h1>/);
     assert.match(profile, /Заміри тіла/);
     assert.match(profile, /id="settings"/);
-    assert.match(profile, /data-change="theme-dark" checked/, 'dark theme is on by default');
-    assert.doesNotMatch(ui.renderProfile(ctx({ settings: settings({ theme: 'light', themeChosen: true }) })), /data-change="theme-dark" checked/);
+    assert.doesNotMatch(profile, /data-change="theme-dark" checked/, 'light theme is on by default');
+    assert.match(ui.renderProfile(ctx({ settings: settings({ theme: 'dark', themeChosen: true }) })), /data-change="theme-dark" checked/);
   });
 });
 

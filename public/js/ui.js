@@ -779,7 +779,8 @@ export function renderProgress(ctx) {
   const units = ctx.settings.units;
   const load = muscleLoad(workouts, getEx, today, 7);
   const fills = {};
-  for (const m of Object.keys(MUSCLES)) fills[m] = heatColor(load[m] ? load[m].sets : 0);
+  // Untrained muscles keep the theme's idle colour (CSS --muscle-idle), so the map suits light and dark themes.
+  for (const m of Object.keys(MUSCLES)) if (load[m] && load[m].sets > 0) fills[m] = heatColor(load[m].sets);
   const info = progress.muscle ? (() => {
     const l = load[progress.muscle];
     const exList = l ? Object.entries(l.exercises).sort((a, b) => b[1] - a[1]).map(([id, n]) => `<li>${esc((getEx(id) || { name: id }).name)} — ${fmtNum(n, 1)}</li>`).join('') : '';

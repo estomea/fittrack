@@ -29,7 +29,7 @@ const MAX_RECORDS_PER_STORE = 20000;
 
 export const DEFAULT_SETTINGS = Object.freeze({
   units: 'kg',
-  theme: 'dark',
+  theme: 'light',
   themeChosen: false,
   dumbbellInputMode: 'single',
   dumbbellStepKg: 2.5,
@@ -432,7 +432,7 @@ export function sanitizeSettings(s) {
       .slice(0, 120);
     for (const [k, v] of entries) planOverrides[k] = v;
   }
-  // Dark «Залізо» theme is the default; a light theme is kept only if the user picked it.
+  // Light «Крейда» theme is the default; a dark theme is kept only if the user picked it.
   const themeChosen = src.themeChosen === true;
   return {
     units: enumOf(src.units, ['kg', 'lbs'], DEFAULT_SETTINGS.units),
