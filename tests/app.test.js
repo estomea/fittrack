@@ -555,7 +555,15 @@ describe('Exercise database', () => {
     const names = PROGRAM_TEMPLATES.map((p) => p.name);
     assert.deepEqual(names, ['Фулбоді лише з гантелями', 'Верх/Низ із гантелями', 'Зал: Тренажери та блоки', 'Зал: Важільні тренажери та блоки (3 дні)', 'Класичний PPL', 'Моя програма: Пн / Ср / Пт']);
     const mine = PROGRAM_TEMPLATES.find((p) => p.id === 'tpl-home-mwf');
-    assert.deepEqual(mine.days.map((x) => x.exercises.length), [6, 7, 8]);
+    assert.deepEqual(mine.days.map((x) => x.exercises.length), [7, 8, 6]);
+    // Arm work is pre-linked into supersets: exactly two adjacent exercises per day share a tag.
+    for (const day of mine.days) {
+      const tagged = day.exercises.map((x, i) => (x.ss ? i : -1)).filter((i) => i >= 0);
+      assert.equal(tagged.length, 2, day.id);
+      assert.equal(tagged[1] - tagged[0], 1, day.id);
+      assert.equal(day.exercises[tagged[0]].ss, day.exercises[tagged[1]].ss, day.id);
+      assert.equal(schema.cleanProgram({ ...mine, days: [day] }).days[0].exercises[tagged[0]].ss, day.exercises[tagged[0]].ss);
+    }
     assert.ok(mine.description.length <= 300);
     for (const p of PROGRAM_TEMPLATES) {
       assert.ok(schema.cleanProgram(p), p.id);

@@ -263,7 +263,9 @@ function cleanProgramDay(d) {
         if (!isPlainObject(e) || !idOk(e.exerciseId)) return null;
         const repsMin = Math.round(num(e.repsMin, 1, 100, 8));
         const repsMax = Math.round(num(e.repsMax, repsMin, 100, Math.max(repsMin, 12)));
-        return { exerciseId: e.exerciseId, sets: Math.round(num(e.sets, 1, 20, 3)), repsMin, repsMax };
+        const out = { exerciseId: e.exerciseId, sets: Math.round(num(e.sets, 1, 20, 3)), repsMin, repsMax };
+        if (typeof e.ss === 'string' && /^[\w-]{1,40}$/.test(e.ss)) out.ss = e.ss;
+        return out;
       }).filter(Boolean)
     : [];
   return { id: idOk(d.id) ? d.id : uid(), name: str(d.name, 60, 'День'), exercises };

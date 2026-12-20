@@ -443,11 +443,16 @@ function startProgramDay(programId, dayId) {
   const day = program && program.days.find((d) => d.id === dayId);
   if (!day) return;
   withDraftCheck(() => {
+    const ssSuffix = uid().slice(0, 6);
     const exercises = day.exercises.map((x) => {
       const ex = getEx(x.exerciseId);
-      return ex ? buildExerciseEntry(ex, x.sets, x.repsMax) : null;
+      if (!ex) return null;
+      const entry = buildExerciseEntry(ex, x.sets, x.repsMax);
+      // Program days may pre-link exercises into a superset (same `ss` tag on neighbours).
+      if (x.ss) entry.ss = `${x.ss}-${ssSuffix}`;
+      return entry;
     }).filter(Boolean);
-    beginDraft(makeDraft(`${program.name}: ${day.name}`, exercises, program.id, day.id));
+    beginDraft(makeDraft(`${program.name}: ${day.name}`, calc.normalizeSupersets(exercises), program.id, day.id));
   });
 }
 
