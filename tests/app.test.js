@@ -868,7 +868,7 @@ describe('Gym UX rendering', async () => {
   test('workout shows superset bracket, escaped note, ? quick-view and overflow menu', () => {
     const html = ui.renderWorkout(base);
     clean(html);
-    assert.match(html, /Суперсет · A1/);
+    assert.match(html, /Суперсет A1/);
     assert.match(html, /A2/);
     assert.match(html, /class="ex-note"/);
     assert.equal((html.match(/data-action="tech"/g) || []).length, 3);
@@ -1092,10 +1092,10 @@ describe('Native mobile shell (iOS HIG / Material 3)', () => {
     assert.match(rule(":root[data-theme='light']"), /--text: #1b1f1d/);
     assert.match(rule(":root[data-theme='light']"), /--accent: #2b59d9/);
     assert.match(rule(":root[data-theme='light']"), /--accent-ink: #ffffff/);
-    // … and the dark «Залізо» theme via the switch
-    assert.match(rule(':root'), /--bg: #121314/);
-    assert.match(rule(':root'), /--text: #f2efe9/);
-    assert.match(rule(':root'), /--accent: #ff6b2c/);
+    // … and the dark «Графіт» theme via the switch
+    assert.match(rule(':root'), /--bg: #16191d/);
+    assert.match(rule(':root'), /--text: #e9ebe8/);
+    assert.match(rule(':root'), /--accent: #7d9bff/);
     // content never slides under the tab bar
     assert.match(rule('main#views'), /calc\(84px \+ env\(safe-area-inset-bottom\)\)/);
     assert.match(rule('.card'), /border: 0; border-radius: var\(--radius\)/);
@@ -1211,20 +1211,19 @@ describe('Weekly plan, stability and home dashboard', async () => {
     assert.match(html, /<h1>Тренування<\/h1><p class="screen-date">Вівторок, 1 грудня<\/p>/);
     assert.match(html, /data-tab="profile" data-anchor="settings" aria-label="Налаштування"/);
     assert.match(html, /Мій розклад і стабільність/);
-    assert.match(html, /🔥 0 тиж\./);
+    assert.match(html, /0 тиж\. поспіль/);
     assert.equal((html.match(/data-action="day-plan"/g) || []).length, 7);
     assert.match(html, /class="wd today"/);
     for (const cls of ['done', 'rest', 'planned']) assert.match(html, new RegExp(`wd-dot ${cls}`));
     assert.match(html, /<span class="wd-label">—<\/span>/);
     assert.match(html, /План<\/span>.*Виконано<\/span>.*Відпочинок<\/span>/s);
-    assert.match(html, /Натисніть на день, щоб змінити/);
     assert.match(html, /Серія поспіль без пропусків/);
     assert.match(html, /Стабільність за місяць/);
-    assert.match(html, /Наступне тренування · завтра/);
+    assert.match(html, /Наступне тренування завтра/);
     assert.match(html, /<div class="hero-title">Низ A<\/div>/);
     assert.match(html, /Виконано підходів: 0 з 21/);
     assert.match(html, /data-action="start-day" data-program="tpl-upper-lower-db" data-day="tpl-ul-l1"/);
-    assert.match(html, /class="hero-play"/);
+    assert.doesNotMatch(html, /class="hero-play"/);
   });
 
   test('home screen shows the active workout with progress and «Продовжити»', () => {
@@ -1257,7 +1256,7 @@ describe('Weekly plan, stability and home dashboard', async () => {
     const overview = ui.renderAnalytics(ctx());
     clean(overview);
     assert.match(overview, /<h1>Аналітика<\/h1>/);
-    assert.match(overview, /Карта навантаження/);
+    assert.match(overview, /Навантаження за 7 днів/);
     assert.match(ui.renderAnalytics(ctx({ analytics: 'calendar' })), /cal-day/);
     const profile = ui.renderProfile(ctx());
     clean(profile);
@@ -1805,7 +1804,7 @@ describe('Sleep, supplements and bot snapshot (v2.0.0)', async () => {
     assert.match(outs.supps, /щодня/);
     assert.match(outs.sheet, /data-input="supp-time" data-idx="1" value="21:00"/);
     assert.match(outs.sheet, /data-action="supp-day" data-value="1" aria-pressed="true"/);
-    assert.match(outs.home, /😴 Сон: <b>7 год 50 хв<\/b>/);
+    assert.match(outs.home, /Сон: <b>7 год 50 хв<\/b>/);
     assert.match(outs.home, /💊 1\/1/);
     assert.match(outs.emptyHome, /data-action="profile-open" data-sub="supps"/);
     assert.equal(ui.APP_VERSION, '2.1.0');

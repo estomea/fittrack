@@ -195,7 +195,7 @@ function switchTab(tab) {
 function applyTheme() {
   document.documentElement.dataset.theme = state.settings.theme;
   const meta = qs('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', state.settings.theme === 'dark' ? '#121314' : '#f4f5f3');
+  if (meta) meta.setAttribute('content', state.settings.theme === 'dark' ? '#16191d' : '#f4f5f3');
 }
 
 function updateNetStatus() {

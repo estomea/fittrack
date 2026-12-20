@@ -10,43 +10,43 @@
 @font-face { font-family: 'Onest'; font-style: normal; font-weight: 100 900; font-display: swap; src: url(fonts/onest-latin.woff2) format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 
 :root {
-  /* Темна тема «Залізо» (за замовчуванням): графіт, помаранчевий, лайм */
-  --bg: #121314;
-  --card: #1b1c1e;
-  --card-2: #242528;        /* fills: buttons, chips, segmented controls */
-  --card-3: #303135;        /* controls on top of fills */
-  --row: #242528;           /* set rows inside a card */
-  --field: #1b1c1e;         /* number fields inside rows */
-  --sheet: #1b1c1e;         /* bottom sheets */
-  --sheet-item: #242528;
-  --line: rgba(242, 239, 233, 0.1);
-  --line-strong: rgba(242, 239, 233, 0.2);
-  --text: #f2efe9;
-  --muted: #a29e96;
-  --faint: #67645e;
-  --accent: #ff6b2c;
-  --accent-press: #e85a1d;
-  --accent-soft: rgba(255, 107, 44, 0.15);
-  --accent-text: #ff7a40;   /* помаранчевий як колір тексту */
-  --accent-ink: #141414;    /* текст на помаранчевому */
-  --accent-2: #ffb089;
-  --hero: #ff6b2c;
-  --done: #c6f432;
-  --done-ink: #141414;
-  --done-soft: rgba(198, 244, 50, 0.12);
+  /* Темна тема «Графіт»: холодний сірий і той самий синій акцент, що й у світлій */
+  --bg: #16191d;
+  --card: #1f2328;
+  --card-2: #292e34;        /* fills: buttons, chips, segmented controls */
+  --card-3: #343a41;        /* controls on top of fills */
+  --row: #292e34;           /* set rows inside a card */
+  --field: #1f2328;         /* number fields inside rows */
+  --sheet: #1f2328;         /* bottom sheets */
+  --sheet-item: #292e34;
+  --line: rgba(233, 235, 232, 0.08);
+  --line-strong: rgba(233, 235, 232, 0.16);
+  --text: #e9ebe8;
+  --muted: #949a9f;
+  --faint: #5f656b;
+  --accent: #7d9bff;
+  --accent-press: #6886f0;
+  --accent-soft: rgba(125, 155, 255, 0.13);
+  --accent-text: #9ab1ff;   /* помаранчевий як колір тексту */
+  --accent-ink: #10131a;    /* текст на помаранчевому */
+  --accent-2: #b9c8ff;
+  --hero: #7d9bff;
+  --done: #4cc38a;
+  --done-ink: #10131a;
+  --done-soft: rgba(76, 195, 138, 0.14);
   --danger: #ff5a4e;
   --danger-soft: rgba(255, 90, 78, 0.15);
-  --ok: #c6f432;
+  --ok: #4cc38a;
   --warn: #f5b83d;
   --info: #6fc3ff;
-  --body: #242528;
-  --muscle-idle: #303135;
-  --shadow: 0 -8px 40px rgba(0, 0, 0, 0.55);
-  --chrome: #121314;
-  --inset: #242528;         /* tiles inside a card */
-  --slab: #0a0a0b;          /* таймер, табло, тости — завжди темна плита */
-  --slab-text: #f2efe9;
-  --knurl: rgba(20, 20, 20, 0.16);
+  --body: #292e34;
+  --muscle-idle: #343a41;
+  --shadow: 0 -6px 30px rgba(0, 0, 0, 0.45);
+  --chrome: #16191d;
+  --inset: #292e34;         /* tiles inside a card */
+  --slab: #16191d;          /* таймер, табло, тости — завжди темна плита */
+  --slab-text: #e9ebe8;
+  --knurl: transparent;
   --radius: 14px;
   --gap: 16px;
   --font: 'Onest', -apple-system, BlinkMacSystemFont, 'SF Pro Text', Roboto, 'Segoe UI', Arial, sans-serif;
@@ -850,7 +850,7 @@ h2 { font-family: var(--f-display); font-size: 14px; font-weight: 500; letter-sp
 /* Головна: плита «Наступне тренування» з насічкою грифа */
 .hero-card {
   position: relative; overflow: hidden; isolation: isolate; border-radius: 22px; padding: 20px 18px;
-  background: var(--hero); color: var(--accent-ink); box-shadow: 0 16px 34px -18px rgba(255, 107, 44, 0.8);
+  background: var(--hero); color: var(--accent-ink); box-shadow: 0 16px 34px -18px rgba(43, 89, 217, 0.6);
 }
 .hero-card::before {
   content: ''; position: absolute; inset: 0; z-index: -1;
@@ -873,12 +873,12 @@ h2 { font-family: var(--f-display); font-size: 14px; font-weight: 500; letter-sp
 
 /* Активне тренування: табло */
 .wk-header { background: var(--slab); color: var(--slab-text); border-color: transparent; box-shadow: 0 10px 24px -14px rgba(0, 0, 0, 0.6); }
-.wk-header .muted { color: rgba(242, 239, 233, 0.55); }
-.wk-header .divider { background: rgba(242, 239, 233, 0.12); }
+.wk-header .muted { color: var(--muted); }
+.wk-header .divider { background: var(--line); }
 .wk-header .rt-time { font-family: var(--f-display); font-size: 29px; letter-spacing: -1.5px; }
 .wk-header .ex-title { color: var(--slab-text); }
 .wk-stat b { font-family: var(--f-display); font-size: 16.5px; letter-spacing: -0.6px; }
-.wk-stat span { color: rgba(242, 239, 233, 0.55); font-size: 10.5px; }
+.wk-stat span { color: var(--muted); font-size: 10.5px; }
 .wk-header .accent { color: var(--accent); }
 .ex-card { padding: 14px 12px 12px; }
 
@@ -914,8 +914,8 @@ h2 { font-family: var(--f-display); font-size: 14px; font-weight: 500; letter-sp
 @keyframes zl-sweep { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @keyframes zl-pop { 0% { transform: scale(0.7); } 60% { transform: scale(1.15); } 100% { transform: scale(1); } }
 @keyframes zl-slam { 0% { transform: scale(2.4); opacity: 0; } 55% { transform: scale(0.9); opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
-@keyframes zl-glow { from { box-shadow: inset 4px 0 0 var(--accent), inset 0 0 0 1.5px var(--accent), 0 0 0 0 rgba(255, 107, 44, 0.55); } to { box-shadow: inset 4px 0 0 var(--accent), inset 0 0 0 1.5px var(--accent), 0 0 0 16px rgba(255, 107, 44, 0); } }
-@keyframes zl-ring { from { outline: 3px solid rgba(255, 107, 44, 0.8); outline-offset: 0; } to { outline: 3px solid rgba(255, 107, 44, 0); outline-offset: 14px; } }
+@keyframes zl-glow { from { box-shadow: inset 4px 0 0 var(--accent), inset 0 0 0 1.5px var(--accent), 0 0 0 0 rgba(43, 89, 217, 0.4); } to { box-shadow: inset 4px 0 0 var(--accent), inset 0 0 0 1.5px var(--accent), 0 0 0 16px rgba(43, 89, 217, 0); } }
+@keyframes zl-ring { from { outline: 3px solid rgba(43, 89, 217, 0.6); outline-offset: 0; } to { outline: 3px solid rgba(43, 89, 217, 0); outline-offset: 14px; } }
 
 /* Таймер відпочинку — темна плита з великими цифрами */
 #rest-timer {
@@ -926,8 +926,8 @@ h2 { font-family: var(--f-display); font-size: 14px; font-weight: 500; letter-sp
 #rest-timer .icon-btn { width: 52px; height: 52px; flex-basis: 52px; background: rgba(242, 239, 233, 0.1); color: var(--slab-text); font-family: var(--f-mono); font-size: 14px; }
 #rest-timer .icon-btn[data-action='timer-skip'] { background: var(--accent); color: var(--accent-ink); }
 .rt-time { font-family: var(--f-display); font-size: 29px; letter-spacing: -1.5px; }
-.rt-label { font-family: var(--f-mono); letter-spacing: 0; color: rgba(242, 239, 233, 0.55); }
-.rt-bar { height: 6px; background: rgba(242, 239, 233, 0.12); }
+.rt-label { font-family: var(--f-mono); letter-spacing: 0; color: var(--muted); }
+.rt-bar { height: 6px; background: var(--line); }
 .rt-fill { background: var(--accent); }
 #rest-timer.done .rt-time { color: var(--done); }
 #rest-timer.done .rt-fill { background: var(--done); }
@@ -1036,15 +1036,15 @@ h2 { font-size: 16px; font-weight: 600; letter-spacing: -0.1px; }
 #toast.pr { font-size: 14px; font-weight: 500; letter-spacing: 0; }
 .card { box-shadow: none; }
 .screen-head h1::after, .view-head h1::after { content: none; }
-:root[data-theme='light'] .hero-card { background: var(--card); color: var(--text); border: 1px solid var(--line); }
-:root[data-theme='light'] .hero-kicker, :root[data-theme='light'] .hero-sub { color: var(--muted); opacity: 1; }
-:root[data-theme='light'] .hero-bar { background: var(--card-2); height: 4px; }
-:root[data-theme='light'] .hero-fill { background: var(--accent); }
-:root[data-theme='light'] .hero-progress { color: var(--muted); font-weight: 400; }
-:root[data-theme='light'] .hero-btn { background: var(--accent); color: var(--accent-ink); font-weight: 500; }
-:root[data-theme='light'] .hero-play { background: var(--accent-soft); color: var(--accent); box-shadow: none; border: 0; }
-:root[data-theme='light'] .seg { background: var(--card-2); }
-:root[data-theme='light'] .seg button.active { background: var(--card); color: var(--text); box-shadow: 0 1px 3px rgba(27, 31, 29, 0.12); font-weight: 500; }
-:root[data-theme='light'] .chip.active { background: var(--accent-soft); border-color: transparent; color: var(--accent-text); }
-:root[data-theme='light'] .hl-0 { background: var(--muscle-idle); }
-:root[data-theme='light'] .wk-header { box-shadow: none; }
+.hero-card { background: var(--card); color: var(--text); border: 1px solid var(--line); }
+.hero-kicker, .hero-sub { color: var(--muted); opacity: 1; }
+.hero-bar { background: var(--card-2); height: 4px; }
+.hero-fill { background: var(--accent); }
+.hero-progress { color: var(--muted); font-weight: 400; }
+.hero-btn { background: var(--accent); color: var(--accent-ink); font-weight: 500; }
+.hero-play { background: var(--accent-soft); color: var(--accent); box-shadow: none; border: 0; }
+.seg { background: var(--card-2); }
+.seg button.active { background: var(--card); color: var(--text); box-shadow: 0 1px 3px rgba(27, 31, 29, 0.12); font-weight: 500; }
+.chip.active { background: var(--accent-soft); border-color: transparent; color: var(--accent-text); }
+.hl-0 { background: var(--muscle-idle); }
+.wk-header { box-shadow: none; }

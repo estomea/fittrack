@@ -208,7 +208,7 @@ function renderHome(ctx) {
     const next = nextPlannedDay(workouts, settings, program, today);
     if (next && next.day && program) {
       hero = {
-        kicker: `Наступне тренування · ${relativeDay(next.key, today)}`, title: next.day.name, sub: program.name,
+        kicker: `Наступне тренування ${relativeDay(next.key, today)}`, title: next.day.name, sub: program.name,
         progress: `Виконано підходів: 0 з ${daySets(next.day)}`, label: 'Почати',
         action: `data-action="start-day" data-program="${esc(program.id)}" data-day="${esc(next.day.id)}"`, pct: 0,
       };
@@ -234,11 +234,10 @@ function renderHome(ctx) {
     <section class="card plan-card" aria-label="Мій розклад і стабільність">
       <div class="row-between">
         <h2>Мій розклад і стабільність</h2>
-        <span class="streak-pill" title="Тижнів поспіль без пропусків">🔥 ${streak.streak} тиж.</span>
+        <span class="streak-pill" title="Тижнів поспіль без пропусків">${streak.streak} тиж. поспіль</span>
       </div>
       <div class="week-strip">${days}</div>
       ${STRIP_LEGEND}
-      <p class="muted tiny center">Натисніть на день, щоб змінити</p>
       <div class="mini-stats">
         <div class="mini-stat"><b>${streak.streak} ${plural(streak.streak, 'тиждень', 'тижні', 'тижнів')}</b><span>Серія поспіль без пропусків</span></div>
         <div class="mini-stat"><b>${consistency.pct === null ? '—' : `${consistency.pct}%`}</b><span>${consistency.pct === null ? 'Стабільність за місяць' : `Стабільність за місяць (${consistency.done}/${consistency.planned})`}</span></div>
@@ -252,7 +251,6 @@ function renderHome(ctx) {
       <div class="hero-row">
         <div class="grow"><div class="hero-progress">${esc(hero.progress)}</div>
           <button type="button" class="hero-btn" ${hero.action}>${esc(hero.label)}</button></div>
-        <button type="button" class="hero-play" ${hero.action} aria-label="${esc(hero.label)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg></button>
       </div>
     </section>
     ${renderTodayCard(ctx)}
@@ -433,7 +431,7 @@ function renderExerciseCard(ctx, we, letters) {
   if (info && info.inSuperset) {
     ssClass = ` ss ${info.position === 0 ? 'ss-first' : info.isLast ? 'ss-last' : 'ss-mid'}`;
     const letter = letters.get(we.ss) || 'A';
-    ssLabel = `<div class="ss-label">${info.position === 0 ? '⛓ Суперсет · ' : ''}${letter}${info.position + 1}</div>`;
+    ssLabel = `<div class="ss-label">${info.position === 0 ? 'Суперсет ' : ''}${letter}${info.position + 1}</div>`;
   }
   return `
     <div class="card ex-card${ssClass}">
@@ -679,7 +677,7 @@ export function renderLibrary(ctx) {
     .concat(`<button type="button" class="group-btn${library.group === 'fav' ? ' active' : ''}" data-action="lib-group" data-value="fav"><span class="star">★</span>Обране</button>`)
     .join('');
   return `
-    <div class="screen-head"><div><h1>Вправи</h1><p class="screen-date">${ctx.allExercises.length} вправ · техніка та відео</p></div></div>
+    <div class="screen-head"><div><h1>Вправи</h1><p class="screen-date">${ctx.allExercises.length} вправ з технікою та відео</p></div></div>
     <div class="subtabs">${sub}</div>
     <div class="hscroll" role="tablist" aria-label="Інвентар">${equipTabs}</div>
     <div class="hscroll" aria-label="Групи м’язів">${groups}</div>
@@ -803,14 +801,14 @@ export function renderProgress(ctx) {
 
   return `
     <div class="card">
-      <h2>Карта навантаження · 7 днів</h2>
+      <h2>Навантаження за 7 днів</h2>
       <div class="heat-wrap">
         <figure>${renderBody({ view: 'front', fills, interactive: true, label: 'Мʼязи спереду' })}<figcaption>Спереду</figcaption></figure>
         <figure>${renderBody({ view: 'back', fills, interactive: true, label: 'Мʼязи ззаду' })}<figcaption>Ззаду</figcaption></figure>
       </div>
       <div class="heat-legend"><span><i class="hl-0"></i>0</span><span><i class="hl-1"></i>1–5</span><span><i class="hl-2"></i>6–11</span><span><i class="hl-3"></i>12+</span></div>
       <div data-role="muscle-info">${info}</div>
-      <p class="small cardio-note">❤️ Кардіо за 7 днів: <b>${cardio7.minutes} хв</b>${cardio7.km ? ` · <b>${esc(fmtNum(cardio7.km, 1))} км</b>` : ''} <span class="muted">(на карті — ноги: 1 підхід за кожні 10 хв)</span></p>
+      <p class="small cardio-note">Кардіо за 7 днів: <b>${cardio7.minutes} хв</b>${cardio7.km ? ` · <b>${esc(fmtNum(cardio7.km, 1))} км</b>` : ''} <span class="muted">(на карті — ноги: 1 підхід за кожні 10 хв)</span></p>
     </div>
     ${cardioRows ? `<div class="card flat">
       <div class="list-item"><h2>Кардіо</h2></div>
@@ -1076,7 +1074,7 @@ function renderTodayCard(input) {
   return `<section class="card today-card" aria-label="Сьогодні">
       <div class="row-between"><h2>Сьогодні</h2>${day.total ? `<b class="supp-count">💊 ${day.taken}/${day.total}</b>` : ''}</div>
       ${night
-    ? `<button type="button" class="today-line" data-action="profile-open" data-sub="sleep"><span>😴 Сон: <b>${esc(fmtDuration(night.minutes))}</b>${night.quality ? ` · ${QUALITY_EMOJI[night.quality]}` : ''}</span><span class="accent">${icon('chevR')}</span></button>`
+    ? `<button type="button" class="today-line" data-action="profile-open" data-sub="sleep"><span>Сон: <b>${esc(fmtDuration(night.minutes))}</b>${night.quality ? ` · ${QUALITY_EMOJI[night.quality]}` : ''}</span><span class="accent">${icon('chevR')}</span></button>`
     : '<button type="button" class="today-line" data-action="profile-open" data-sub="sleep"><span>😴 Сон минулої ночі не записано</span><span class="accent">Записати</span></button>'}
       ${day.total ? `<div class="supp-list">${day.items.map((i) => suppCheckItem(i, true)).join('')}</div>` : ''}
     </section>`;
