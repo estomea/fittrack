@@ -1478,8 +1478,8 @@ export const PROGRAM_TEMPLATES = Object.freeze([
     template: true,
     days: [
       { id: 'tpl-home-d1', name: 'День A: акцент груди', exercises: [dw('db-bench-flat', 3, 6, 10), dw('db-row-one', 3, 8, 12), d('db-goblet', 3, 8, 12), d('db-bench-30', 3, 8, 12), d('db-lateral-stand', 3, 12, 15), d('db-curl-supinated', 3, 10, 12, 'ss-a-arms'), d('db-overhead-one', 3, 10, 12, 'ss-a-arms')] },
-      { id: 'tpl-home-d2', name: 'День B: акцент плечі', exercises: [dw('db-press-seated', 3, 6, 10), d('db-rdl', 3, 8, 12), d('bw-pushup-handles', 3, 8, 20), d('db-row-seal', 3, 10, 12), d('db-lateral-stand', 3, 12, 15), d('db-rear-fly', 2, 12, 15), d('db-curl-incline', 3, 10, 12, 'ss-b-arms'), d('db-kickback', 3, 12, 15, 'ss-b-arms')] },
-      { id: 'tpl-home-d3', name: 'День C: акцент спина й руки', exercises: [d('db-bulgarian', 3, 8, 12), dw('db-row-one', 3, 8, 12), d('db-press-squeeze', 3, 8, 12), d('db-pullover-lats', 3, 10, 12), d('db-french-lying', 3, 10, 12, 'ss-c-arms'), d('db-hammer', 3, 10, 12, 'ss-c-arms')] },
+      { id: 'tpl-home-d2', name: 'День B: акцент плечі', exercises: [dw('db-press-seated', 3, 6, 10), dw('db-rdl', 3, 8, 12), d('bw-pushup-handles', 3, 8, 20), d('db-row-seal', 3, 10, 12), d('db-lateral-stand', 3, 12, 15), d('db-rear-fly', 2, 12, 15), d('db-curl-incline', 3, 10, 12, 'ss-b-arms'), d('db-kickback', 3, 12, 15, 'ss-b-arms')] },
+      { id: 'tpl-home-d3', name: 'День C: акцент спина й руки', exercises: [dw('db-bulgarian', 3, 8, 12), dw('db-row-one', 3, 8, 12), d('db-press-squeeze', 3, 8, 12), d('db-pullover-lats', 3, 10, 12), d('db-french-lying', 3, 10, 12, 'ss-c-arms'), d('db-hammer', 3, 10, 12, 'ss-c-arms')] },
     ],
   },
 ]);
