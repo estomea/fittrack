@@ -565,6 +565,11 @@ describe('Exercise database', () => {
       assert.equal(schema.cleanProgram({ ...mine, days: [day] }).days[0].exercises[tagged[0]].ss, day.exercises[tagged[0]].ss);
     }
     assert.ok(mine.description.length <= 300);
+    // Main lifts: one planned warm-up set, then 3 working sets (no 4th working set).
+    const warm = mine.days.flatMap((day) => day.exercises.filter((x) => x.warmup === 1));
+    assert.deepEqual(warm.map((x) => `${x.exerciseId}:${x.sets}`), ['db-bench-flat:3', 'db-row-one:3', 'db-press-seated:3', 'db-row-one:3']);
+    assert.ok(mine.days.every((day) => day.exercises.every((x) => x.sets <= 3)));
+    assert.equal(schema.cleanProgram(mine).days[0].exercises[0].warmup, 1);
     for (const p of PROGRAM_TEMPLATES) {
       assert.ok(schema.cleanProgram(p), p.id);
       for (const day of p.days) for (const x of day.exercises) assert.ok(getEx(x.exerciseId), `${p.id}: ${x.exerciseId}`);

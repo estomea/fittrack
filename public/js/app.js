@@ -438,6 +438,20 @@ function startEmpty(firstEx = null) {
   withDraftCheck(() => beginDraft(makeDraft('Тренування', firstEx ? [buildExerciseEntry(firstEx)] : [])));
 }
 
+/** First warm-up set (~50 % of the working weight) for a program day that plans one; 12 reps with an empty bar/handle when there is no history yet. */
+function plannedWarmupSet(entry, ex) {
+  const mode = state.settings.dumbbellInputMode;
+  const ref = entry.sets.find((s) => s.type !== 'W' && Number(s.weight) > 0);
+  const base = ref ? calc.weightInMode(ref, ex.dumbbellMode === 'pair' ? mode : ref.inputMode) : 0;
+  if (base > 0) {
+    const step = calc.gymStepKg(ex, { dumbbellMode: ex.dumbbellMode, inputMode: mode }, state.settings);
+    const minWeight = ex.equipment === 'barbell' ? state.settings.barbellKg : 0;
+    const first = calc.warmupSets(base, step, minWeight)[0];
+    if (first) return newSet(ex, { type: 'W', weight: first.weight, reps: 12 });
+  }
+  return newSet(ex, { type: 'W', weight: 0, reps: 12 });
+}
+
 function startProgramDay(programId, dayId) {
   const program = allPrograms().find((p) => p.id === programId);
   const day = program && program.days.find((d) => d.id === dayId);
@@ -450,6 +464,7 @@ function startProgramDay(programId, dayId) {
       const entry = buildExerciseEntry(ex, x.sets, x.repsMax);
       // Program days may pre-link exercises into a superset (same `ss` tag on neighbours).
       if (x.ss) entry.ss = `${x.ss}-${ssSuffix}`;
+      if (x.warmup && ex.measure !== 'cardio') entry.sets.unshift(plannedWarmupSet(entry, ex));
       return entry;
     }).filter(Boolean);
     beginDraft(makeDraft(`${program.name}: ${day.name}`, calc.normalizeSupersets(exercises), program.id, day.id));

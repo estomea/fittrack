@@ -265,6 +265,7 @@ function cleanProgramDay(d) {
         const repsMax = Math.round(num(e.repsMax, repsMin, 100, Math.max(repsMin, 12)));
         const out = { exerciseId: e.exerciseId, sets: Math.round(num(e.sets, 1, 20, 3)), repsMin, repsMax };
         if (typeof e.ss === 'string' && /^[\w-]{1,40}$/.test(e.ss)) out.ss = e.ss;
+        if (e.warmup === 1) out.warmup = 1;
         return out;
       }).filter(Boolean)
     : [];
