@@ -1048,3 +1048,14 @@ h2 { font-size: 16px; font-weight: 600; letter-spacing: -0.1px; }
 .chip.active { background: var(--accent-soft); border-color: transparent; color: var(--accent-text); }
 .hl-0 { background: var(--muscle-idle); }
 .wk-header { box-shadow: none; }
+
+/* 2.1.1: рядки налаштувань — нічого не налазить і не переноситься */
+.mini-stepper.wide { grid-template-columns: 36px 56px 36px; }
+.mini-stepper span { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.set-line { padding: 8px 0; }
+.set-line .lbl { min-width: 0; }
+.set-line > .seg { flex: 0 0 auto; }
+.set-line .seg button { min-width: 48px; padding: 0 12px; white-space: nowrap; }
+.set-line.seg-line > .seg { flex: 1 1 auto; }
+:root[data-theme='dark'] .seg button.active { background: var(--card-3); } /* у темній темі вибране світліше за фон */
+@media (max-width: 359px) { .set-line .seg button { min-width: 38px; padding: 0 8px; } }

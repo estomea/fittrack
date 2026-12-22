@@ -1060,10 +1060,22 @@ describe('Minimal workout UI (v1.2)', async () => {
 
   test('profile groups secondary settings into collapsible sections', () => {
     const closed = ui.renderProfile(base);
-    for (const id of ['plates', 'backup', 'sync']) assert.match(closed, new RegExp(`<details class="card fold" data-fold="${id}">`));
+    for (const id of ['plates', 'backup']) assert.match(closed, new RegExp(`<details class="card fold" data-fold="${id}">`));
+    // server sync exists only when the app is opened from its own server (npm start)
+    assert.doesNotMatch(ui.renderProfile({ ...base, serverAvailable: false }), /data-fold="sync"/);
+    assert.match(ui.renderProfile({ ...base, serverAvailable: true }), /data-fold="sync"/);
     assert.match(closed, /<summary>/);
     const open = ui.renderProfile({ ...base, folds: new Set(['backup']) });
     assert.match(open, /data-fold="backup" open>/);
+  });
+
+  test('workout title: day name first, program name separate; renamed or unknown programs keep the full name', () => {
+    const program = PROGRAM_TEMPLATES.find((p) => p.id === 'tpl-home-mwf');
+    const w = { name: `${program.name}: ${program.days[0].name}`, programId: program.id };
+    assert.deepEqual(ui.workoutTitle(w, PROGRAM_TEMPLATES), { title: program.days[0].name, program: program.name });
+    assert.deepEqual(ui.workoutTitle({ ...w, name: 'Стара назва: День A' }, PROGRAM_TEMPLATES), { title: 'Стара назва: День A', program: '' });
+    assert.deepEqual(ui.workoutTitle({ name: 'Тренування', programId: null }, PROGRAM_TEMPLATES), { title: 'Тренування', program: '' });
+    assert.deepEqual(ui.workoutTitle(w, undefined), { title: w.name, program: '' });
   });
 });
 
@@ -1812,7 +1824,7 @@ describe('Sleep, supplements and bot snapshot (v2.0.0)', async () => {
     assert.match(outs.home, /Сон: <b>7 год 50 хв<\/b>/);
     assert.match(outs.home, /💊 1\/1/);
     assert.match(outs.emptyHome, /data-action="profile-open" data-sub="supps"/);
-    assert.equal(ui.APP_VERSION, '2.1.0');
+    assert.equal(ui.APP_VERSION, JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version);
     assert.equal(ui.daysLabel([1, 2, 3, 4, 5]), 'у будні');
     assert.equal(ui.daysLabel([1, 3, 5]), 'Пн, Ср, Пт');
   });

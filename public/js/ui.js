@@ -165,6 +165,19 @@ export function fmtDayTitle(key) {
   return `${capitalize(DOW_LONG[d.getDay()])}, ${d.getDate()} ${MONTHS_GEN[d.getMonth()]}`;
 }
 
+/** «Програма: День A: груди» → day name as the title, program name as the subtitle. */
+export function workoutTitle(w, programs) {
+  const p = w.programId ? (programs || []).find((x) => x.id === w.programId) : null;
+  const prefix = p ? `${p.name}: ` : '';
+  if (p && w.name.startsWith(prefix) && w.name.length > prefix.length) return { title: w.name.slice(prefix.length), program: p.name };
+  return { title: w.name, program: '' };
+}
+
+/** Caption under a day circle: «День A: акцент груди» → «День A». */
+function shortDayName(name) {
+  return String(name).split(':')[0].trim() || name;
+}
+
 function relativeDay(key, today) {
   if (key === today) return 'сьогодні';
   const diff = Math.round((parseDateKey(key) - parseDateKey(today)) / 86400000);
@@ -194,7 +207,7 @@ function renderHome(ctx) {
     return `<button type="button" class="wd${d.isToday ? ' today' : ''}" data-action="day-plan" data-date="${d.key}" aria-label="${esc(fmtDayTitle(d.key))}: ${esc(label)}, ${stateText}">
         <span class="wd-dow">${esc(dow)}</span>
         <span class="wd-dot ${d.status}">${d.status === 'done' ? '✓' : n}</span>
-        <span class="wd-label">${esc(d.plan.train || d.status === 'done' ? label : '—')}</span>
+        <span class="wd-label">${esc(d.plan.train || d.status === 'done' ? shortDayName(label) : '—')}</span>
       </button>`;
   }).join('');
 
@@ -203,7 +216,7 @@ function renderHome(ctx) {
   if (ctx.draft) {
     const total = ctx.draft.exercises.reduce((n, e) => n + e.sets.length, 0);
     const done = ctx.draft.exercises.reduce((n, e) => n + e.sets.filter((x) => x.completed).length, 0);
-    hero = { kicker: 'Йде тренування', title: ctx.draft.name, sub: `${ctx.draft.exercises.length} ${plural(ctx.draft.exercises.length, 'вправа', 'вправи', 'вправ')}`, progress: `Виконано підходів: ${done} з ${total}`, label: 'Продовжити', action: 'data-action="open-active"', pct: total ? done / total : 0 };
+    hero = { kicker: 'Йде тренування', title: workoutTitle(ctx.draft, ctx.programs).title, sub: `${ctx.draft.exercises.length} ${plural(ctx.draft.exercises.length, 'вправа', 'вправи', 'вправ')}`, progress: `Виконано підходів: ${done} з ${total}`, label: 'Продовжити', action: 'data-action="open-active"', pct: total ? done / total : 0 };
   } else {
     const next = nextPlannedDay(workouts, settings, program, today);
     if (next && next.day && program) {
@@ -259,7 +272,7 @@ function renderHome(ctx) {
       <div class="fold-body stack">
         ${programDays}
         <button type="button" class="btn btn-block" data-action="start-empty">${icon('plus')} Порожнє тренування</button>
-        ${last ? `<button type="button" class="btn btn-block" data-action="repeat-workout" data-id="${esc(last.id)}">Повторити: ${esc(last.name)} (${esc(fmtDateShort(last.date))})</button>` : ''}
+        ${last ? `<button type="button" class="btn btn-block" data-action="repeat-workout" data-id="${esc(last.id)}">Повторити: ${esc(workoutTitle(last, ctx.programs).title)} (${esc(fmtDateShort(last.date))})</button>` : ''}
         <button type="button" class="btn btn-block btn-ghost" data-action="tab" data-tab="library" data-sub="programs">Змінити програму</button>
       </div>
     </details>`;
@@ -294,10 +307,11 @@ function renderActiveWorkout(ctx) {
   const stats = workoutStats(draft, getEx);
   const letters = supersetLetters(draft.exercises);
   const cards = draft.exercises.map((we) => renderExerciseCard(ctx, we, letters)).join('');
+  const head = workoutTitle(draft, ctx.programs);
   return `
     <div class="wk-topbar"><button type="button" class="back-btn" data-action="workout-home">${icon('chevL')} Тренування</button></div>
     <div class="card wk-header">
-      <div class="row-between"><div class="grow"><div class="ex-title">${esc(draft.name)}</div><div class="muted small">${esc(fmtDateLong(draft.date))}</div></div>
+      <div class="row-between"><div class="grow"><div class="ex-title">${esc(head.title)}</div>${head.program ? `<div class="muted small">${esc(head.program)}</div>` : ''}<div class="muted small">${esc(fmtDateLong(draft.date))}</div></div>
       <span class="rt-time" data-role="elapsed">0:00</span></div>
       <div class="divider"></div>
       <div class="wk-stats">
@@ -630,6 +644,7 @@ function renderDayDetails(ctx, key, dates, firstKey) {
 export function renderWorkoutDetail(ctx, w) {
   const units = ctx.settings.units;
   const stats = workoutStats(w, ctx.getEx);
+  const head = workoutTitle(w, ctx.programs);
   const exHtml = w.exercises.map((we) => {
     const ex = ctx.getEx(we.exerciseId);
     const sets = we.sets.filter((s) => s.completed).map((s) => `<span class="detail-set${s.type === 'W' ? ' w' : ''}">${s.type !== 'N' ? `${esc(s.type)} ` : ''}${fmtSetValue(s, ex, units)}</span>`).join('');
@@ -637,7 +652,7 @@ export function renderWorkoutDetail(ctx, w) {
   }).join('');
   return `
     <div class="card stack">
-      <div class="row-between"><div><h2>${esc(w.name)}</h2><p class="muted small">${esc(fmtDateLong(w.date))}${stats.minutes ? ` · ${stats.minutes} хв` : ''}</p></div></div>
+      <div class="row-between"><div><h2>${esc(head.title)}</h2>${head.program ? `<p class="muted small">${esc(head.program)}</p>` : ''}<p class="muted small">${esc(fmtDateLong(w.date))}${stats.minutes ? ` · ${stats.minutes} хв` : ''}</p></div></div>
       <div class="wk-stats"><div class="wk-stat"><b>${esc(fmtTonnage(stats.tonnage, units))}</b><span>Тоннаж</span></div><div class="wk-stat"><b>${stats.sets}</b><span>Підходи</span></div><div class="wk-stat"><b>${stats.reps}</b><span>Повторення</span></div>${stats.km > 0 ? `<div class="wk-stat"><b>${esc(fmtNum(stats.km, 2))}</b><span>Км</span></div>` : ''}</div>
       <div>${exHtml}</div>
       <div class="row wrap">
@@ -1068,7 +1083,7 @@ function renderTodayCard(input) {
     return `<section class="card today-card" aria-label="Сьогодні">
       <div class="row-between"><h2>Сон і добавки</h2></div>
       <p class="muted small">Записуйте сон і відмічайте прийом добавок — це допомагає бачити, як відновлення впливає на тренування.</p>
-      <div class="row"><button type="button" class="btn grow" data-action="profile-open" data-sub="sleep">😴 Записати сон</button><button type="button" class="btn grow" data-action="profile-open" data-sub="supps">💊 Додати добавки</button></div>
+      <div class="row"><button type="button" class="btn grow" data-action="profile-open" data-sub="sleep">Записати сон</button><button type="button" class="btn grow" data-action="profile-open" data-sub="supps">Додати добавки</button></div>
     </section>`;
   }
   return `<section class="card today-card" aria-label="Сьогодні">
@@ -1082,7 +1097,7 @@ function renderTodayCard(input) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '2.1.0';
+export const APP_VERSION = '2.1.1';
 
 // ------------------------------------------------------ Telegram bot (2.1.0)
 
@@ -1163,7 +1178,7 @@ export function renderProfile(input) {
       <div class="mini-stepper"><button type="button" data-action="plate-inv" data-plate="${p}" data-delta="-1" aria-label="Менше">−</button><span>${s.plates[p]}</span><button type="button" data-action="plate-inv" data-plate="${p}" data-delta="1" aria-label="Більше">+</button></div></div>`).join('');
   const days = [1, 2, 3, 4, 5, 6, 0].map((d) => `<button type="button" class="chip${s.schedule.includes(d) ? ' active' : ''}" data-action="sched" data-value="${d}" aria-pressed="${s.schedule.includes(d)}">${DOW_SHORT[d]}</button>`).join('');
   const sw = (key, label, hint) => `<div class="set-line"><div class="lbl">${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ''}</div><label class="switch"><input type="checkbox" data-change="set-bool" data-key="${key}"${s[key] ? ' checked' : ''} aria-label="${esc(label)}"><span></span></label></div>`;
-  const restLine = (key, label) => `<div class="set-line"><div class="lbl">${esc(label)}</div><div class="mini-stepper"><button type="button" data-action="set-step" data-key="${key}" data-delta="-15" aria-label="Менше">−</button><span class="small">${s[key]}с</span><button type="button" data-action="set-step" data-key="${key}" data-delta="15" aria-label="Більше">+</button></div></div>`;
+  const restLine = (key, label) => `<div class="set-line"><div class="lbl">${esc(label)}</div><div class="mini-stepper wide"><button type="button" data-action="set-step" data-key="${key}" data-delta="-15" aria-label="Менше">−</button><span class="small">${s[key]} с</span><button type="button" data-action="set-step" data-key="${key}" data-delta="15" aria-label="Більше">+</button></div></div>`;
   return `
     <div class="screen-head"><div><h1>Заміри</h1><p class="screen-date">Тіло, сон, добавки й налаштування</p></div></div>
     <div class="subtabs">${seg([['body', 'Тіло'], ['sleep', 'Сон'], ['supps', 'Добавки']], ctx.profileSub, 'profile-sub')}</div>
@@ -1178,15 +1193,15 @@ export function renderProfile(input) {
     <div class="card">
       <h2>Гантелі</h2>
       <p class="muted small">Як вводити вагу у вправах із двома гантелями. «За 1 гантелю» — пишіть число з гантелі (наприклад 15), застосунок сам порахує 30 кг для тоннажу та 1ПМ.</p>
-      <div class="set-line">${seg([['single', 'За 1 гантелю'], ['total', 'Сума двох']], s.dumbbellInputMode, 'set', 'dumbbellInputMode')}</div>
-      <div class="set-line"><div class="lbl">Крок гантелей у залі<small>Для округлення розминки</small></div>${seg([[1, '1 кг'], [2, '2 кг'], [2.5, '2,5 кг']], s.dumbbellStepKg, 'set', 'dumbbellStepKg')}</div>
+      <div class="set-line seg-line">${seg([['single', 'За 1 гантелю'], ['total', 'Сума двох']], s.dumbbellInputMode, 'set', 'dumbbellInputMode')}</div>
+      <div class="set-line"><div class="lbl">Крок гантелей, кг<small>Для кнопок − / + і розминки</small></div>${seg([[1, '1'], [2, '2'], [2.5, '2,5']], s.dumbbellStepKg, 'set', 'dumbbellStepKg')}</div>
       <p class="muted tiny">Кнопки − / + у підході змінюють вагу на цей крок (для штанги — на найменшу пару блинів, для тренажерів — на 2,5 кг).</p>
     </div>
     <div class="card">
       <h2>Таймер відпочинку та звук</h2>
       ${restLine('restCompound', 'Базові вправи')}
       ${restLine('restIsolation', 'Ізолюючі вправи')}
-      ${sw('sound', 'Звуковий сигнал', 'Web Audio — три короткі сигнали')}
+      ${sw('sound', 'Звуковий сигнал', 'Три короткі сигнали')}
       ${sw('vibration', 'Вібрація', 'Не підтримується на iPhone')}
       ${sw('wakeLock', 'Не вимикати екран', 'Під час активного тренування')}
     </div>
@@ -1197,7 +1212,7 @@ export function renderProfile(input) {
     </div>
     <h3 class="fold-title">Додатково</h3>
     ${fold(ctx, 'plates', 'Штанга та блини', `Гриф ${esc(fmtNum(s.barbellKg))} кг`, `
-      <div class="set-line"><div class="lbl">Вага грифа</div>${seg([[20, '20 кг'], [15, '15 кг'], [10, '10 кг'], [7, '7 кг']], s.barbellKg, 'set', 'barbellKg')}</div>
+      <div class="set-line"><div class="lbl">Вага грифа, кг</div>${seg([[20, '20'], [15, '15'], [10, '10'], [7, '7']], s.barbellKg, 'set', 'barbellKg')}</div>
       <p class="muted small">Скільки пар блинів доступно (для калькулятора):</p>
       <div class="plates-grid">${plates}</div>`)}
     ${fold(ctx, 'backup', 'Резервні копії', ctx.lastExport ? `Останній експорт: ${esc(new Date(ctx.lastExport).toLocaleDateString('uk-UA'))}` : 'Експорт / імпорт .json', `
@@ -1207,12 +1222,12 @@ export function renderProfile(input) {
         <button type="button" class="btn grow" data-action="import">Імпорт .json</button>
       </div>
       ${ctx.lastExport ? `<p class="muted tiny">Останній експорт: ${esc(new Date(ctx.lastExport).toLocaleString('uk-UA'))}</p>` : ''}`)}
-    ${fold(ctx, 'sync', 'Синхронізація з сервером', ctx.serverAvailable ? 'Сервер доступний' : 'Лише для npm start', ctx.serverAvailable ? `
+    ${ctx.serverAvailable ? fold(ctx, 'sync', 'Синхронізація з сервером', 'Сервер доступний', `
         <label class="field"><span>Токен (якщо задано BACKUP_TOKEN на сервері)</span><input class="input" type="password" autocomplete="off" data-change="token" value="${esc(s.serverToken)}"></label>
         <div class="row">
           <button type="button" class="btn grow" data-action="server-push">Надіслати на сервер</button>
           <button type="button" class="btn grow" data-action="server-pull">Завантажити з сервера</button>
-        </div>` : '<p class="muted small">Сервер FitTrack недоступний — це нормально для GitHub Pages. Синхронізація з’являється, коли застосунок відкрито через <b>npm start</b>.</p>')}
+        </div>`) : ''}
     ${fold(ctx, 'data', 'Дані та версія', `FitTrack ${APP_VERSION}`, `
       <div class="set-line"><div class="lbl">Тренувань</div><b>${ctx.workouts.length}</b></div>
       <div class="set-line"><div class="lbl">Ночей сну</div><b>${ctx.sleep.length}</b></div>

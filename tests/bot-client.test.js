@@ -295,6 +295,6 @@ describe('Telegram card (UI)', () => {
       favorites: new Set(), notes: new Map(exMap), folds: new Set(), today: '2026-12-14', tg: { ...base, phase: 'idle' },
     });
     assert.ok(html.indexOf('id="telegram"') > html.indexOf('id="settings"'));
-    assert.match(html, /FitTrack 2\.1\.0/);
+    assert.match(html, new RegExp(`FitTrack ${ui.APP_VERSION.replaceAll('.', '\\.')}`));
   });
 });
