@@ -272,7 +272,7 @@ function switchTab(tab) {
 function applyTheme() {
   document.documentElement.dataset.theme = state.settings.theme;
   const meta = qs('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', state.settings.theme === 'dark' ? '#16191d' : '#f4f5f3');
+  if (meta) meta.setAttribute('content', state.settings.theme === 'dark' ? '#1b1e23' : '#e9edf2');
 }
 
 function updateNetStatus() {
@@ -636,7 +636,7 @@ function completeSet(we, set) {
   const isPr = !before && state.prSet.has(set.id);
   state.flash = { setId: set.id, pr: isPr }; // разова анімація рядка після рендеру
   if (isPr) {
-    toast('🏆 Новий особистий рекорд!', 3000, 'pr');
+    toast('Новий особистий рекорд!', 3000, 'pr');
     vibrate([60, 40, 60]);
   } else {
     vibrate(15);
@@ -1361,7 +1361,7 @@ async function applyBotMarks(marks) {
   if (!added) return;
   await refreshData();
   render();
-  toast(`💊 Відмічено з Telegram: ${added}`);
+  toast(`Відмічено з Telegram: ${added}`);
 }
 
 function initBot() {
@@ -1858,7 +1858,7 @@ async function onClick(e) {
       await refreshData();
       if (state.modal === 'tech' && state.techEx) {
         const btn = qs(`#modal [data-action="fav"][data-ex="${CSS.escape(d.ex)}"]`);
-        if (btn) btn.textContent = on ? '★ В обраному' : '☆ В обране';
+        if (btn) { btn.lastChild.textContent = on ? 'В обраному' : 'В обране'; btn.classList.toggle('on', on); }
       }
       if (state.tab === 'library') {
         const box = qs('[data-role="lib-results"]');

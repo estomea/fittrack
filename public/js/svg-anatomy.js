@@ -199,10 +199,11 @@ export function renderBody({ view = 'front', fills = {}, interactive = false, de
     + `<g>${half}</g><g transform="${MIRROR}">${half}</g></svg>`;
 }
 
-export const PRIMARY_FILL = '#ff3b30';
-export const SECONDARY_FILL = '#3b82f6'; // secondary movers in blue, primary in red (as in pro exercise apps)
+// Theme colours (styles.css): the brighter the muscle, the more it works.
+export const PRIMARY_FILL = 'var(--m3)';
+export const SECONDARY_FILL = 'var(--m1)';
 
-export const PARTIAL_FILL = 'rgba(255, 59, 48, 0.38)'; // works too, but is not the emphasised part
+export const PARTIAL_FILL = 'var(--m2)'; // works too, but is not the emphasised part
 
 export function exerciseFills(ex) {
   const fills = {};

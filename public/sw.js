@@ -2,7 +2,7 @@
 // Precaches the whole app shell so it works fully offline. Bump VERSION on
 // every release so clients pick up the new files.
 
-const VERSION = 'fittrack-v2.8.0'; // 2.8.0: оцінка підходу, «Мало часу», фото прогресу
+const VERSION = 'fittrack-v2.9.0'; // 2.9.0: дизайн «Фарфор» і «Титан»
 
 // Exercise animations (third-party host) live in their own cache that survives app updates.
 const MEDIA_CACHE = 'fittrack-media-v1';
@@ -29,8 +29,9 @@ const PRECACHE = [
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
   './icons/apple-touch-icon.png',
-  './fonts/onest-cyrillic.woff2',
-  './fonts/onest-latin.woff2',
+  './fonts/fixel-cyrillic.woff2',
+  './fonts/fixel-latin.woff2',
+  './fonts/OFL.txt',
 ];
 
 self.addEventListener('install', (event) => {

@@ -6,14 +6,14 @@
 
 import {
   fmtNum, fmtWeight, fmtTonnage, toDisplay, unitLabel, dumbbellHint, weightInMode,
-  weightSteps, shortenDay, backupReminder, exerciseDone, lastPerformance, matchPrevSet, progressionAdvice, workoutStats, weeklyStreak, dayStatus, monthGrid, regionLoad, heatColor, heatLevel,
+  weightSteps, shortenDay, dayMinutes, exerciseShares, backupReminder, exerciseDone, lastPerformance, matchPrevSet, progressionAdvice, workoutStats, weeklyStreak, dayStatus, monthGrid, regionLoad, heatColor, heatLevel,
   personalRecords, exerciseSeries, calcPlates, parseDateKey, round, supersetInfo, fmtClock, gymStepKg,
   weekStrip, monthConsistency, nextPlannedDay, planForDate, fmtPace, fmtCardio, fmtPaceSpeed, cardioSeconds,
   cardioSummary, cardioSessions, fmtDuration, sleepMinutes, sleepSummary, supplementDay, supplementAdherence,
 } from './calc.js';
 import { POSES, PHOTO_EVERY_DAYS, comparePair } from './photos.js';
 import { EQUIPMENT, GROUPS, MUSCLES, PARTS, REGIONS, SET_TYPES } from './data.js';
-import { renderBody, exerciseThumb, exerciseBodies, groupIcon, phaseSVG, plateSVG, exerciseLoad } from './svg-anatomy.js';
+import { renderBody, muscleView, exerciseThumb, exerciseBodies, groupIcon, phaseSVG, plateSVG, exerciseLoad } from './svg-anatomy.js';
 import { PLATE_SIZES, youtubeLink, isValidYoutubeInput } from './schema.js';
 import { exerciseMedia, MEDIA_ATTRIBUTION, MEDIA_ATTRIBUTION_URL } from './media.js';
 import { NOTIF_TYPES, NOTIF_LABELS } from './bot.js';
@@ -64,6 +64,11 @@ function icon(name) {
     copy: 'M9 9h10v10H9zM5 15V5h10',
     help: 'M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 1-1 1.7M12 17h.01',
     plates: 'M3 12h18M6 7v10M9 5v14M15 5v14M18 7v10',
+    timer: 'M12 9v4l2.500 1.500M9.500 3h5M12 5.500a7.500 7.500 0 1 0 0 15 7.500 7.500 0 0 0 0-15z',
+    flame: 'M12 3.500c.8 3.400 5 5 5 10a5 5 0 0 1-10 0c0-1.900.9-3 1.900-4 .3 1.400.9 2 1.700 2 1.100-1.600.4-5 1.400-8z',
+    pencil: 'M4.500 19.500h3.500L19 8.500 15.500 5 4.500 16zM13 7.500l3.500 3.500',
+    link: 'M10.500 13.500a3.800 3.800 0 0 0 5.600.3l2.600-2.600a3.800 3.800 0 0 0-5.400-5.400l-1.300 1.300M13.500 10.500a3.800 3.800 0 0 0-5.600-.3l-2.600 2.600a3.800 3.800 0 0 0 5.400 5.400l1.300-1.300',
+    star: 'M12 4l2.450 5 5.500.8-4 3.900.95 5.500L12 16.600l-4.900 2.600.95-5.500-4-3.900 5.500-.8z',
     chevL: 'M15 6l-6 6 6 6',
     chevR: 'M9 6l6 6-6 6',
     gear: 'M10.87 2.47 L13.13 2.47 L13.67 4.79 L15.92 5.72 L17.94 4.46 L19.54 6.06 L18.28 8.08 L19.21 10.33 L21.53 10.87 L21.53 13.13 L19.21 13.67 L18.28 15.92 L19.54 17.94 L17.94 19.54 L15.92 18.28 L13.67 19.21 L13.13 21.53 L10.87 21.53 L10.33 19.21 L8.08 18.28 L6.06 19.54 L4.46 17.94 L5.72 15.92 L4.79 13.67 L2.47 13.13 L2.47 10.87 L4.79 10.33 L5.72 8.08 L4.46 6.06 L6.06 4.46 L8.08 5.72 L10.33 4.79Z M15.2 12a3.2 3.2 0 1 1-6.4 0 3.2 3.2 0 0 1 6.4 0z',
@@ -150,8 +155,6 @@ export function renderWorkout(ctx) {
   return ctx.draft && ctx.workoutScreen !== 'home' ? renderActiveWorkout(ctx) : renderHome(ctx);
 }
 
-const STRIP_LEGEND = '<div class="wk-legend"><span><i class="dot planned"></i>План</span><span><i class="dot done"></i>Виконано</span><span><i class="dot rest"></i>Відпочинок</span></div>';
-
 function activeProgram(ctx) {
   return ctx.programs.find((p) => p.id === ctx.settings.activeProgramId) || ctx.programs[0] || null;
 }
@@ -172,11 +175,6 @@ export function workoutTitle(w, programs) {
   const prefix = p ? `${p.name}: ` : '';
   if (p && w.name.startsWith(prefix) && w.name.length > prefix.length) return { title: w.name.slice(prefix.length), program: p.name };
   return { title: w.name, program: '' };
-}
-
-/** Caption under a day circle: «День A: акцент груди» → «День A». */
-function shortDayName(name) {
-  return String(name).split(':')[0].trim() || name;
 }
 
 function relativeDay(key, today) {
@@ -213,82 +211,138 @@ function renderBackupCard(ctx) {
     </section>`;
 }
 
+/** Effective sets per muscle region for a list of { exerciseId, sets }. */
+function plannedLoad(list, getEx) {
+  const out = {};
+  for (const x of list) {
+    const ex = getEx(x.exerciseId);
+    if (!ex || ex.measure === 'cardio') continue;
+    for (const [region, share] of Object.entries(exerciseShares(ex))) out[region] = (out[region] || 0) + share * x.sets;
+  }
+  return out;
+}
+
+/** Muscle group a day is named after («Спина й руки» → back), or null. */
+function namedGroup(title) {
+  return Object.values(GROUPS).find((g) => title.toLowerCase().startsWith(g.name.toLowerCase())) || null;
+}
+
+/** The body with the muscles of a workout: front and back; the less telling view is marked «side». */
+function heroFigure(load, title) {
+  const entries = Object.entries(load);
+  const max = Math.max(0, ...entries.map(([, v]) => v));
+  const fills = {};
+  const views = { front: 0, back: 0 };
+  for (const [m, v] of entries) {
+    if (!(v > 0)) continue;
+    fills[m] = v >= max * 0.6 ? 'var(--m3)' : v >= max * 0.3 ? 'var(--m2)' : 'var(--m1)';
+    views[muscleView(m)] += v;
+  }
+  const named = namedGroup(title);
+  const back = named ? muscleView(named.muscles[0]) === 'back' : views.back > views.front;
+  return `<div class="hm-fig" aria-hidden="true">${renderBody({ view: 'front', fills, cls: back ? 'side' : '' })}${renderBody({ view: 'back', fills, cls: back ? '' : 'side' })}</div>`;
+}
+
+/** «Плечі 9, Ноги 3 …»: working sets per muscle group, the one in the title and the biggest first. */
+function groupSets(list, getEx, title) {
+  const out = new Map();
+  for (const x of list) {
+    const ex = getEx(x.exerciseId);
+    const g = ex && GROUPS[ex.group];
+    if (g) out.set(g.name, (out.get(g.name) || 0) + x.sets);
+  }
+  const named = namedGroup(title);
+  const rank = ([name, n]) => (named && named.name === name ? 1000 : 0) + n;
+  return [...out].sort((p, q) => rank(q) - rank(p)).slice(0, 6);
+}
+
+/** «День B: акцент плечі» → { lead: 'день B', title: 'Плечі' }. */
+export function heroTitle(name) {
+  const [lead, ...rest] = String(name).split(': ');
+  const focus = rest.join(': ').replace(/^акцент (на )?/i, '');
+  if (!focus) return { lead: '', title: lead };
+  return { lead: lead.replace(/^День/, 'день'), title: focus[0].toUpperCase() + focus.slice(1) };
+}
+
 function renderHome(ctx) {
-  const { settings, workouts, today } = ctx;
+  const { settings, workouts, today, getEx } = ctx;
   const program = activeProgram(ctx);
   const streak = weeklyStreak(workouts, settings.schedule, today);
   const strip = weekStrip(workouts, settings, program, today);
   const consistency = monthConsistency(workouts, settings, program, today);
 
   const days = strip.map((d) => {
-    const n = Number(d.key.slice(8));
     const label = d.status === 'done'
       ? (d.plan.day ? d.plan.day.name : 'Тренування')
       : d.plan.train ? (d.plan.day ? d.plan.day.name : 'Тренування') : 'Відпочинок';
-    const dow = DOW_SHORT[parseDateKey(d.key).getDay()];
     const stateText = { done: 'виконано', rest: 'відпочинок', planned: 'заплановано', missed: 'пропущено' }[d.status];
-    return `<button type="button" class="wd${d.isToday ? ' today' : ''}" data-action="day-plan" data-date="${d.key}" aria-label="${esc(fmtDayTitle(d.key))}: ${esc(label)}, ${stateText}">
-        <span class="wd-dow">${esc(dow)}</span>
-        <span class="wd-dot ${d.status}">${d.status === 'done' ? '✓' : n}</span>
-        <span class="wd-label">${esc(d.plan.train || d.status === 'done' ? shortDayName(label) : '—')}</span>
-      </button>`;
+    return `<button type="button" class="hm-day ${d.status}${d.isToday ? ' today' : ''}" data-action="day-plan" data-date="${d.key}" aria-label="${esc(fmtDayTitle(d.key))}: ${esc(label)}, ${stateText}"><span>${esc(DOW_SHORT[parseDateKey(d.key).getDay()])}</span><b>${d.status === 'done' ? '✓' : Number(d.key.slice(8))}</b></button>`;
   }).join('');
 
-  // Accent card: active draft or the next planned workout.
+  // The hero: the running workout, the next planned day, or a free workout.
+  const meta = (rows) => `<dl class="hm-meta">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
+  const of = (n, all) => `${n}<i>/${all}</i>`;
+  const groups = (list, title) => `<ul class="hm-groups">${groupSets(list, getEx, title).map(([name, n], i) => `<li${i ? '' : ' class="on"'}><span>${esc(name)}</span><b>${n}</b></li>`).join('')}</ul>`;
+  const next = ctx.draft ? null : nextPlannedDay(workouts, settings, program, today);
   let hero;
   if (ctx.draft) {
+    const list = ctx.draft.exercises.map((e) => ({ exerciseId: e.exerciseId, sets: e.sets.filter((x) => x.type !== 'W').length }));
     const total = ctx.draft.exercises.reduce((n, e) => n + e.sets.length, 0);
     const done = ctx.draft.exercises.reduce((n, e) => n + e.sets.filter((x) => x.completed).length, 0);
-    hero = { kicker: 'Йде тренування', title: workoutTitle(ctx.draft, ctx.programs).title, sub: `${ctx.draft.exercises.length} ${plural(ctx.draft.exercises.length, 'вправа', 'вправи', 'вправ')}`, progress: `Виконано підходів: ${done} з ${total}`, label: 'Продовжити', action: 'data-action="open-active"', pct: total ? done / total : 0 };
+    const t = heroTitle(workoutTitle(ctx.draft, ctx.programs).title);
+    hero = {
+      when: `Йде тренування${t.lead ? `, ${t.lead}` : ''}`, title: t.title, body: groups(list, t.title), load: plannedLoad(list, getEx),
+      meta: meta([['Вправи', of(ctx.draft.exercises.filter(exerciseDone).length, ctx.draft.exercises.length)], ['Підходи', of(done, total)]]),
+      pct: total ? done / total : 0,
+      buttons: '<button type="button" class="hm-start" data-action="open-active">Продовжити</button>',
+    };
+  } else if (next && next.day && program && next.day.exercises.length) {
+    const { day } = next;
+    const when = relativeDay(next.key, today);
+    const t = heroTitle(day.name);
+    const ids = `data-program="${esc(program.id)}" data-day="${esc(day.id)}"`;
+    hero = {
+      when: `${when[0].toUpperCase()}${when.slice(1)}${t.lead ? `, ${t.lead}` : ''}`, title: t.title, body: groups(day.exercises, t.title), load: plannedLoad(day.exercises, getEx),
+      meta: meta([['Вправи', day.exercises.length], ['Підходи', daySets(day)], ['Хвилини', dayMinutes(day.exercises, getEx, settings)]]),
+      buttons: `<button type="button" class="hm-start" data-action="start-day" ${ids}>Почати</button><button type="button" class="hm-alt" data-action="short-open" ${ids}>Мало часу</button>`,
+    };
   } else {
-    const next = nextPlannedDay(workouts, settings, program, today);
-    if (next && next.day && program) {
-      hero = {
-        kicker: `Наступне тренування ${relativeDay(next.key, today)}`, title: next.day.name, sub: program.name,
-        progress: `Виконано підходів: 0 з ${daySets(next.day)}`, label: 'Почати',
-        action: `data-action="start-day" data-program="${esc(program.id)}" data-day="${esc(next.day.id)}"`, pct: 0,
-        short: `data-action="short-open" data-program="${esc(program.id)}" data-day="${esc(next.day.id)}"`,
-      };
-    } else {
-      hero = { kicker: 'Наступне тренування', title: 'Вільне тренування', sub: 'Додайте вправи під час тренування', progress: 'Виконано підходів: 0 з 0', label: 'Почати', action: 'data-action="start-empty"', pct: 0 };
-    }
+    const week = regionLoad(workouts, getEx, today, 7);
+    hero = {
+      when: 'Наступне тренування', title: 'Вільне тренування', free: true, meta: '',
+      body: '<p class="hm-note">Додавайте вправи під час тренування. На тілі видно, що ви тренували за останні 7 днів.</p>',
+      load: Object.fromEntries(Object.entries(week).map(([m, l]) => [m, l.sets])),
+      buttons: '<button type="button" class="hm-start" data-action="start-empty">Почати</button>',
+    };
   }
-  const pctWidth = Math.round(hero.pct * 20) * 5; // 0, 5 … 100 → CSS class, no inline styles (CSP)
+  const word = Math.max(...hero.title.split(/\s+/).map((x) => x.length)); // the longest word must fit beside the figure
+  const size = hero.title.length > 18 || word > 9 ? ' long' : hero.title.length > 9 || word > 7 ? ' mid' : '';
+  const pctWidth = Math.round((hero.pct || 0) * 20) * 5; // 0, 5 … 100 → CSS class, no inline styles (CSP)
 
+  const body = ctx.measurements.find((m) => m.bodyweight != null);
   const last = workouts[0];
   const programDays = program ? program.days.map((day) => `
       <button type="button" class="day-btn" data-action="start-day" data-program="${esc(program.id)}" data-day="${esc(day.id)}">
         <span><strong>${esc(day.name)}</strong>
-        <span class="muted small">${day.exercises.length} ${plural(day.exercises.length, 'вправа', 'вправи', 'вправ')} · ${daySets(day)} ${plural(daySets(day), 'підхід', 'підходи', 'підходів')}</span></span>
+        <span class="muted small">${day.exercises.length} ${plural(day.exercises.length, 'вправа', 'вправи', 'вправ')}, ${daySets(day)} ${plural(daySets(day), 'підхід', 'підходи', 'підходів')}</span></span>
         <span class="accent">${icon('chevR')}</span>
       </button>`).join('') : '';
 
   return `
-    <div class="screen-head">
-      <div><h1>Тренування</h1><p class="screen-date">${esc(fmtDayTitle(today))}</p></div>
-      <button type="button" class="head-btn" data-action="tab" data-tab="profile" data-anchor="settings" aria-label="Налаштування">${icon('gear')}</button>
-    </div>
-    <section class="card plan-card" aria-label="Мій розклад і стабільність">
-      <div class="row-between">
-        <h2>Мій розклад і стабільність</h2>
-        <span class="streak-pill" title="Тижнів поспіль без пропусків">${streak.streak} тиж. поспіль</span>
-      </div>
-      <div class="week-strip">${days}</div>
-      ${STRIP_LEGEND}
-      <div class="mini-stats">
-        <div class="mini-stat"><b>${streak.streak} ${plural(streak.streak, 'тиждень', 'тижні', 'тижнів')}</b><span>Серія поспіль без пропусків</span></div>
-        <div class="mini-stat"><b>${consistency.pct === null ? '—' : `${consistency.pct}%`}</b><span>${consistency.pct === null ? 'Стабільність за місяць' : `Стабільність за місяць (${consistency.done}/${consistency.planned})`}</span></div>
-      </div>
+    <div class="hm-bar"><p>${esc(fmtDayTitle(today))}</p>
+      <button type="button" class="hm-gear" data-action="tab" data-tab="profile" data-anchor="settings" aria-label="Налаштування">${icon('gear')}</button></div>
+    <section class="hm-hero${hero.free ? ' free' : ''}" aria-label="${esc(hero.when)}">
+      <div class="hm-copy"><p class="hm-when">${esc(hero.when)}</p><h1 class="hm-title${size}">${esc(hero.title)}</h1>${hero.body}</div>
+      ${heroFigure(hero.load, hero.title)}
+      ${hero.meta}
+      ${hero.pct === undefined ? '' : `<div class="hm-bar2"><i class="hero-fill w${pctWidth}"></i></div>`}
+      <div class="hm-go">${hero.buttons}</div>
     </section>
-    <section class="hero-card" aria-label="${esc(hero.kicker)}">
-      <div class="hero-kicker">${esc(hero.kicker)}</div>
-      <div class="hero-title">${esc(hero.title)}</div>
-      <div class="hero-sub">${esc(hero.sub)}</div>
-      <div class="hero-bar"><div class="hero-fill w${pctWidth}"></div></div>
-      <div class="hero-row">
-        <div class="grow"><div class="hero-progress">${esc(hero.progress)}</div>
-          <div class="hero-btns"><button type="button" class="hero-btn" ${hero.action}>${esc(hero.label)}</button>${hero.short ? `<button type="button" class="hero-btn alt" ${hero.short}>Мало часу</button>` : ''}</div></div>
-      </div>
+    <section class="hm-week" aria-label="Тиждень">${days}</section>
+    <section class="hm-stats" aria-label="Стабільність">
+      <div><b>${streak.streak}<i>тиж.</i></b><span>без пропусків</span></div>
+      <div><b>${consistency.pct === null ? '—' : `${consistency.pct}<i>%</i>`}</b><span>${consistency.pct === null || !consistency.planned ? 'за місяць' : `за місяць, ${consistency.done} з ${consistency.planned}`}</span></div>
+      ${body ? `<div><b>${esc(fmtNum(body.bodyweight, 1))}<i>кг</i></b><span>вага тіла</span></div>` : `<div><b>${workouts.length}</b><span>${plural(workouts.length, 'тренування', 'тренування', 'тренувань')} усього</span></div>`}
     </section>
     ${renderBackupCard(ctx)}
     ${renderTodayCard(ctx)}
@@ -473,7 +527,7 @@ function renderSetRow(ctx, we, ex, s, working, prevSet) {
   const units = ctx.settings.units;
   const ids = `data-uid="${esc(we.uid)}" data-set="${esc(s.id)}"`;
   const isPr = ctx.prSet.has(s.id);
-  const pr = isPr ? '<span class="pr-badge">🏆 Рекорд</span>' : '';
+  const pr = isPr ? '<span class="pr-badge">Рекорд</span>' : '';
   const isTime = ex.measure === 'time';
   const bw = ex.equipment === 'bodyweight';
   const step = rowStep(ex, s, ctx);
@@ -498,7 +552,7 @@ function renderSetRow(ctx, we, ex, s, working, prevSet) {
     pace = `<span class="set-pace" data-role="pace" data-set="${esc(s.id)}">${esc(fmtPaceSpeed(s))}</span>`;
   } else if (isTime && bw) {
     fields = `<div class="sf-group grow">${repsInput}<span class="sf-unit">с</span></div>
-      <button type="button" class="sf-timer" data-action="set-edit" ${ids} aria-label="Відкрити таймер">⏱</button>`;
+      <button type="button" class="sf-timer" data-action="set-edit" ${ids} aria-label="Відкрити таймер">${icon('timer')}</button>`;
   } else if (bw) {
     fields = `<span class="sf-bw">вага тіла${Number(s.weight) > 0 ? ` +${esc(fmtNum(toDisplay(s.weight, units), 1))}` : ''}</span>
       <div class="sf-group">${stepBtn('reps', -1)}${repsInput}${stepBtn('reps', 1)}</div>`;
@@ -580,7 +634,7 @@ function renderDoneCard(ctx, we, ex, info, letters) {
   const ss = info && info.inSuperset;
   const ssClass = ss ? ` ss ${info.position === 0 ? 'ss-first' : info.isLast ? 'ss-last' : 'ss-mid'}` : '';
   const tag = ss ? `<span class="done-ss">${letters.get(we.ss) || 'A'}${info.position + 1}</span>` : '';
-  const pr = we.sets.some((s) => ctx.prSet.has(s.id)) ? '<span class="pr-badge">🏆 Рекорд</span>' : '';
+  const pr = we.sets.some((s) => ctx.prSet.has(s.id)) ? '<span class="pr-badge">Рекорд</span>' : '';
   return `
     <div class="card ex-card ex-done${ssClass}">
       <button type="button" class="done-row" data-action="ex-toggle" data-uid="${esc(we.uid)}" aria-expanded="false" aria-label="${esc(ex.name)}: виконано. Розгорнути">
@@ -610,7 +664,7 @@ function renderExerciseCard(ctx, we, letters) {
   const bw = ex.equipment === 'bodyweight';
   const cardio = ex.measure === 'cardio';
   const head = cardio
-    ? `<span class="cardio-head"><span>⏱</span><span>Хв</span><span>Км</span>${ex.cardioExtra ? `<span>${ex.cardioExtra === 'incline' ? 'Нахил' : 'Рів.'}</span>` : ''}</span>`
+    ? `<span class="cardio-head"><span>${icon('timer')}</span><span>Хв</span><span>Км</span>${ex.cardioExtra ? `<span>${ex.cardioExtra === 'incline' ? 'Нахил' : 'Рів.'}</span>` : ''}</span>`
     : isTime && bw
     ? '<span>Час</span>'
     : bw ? '<span>Повтори</span>' : `<span>Вага, ${esc(unitLabel(units))}</span><span>${isTime ? 'Сек.' : 'Повт.'}</span>`;
@@ -624,7 +678,7 @@ function renderExerciseCard(ctx, we, letters) {
         <div class="row"><button type="button" class="btn btn-sm grow" data-action="note-cancel">Скасувати</button><button type="button" class="btn btn-sm btn-primary grow" data-action="note-save" data-ex="${esc(ex.id)}">Зберегти нотатку</button></div>
       </div>`;
   } else if (note) {
-    noteHtml = `<button type="button" class="ex-note" data-action="note-edit" data-uid="${esc(we.uid)}" data-ex="${esc(ex.id)}" aria-label="Редагувати нотатку">📝 <span>${esc(note)}</span></button>`;
+    noteHtml = `<button type="button" class="ex-note" data-action="note-edit" data-uid="${esc(we.uid)}" data-ex="${esc(ex.id)}" aria-label="Редагувати нотатку">${icon('pencil')} <span>${esc(note)}</span></button>`;
   }
 
   let ssClass = '';
@@ -659,21 +713,21 @@ export function modalExerciseMenu(ctx, uidValue) {
   const ex = we && ctx.getEx(we.exerciseId);
   if (!ex) return modalShell('Дії', '<p class="muted">Вправу не знайдено.</p>');
   const info = supersetInfo(exercises, uidValue);
-  const item = (action, emoji, label, hint = '', extra = '') => `<button type="button" class="menu-item${action === 'ex-remove' ? ' danger' : ''}" data-action="${action}" data-uid="${esc(uidValue)}"${extra}><span class="menu-ic" aria-hidden="true">${emoji}</span><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ''}</span></button>`;
+  const item = (action, ic, label, hint = '', extra = '') => `<button type="button" class="menu-item${action === 'ex-remove' ? ' danger' : ''}" data-action="${action}" data-uid="${esc(uidValue)}"${extra}><span class="menu-ic" aria-hidden="true">${icon(ic)}</span><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ''}</span></button>`;
   const weighted = ex.measure === 'reps' && ex.equipment !== 'bodyweight';
   const barbell = ex.equipment === 'barbell' || ex.id === 'm-smith-press' || ex.id === 'm-smith-squat';
   const next = exercises[idx + 1];
   const items = [
-    weighted ? item('warmup', '🔥', '+ Розминка', '50% · 70% · 85% робочої ваги') : '',
-    item('ex-replace', '🔄', 'Замінити вправу', 'Аналоги на той самий мʼяз'),
-    item('note-edit', '📝', ctx.notes.get(ex.id) ? 'Редагувати нотатку' : 'Нотатка', 'Зберігається для наступних тренувань', ` data-ex="${esc(ex.id)}"`),
+    weighted ? item('warmup', 'flame', 'Додати розминку', '50, 70 і 85% робочої ваги') : '',
+    item('ex-replace', 'swap', 'Замінити вправу', 'Аналоги на той самий мʼяз'),
+    item('note-edit', 'pencil', ctx.notes.get(ex.id) ? 'Редагувати нотатку' : 'Нотатка', 'Зберігається для наступних тренувань', ` data-ex="${esc(ex.id)}"`),
     info && info.inSuperset
-      ? item('ss-unlink', '⛓', 'Розʼєднати суперсет')
-      : next ? item('ss-link', '⛓', 'Суперсет', `з наступною: ${ctx.getEx(next.exerciseId) ? ctx.getEx(next.exerciseId).name : ''}`) : '',
-    barbell ? item('plates', '🏋️', 'Калькулятор блинів') : '',
-    idx > 0 ? item('ex-up', '↑', 'Перемістити вище') : '',
-    idx < exercises.length - 1 ? item('ex-down', '↓', 'Перемістити нижче') : '',
-    item('ex-remove', '🗑', 'Видалити', 'Прибрати вправу з тренування'),
+      ? item('ss-unlink', 'link', 'Розʼєднати суперсет')
+      : next ? item('ss-link', 'link', 'Суперсет', `з наступною: ${ctx.getEx(next.exerciseId) ? ctx.getEx(next.exerciseId).name : ''}`) : '',
+    barbell ? item('plates', 'plates', 'Калькулятор блинів') : '',
+    idx > 0 ? item('ex-up', 'up', 'Перемістити вище') : '',
+    idx < exercises.length - 1 ? item('ex-down', 'down', 'Перемістити нижче') : '',
+    item('ex-remove', 'trash', 'Видалити', 'Прибрати вправу з тренування'),
   ].filter(Boolean).join('');
   return modalShell(ex.name, `<div class="menu-list">${items}</div>`);
 }
@@ -804,7 +858,7 @@ export function renderCalendar(ctx) {
     : 'не задано';
   return `
     <div class="card streak-card">
-      <div class="streak-flame" aria-hidden="true">🔥</div>
+      <div class="streak-flame" aria-hidden="true">${icon('flame')}</div>
       <div><div class="streak-num">${streak.streak} <span class="small muted">${plural(streak.streak, 'тиждень', 'тижні', 'тижнів')} поспіль</span></div>
         <div class="week-dots" aria-label="Цього тижня ${streak.thisWeek} з ${streak.target}">${dots}</div>
         <p class="muted tiny">Ціль: ${streak.target} ${plural(streak.target, 'тренування', 'тренування', 'тренувань')} на тиждень (${esc(scheduleText)})</p></div>
@@ -878,9 +932,9 @@ export function renderLibrary(ctx) {
   for (const ex of ctx.allExercises) counts[ex.equipment] = (counts[ex.equipment] || 0) + 1;
   const equipTabs = [['dumbbells', EQUIPMENT.dumbbells], ['machines', EQUIPMENT.machines], ['barbell', EQUIPMENT.barbell], ['bodyweight', EQUIPMENT.bodyweight], ['cardio', EQUIPMENT.cardio], ['all', 'Усі']]
     .map(([id, label]) => `<button type="button" class="chip lib-tab${id === 'dumbbells' ? ' featured' : ''}${library.equip === id ? ' active' : ''}" data-action="lib-equip" data-value="${id}">${esc(label)} <span class="badge">${counts[id] || 0}</span></button>`).join('');
-  const groups = [`<button type="button" class="group-btn${library.group === 'all' ? ' active' : ''}" data-action="lib-group" data-value="all"><span class="star">∗</span>Усі</button>`]
+  const groups = [`<button type="button" class="group-btn${library.group === 'all' ? ' active' : ''}" data-action="lib-group" data-value="all">${renderBody({ detailed: false, viewBox: '0 0 200 410', cls: 'group-icon' })}Усі</button>`]
     .concat(Object.entries(GROUPS).map(([id, g]) => `<button type="button" class="group-btn${library.group === id ? ' active' : ''}" data-action="lib-group" data-value="${id}">${groupIcon(id)}${esc(g.name)}</button>`))
-    .concat(`<button type="button" class="group-btn${library.group === 'fav' ? ' active' : ''}" data-action="lib-group" data-value="fav"><span class="star">★</span>Обране</button>`)
+    .concat(`<button type="button" class="group-btn${library.group === 'fav' ? ' active' : ''}" data-action="lib-group" data-value="fav"><span class="star">${icon('star')}</span>Обране</button>`)
     .join('');
   // Chest, biceps and triceps can be narrowed down to a part of the muscle.
   const partList = Object.entries(PARTS).filter(([, p]) => p.group === library.group);
@@ -914,7 +968,7 @@ export function renderLibraryResults(ctx) {
           <div class="tile-meta">${esc(EQUIPMENT[ex.equipment])} · ${esc(ex.equipment === 'cardio' ? 'час і дистанція' : GROUPS[ex.group] ? GROUPS[ex.group].name : '')}${ex.custom ? ' · власна' : ''}</div>
         </button>
         <div class="tile-actions">
-          <button type="button" class="icon-btn${fav ? ' on' : ''}" data-action="fav" data-ex="${esc(ex.id)}" aria-pressed="${fav}" aria-label="${fav ? 'Прибрати з обраного' : 'Додати в обране'}">${fav ? '★' : '☆'}</button>
+          <button type="button" class="icon-btn${fav ? ' on' : ''}" data-action="fav" data-ex="${esc(ex.id)}" aria-pressed="${fav}" aria-label="${fav ? 'Прибрати з обраного' : 'Додати в обране'}">${icon('star')}</button>
           <button type="button" class="icon-btn" data-action="tech" data-ex="${esc(ex.id)}" aria-label="Техніка виконання">?</button>
         </div>
       </div>`;
@@ -929,7 +983,7 @@ function renderPrograms(ctx) {
       ${p.description ? `<p class="muted small">${esc(p.description)}</p>` : ''}
       <div class="prog-days">${p.days.map((d) => `<span class="chip">${esc(d.name)} <span class="badge">${d.exercises.length}</span></span>`).join('')}</div>
       <div class="prog-actions">
-        ${p.id !== active ? `<button type="button" class="btn btn-sm btn-primary" data-action="prog-activate" data-id="${esc(p.id)}">Зробити активною</button>` : ''}
+        ${p.id !== active ? `<button type="button" class="btn btn-sm accent-btn" data-action="prog-activate" data-id="${esc(p.id)}">Зробити активною</button>` : ''}
         <button type="button" class="btn btn-sm" data-action="prog-dup" data-id="${esc(p.id)}">${icon('copy')} Дублювати</button>
         ${p.template ? '<span class="muted tiny">Шаблон: щоб змінити, створіть копію</span>' : `
         <button type="button" class="btn btn-sm" data-action="prog-edit" data-id="${esc(p.id)}">Редагувати</button>
@@ -1051,7 +1105,7 @@ export function renderProgress(ctx) {
         : '<p class="muted">Завершіть перше тренування, щоб побачити графік.</p>'}
     </div>
     <div class="card flat">
-      <div class="list-item"><h2>Зала рекордів 🏆</h2></div>
+      <div class="list-item"><h2>Зала рекордів</h2></div>
       ${prs.length ? prs.map((r) => {
         const ex = getEx(r.exerciseId);
         return `<div class="list-item"><div class="grow"><b class="small">${esc(ex ? ex.name : r.exerciseId)}</b><div class="muted tiny">${r.weight > 0 ? `${esc(fmtWeight(r.weight, units))} × ${r.weightReps}` : ex && ex.measure === 'cardio' ? `${esc(fmtNum(r.volume, 2))} км` : `${r.volume} ${ex && ex.measure === 'time' ? 'с' : 'повт.'}`} · ${esc(fmtDateShort(r.weightDate || r.lastDate))}</div></div>${r.e1rm > 0 ? `<div class="accent small"><b>1ПМ ${esc(fmtWeight(r.e1rm, units))}</b></div>` : ''}</div>`;
@@ -1151,7 +1205,6 @@ function renderMeasurements(ctx) {
 // ================================================= SLEEP & SUPPLEMENTS (2.0.0)
 
 export const SLEEP_QUALITY = ['', 'Погано', 'Так собі', 'Нормально', 'Добре', 'Чудово'];
-const QUALITY_EMOJI = ['', '😫', '😕', '😐', '🙂', '😴'];
 
 /** Context with the 2.0.0 fields filled in (older callers and tests may not pass them). */
 function daily(ctx) {
@@ -1200,11 +1253,11 @@ function sleepChart(series) {
 function renderSleep(ctx) {
   const f = ctx.sleepForm;
   const sum = sleepSummary(ctx.sleep, ctx.today, 7);
-  const qualityChips = [1, 2, 3, 4, 5].map((q) => `<button type="button" class="chip q-chip${f.quality === q ? ' active' : ''}" data-action="sleep-q" data-value="${q}" aria-pressed="${f.quality === q}" aria-label="${esc(SLEEP_QUALITY[q])}"><span aria-hidden="true">${QUALITY_EMOJI[q]}</span><small>${esc(SLEEP_QUALITY[q])}</small></button>`).join('');
+  const qualityChips = [1, 2, 3, 4, 5].map((q) => `<button type="button" class="chip q-chip${f.quality === q ? ' active' : ''}" data-action="sleep-q" data-value="${q}" aria-pressed="${f.quality === q}" aria-label="${esc(SLEEP_QUALITY[q])}"><b aria-hidden="true">${q}</b><small>${esc(SLEEP_QUALITY[q])}</small></button>`).join('');
   const exists = ctx.sleep.some((n) => n.date === f.date);
   const rows = ctx.sleep.slice(0, 21).map((n) => `
     <div class="list-item"><div class="grow"><b class="small">${esc(fmtDateLong(n.date))}</b>
-      <div class="muted tiny">${esc(n.bedtime)} → ${esc(n.wakeTime)} · ${esc(fmtDuration(n.minutes))}${n.quality ? ` · ${QUALITY_EMOJI[n.quality]} ${esc(SLEEP_QUALITY[n.quality])}` : ''}${n.notes ? ` · ${esc(n.notes)}` : ''}</div></div>
+      <div class="muted tiny">${esc(n.bedtime)} → ${esc(n.wakeTime)} · ${esc(fmtDuration(n.minutes))}${n.quality ? ` · ${esc(SLEEP_QUALITY[n.quality].toLowerCase())}` : ''}${n.notes ? ` · ${esc(n.notes)}` : ''}</div></div>
       <button type="button" class="icon-btn" data-action="sleep-del" data-id="${esc(n.id)}" aria-label="Видалити запис сну">${icon('trash')}</button></div>`).join('');
   return `
     <div class="card stack">
@@ -1296,17 +1349,17 @@ function renderTodayCard(input) {
     </section>`;
   }
   return `<section class="card today-card" aria-label="Сьогодні">
-      <div class="row-between"><h2>Сьогодні</h2>${day.total ? `<b class="supp-count">💊 ${day.taken}/${day.total}</b>` : ''}</div>
+      <div class="row-between"><h2>Сьогодні</h2>${day.total ? `<b class="supp-count">Добавки ${day.taken}/${day.total}</b>` : ''}</div>
       ${night
-    ? `<button type="button" class="today-line" data-action="profile-open" data-sub="sleep"><span>Сон: <b>${esc(fmtDuration(night.minutes))}</b>${night.quality ? ` · ${QUALITY_EMOJI[night.quality]}` : ''}</span><span class="accent">${icon('chevR')}</span></button>`
-    : '<button type="button" class="today-line" data-action="profile-open" data-sub="sleep"><span>😴 Сон минулої ночі не записано</span><span class="accent">Записати</span></button>'}
+    ? `<button type="button" class="today-line" data-action="profile-open" data-sub="sleep"><span>Сон: <b>${esc(fmtDuration(night.minutes))}</b>${night.quality ? `, ${esc(SLEEP_QUALITY[night.quality].toLowerCase())}` : ''}</span><span class="accent">${icon('chevR')}</span></button>`
+    : '<button type="button" class="today-line" data-action="profile-open" data-sub="sleep"><span>Сон минулої ночі не записано</span><span class="accent">Записати</span></button>'}
       ${day.total ? `<div class="supp-list">${day.items.map((i) => suppCheckItem(i, true)).join('')}</div>` : ''}
     </section>`;
 }
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '2.8.0';
+export const APP_VERSION = '2.9.0';
 
 // ------------------------------------------------------ Telegram bot (2.1.0)
 
@@ -1523,8 +1576,8 @@ export function modalTechnique(ctx, ex) {
       ${ex.measure === 'cardio' ? '<span class="chip">Хвилини та кілометри</span>' : ''}
     </div>
     ${techVisual(ex, ctx)}
-    ${note ? `<p class="ex-note static">📝 <span>${esc(note)}</span></p>` : ''}
-    <a class="btn btn-block yt-btn" href="${esc(youtubeLink(ex))}" target="_blank" rel="noopener noreferrer"><svg class="yt-ic" viewBox="0 0 26 18" aria-hidden="true"><rect width="26" height="18" rx="5" fill="#fff"/><path d="M10.5 5v8l7-4z" fill="#ff0033"/></svg>Дивитись техніку на YouTube</a>
+    ${note ? `<p class="ex-note static">${icon('pencil')} <span>${esc(note)}</span></p>` : ''}
+    <a class="btn btn-block yt-btn" href="${esc(youtubeLink(ex))}" target="_blank" rel="noopener noreferrer"><svg class="yt-ic" viewBox="0 0 26 18" aria-hidden="true"><rect width="26" height="18" rx="5" fill="#ff0033"/><path d="M10.5 5v8l7-4z" fill="#fff"/></svg>Дивитись техніку на YouTube</a>
     <div>
       <h3>Техніка виконання</h3>
       ${ex.steps.length ? `<ol class="steps">${ex.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>` : '<p class="muted">Кроки не додано.</p>'}
@@ -1536,7 +1589,7 @@ export function modalTechnique(ctx, ex) {
     </div>
     ${alts.length ? `<div><h3>Чим замінити</h3><div class="pick-list">${alts.map((a) => `<button type="button" class="pick-item" data-action="tech" data-ex="${esc(a.id)}">${thumbVisual(a)}<span>${esc(a.name)}<small>${esc(EQUIPMENT[a.equipment])}</small></span></button>`).join('')}</div></div>` : ''}`;
   const foot = `
-    <button type="button" class="btn" data-action="fav" data-ex="${esc(ex.id)}">${fav ? '★ В обраному' : '☆ В обране'}</button>
+    <button type="button" class="btn fav-btn${fav ? ' on' : ''}" data-action="fav" data-ex="${esc(ex.id)}">${icon('star')}${fav ? 'В обраному' : 'В обране'}</button>
     ${inWorkout ? '<button type="button" class="btn btn-primary" data-action="modal-close">Повернутися до тренування</button>' : `<button type="button" class="btn btn-primary" data-action="tech-add" data-ex="${esc(ex.id)}">${ctx.draft ? 'Додати до тренування' : 'Почати з цією вправою'}</button>`}
     ${ex.custom ? `<button type="button" class="btn" data-action="custom-edit" data-ex="${esc(ex.id)}">Редагувати вправу</button><button type="button" class="btn btn-danger" data-action="custom-delete" data-ex="${esc(ex.id)}">Видалити вправу</button>` : ''}`;
   return modalShell(ex.name, body, foot);
@@ -1654,8 +1707,8 @@ export function modalFinish(ctx, w, prs) {
       <div class="wk-stat"><b>${stats.minutes} хв</b><span>Тривалість</span></div>
       ${stats.cardioMin ? `<div class="wk-stat"><b>${stats.cardioMin} хв</b><span>Кардіо${stats.km ? ` · ${esc(fmtNum(stats.km, 2))} км` : ''}</span></div>` : ''}
     </div>
-    ${prList ? `<div><h3>Нові рекорди 🏆</h3><ul class="small">${prList}</ul></div>` : '<p class="muted">Чудова робота! Продовжуйте в тому ж дусі.</p>'}`;
-  return modalShell('Тренування збережено 💪', body + nextTime(ctx, w), '<button type="button" class="btn btn-primary" data-action="modal-close">Готово</button>');
+    ${prList ? `<div><h3>Нові рекорди</h3><ul class="small">${prList}</ul></div>` : '<p class="muted">Чудова робота! Продовжуйте в тому ж дусі.</p>'}`;
+  return modalShell('Тренування збережено', body + nextTime(ctx, w), '<button type="button" class="btn btn-primary" data-action="modal-close">Готово</button>');
 }
 
 export function modalCustomExercise(ctx) {

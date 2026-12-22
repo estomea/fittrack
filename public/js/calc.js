@@ -278,7 +278,7 @@ export function heatLevel(sets) {
   return 3;
 }
 
-export const HEAT_COLORS = ['#2a2f3a', 'rgba(255, 59, 48, 0.3)', 'rgba(255, 59, 48, 0.65)', '#ff3b30'];
+export const HEAT_COLORS = ['var(--muscle-idle)', 'var(--m1)', 'var(--m2)', 'var(--m3)']; // theme colours, see styles.css
 
 export function heatColor(sets) {
   return HEAT_COLORS[heatLevel(sets)];

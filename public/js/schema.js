@@ -448,7 +448,7 @@ export function sanitizeSettings(s) {
       .slice(0, 120);
     for (const [k, v] of entries) planOverrides[k] = v;
   }
-  // Light «Крейда» theme is the default; a dark theme is kept only if the user picked it.
+  // Light «Фарфор» theme is the default; a dark theme is kept only if the user picked it.
   const themeChosen = src.themeChosen === true;
   return {
     units: enumOf(src.units, ['kg', 'lbs'], DEFAULT_SETTINGS.units),

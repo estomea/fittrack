@@ -333,12 +333,12 @@ describe('Muscle heatmap load', () => {
     assert.equal(load.lats, undefined);
   });
   test('maps set counts onto the four-step colour scale', () => {
-    assert.equal(calc.heatColor(0), '#2a2f3a');
-    assert.equal(calc.heatColor(1), 'rgba(255, 59, 48, 0.3)');
-    assert.equal(calc.heatColor(5.5), 'rgba(255, 59, 48, 0.3)');
-    assert.equal(calc.heatColor(6), 'rgba(255, 59, 48, 0.65)');
-    assert.equal(calc.heatColor(11.5), 'rgba(255, 59, 48, 0.65)');
-    assert.equal(calc.heatColor(12), '#ff3b30');
+    assert.equal(calc.heatColor(0), 'var(--muscle-idle)');
+    assert.equal(calc.heatColor(1), 'var(--m1)');
+    assert.equal(calc.heatColor(5.5), 'var(--m1)');
+    assert.equal(calc.heatColor(6), 'var(--m2)');
+    assert.equal(calc.heatColor(11.5), 'var(--m2)');
+    assert.equal(calc.heatColor(12), 'var(--m3)');
   });
 });
 
@@ -716,7 +716,7 @@ describe('UI rendering', async () => {
       const withoutMedia = html.replace(/<img class="(ex-media|thumb-img)" src="https:\/\/raw\.githubusercontent\.com\/[^"]*"[^>]*>/g, '').replace(/"[^"]*"/g, '""');
       assert.doesNotMatch(withoutMedia, /<(img|script|iframe)\b/, 'injected element');
     }
-    assert.match(outputs[1], /class="pr-badge">🏆 Рекорд</);
+    assert.match(outputs[1], /class="pr-badge">Рекорд</);
     assert.match(outputs[1], /class="set-row done pr"/);
     assert.match(outputs[2], /= 36 кг разом/);
     assert.match(outputs[1], /Минулого разу 16 кг × 10/);
@@ -887,7 +887,7 @@ describe('Gym UX rendering', async () => {
     clean(ui.renderWorkout({ ...base, noteEdit: 'a', noteDraft: evil }));
     const menu = ui.modalExerciseMenu(base, 'a');
     clean(menu);
-    assert.match(menu, /\+ Розминка/);
+    assert.match(menu, /Додати розминку/);
     assert.match(menu, /Розʼєднати суперсет/);
     const plankMenu = ui.modalExerciseMenu(base, 'c');
     assert.doesNotMatch(plankMenu, /Розминка/);
@@ -1013,7 +1013,7 @@ describe('Minimal workout UI (v1.2)', async () => {
     assert.match(card, /data-action="tech"/);
     assert.match(card, /data-action="ex-menu"/);
     const menu = ui.modalExerciseMenu(base, 'a');
-    for (const label of ['\\+ Розминка', 'Замінити вправу', 'Нотатка', 'Суперсет', 'Видалити']) assert.match(menu, new RegExp(label));
+    for (const label of ['\Додати розминку', 'Замінити вправу', 'Нотатка', 'Суперсет', 'Видалити']) assert.match(menu, new RegExp(label));
   });
 
   test('set rows have type badge, grey previous result, weight & reps inputs, one −/+ pair and a check', () => {
@@ -1093,31 +1093,31 @@ describe('Native mobile shell (iOS HIG / Material 3)', () => {
     return m[2];
   };
 
-  test('safe areas, clean 4-tab bar, «Залізо» palette (dark first) and local Cyrillic fonts', () => {
+  test('safe areas, clean 4-tab bar, «Фарфор» / «Титан» palettes and local Cyrillic fonts', () => {
     assert.match(html, /viewport-fit=cover/);
     assert.match(css, /env\(safe-area-inset-top/);
     assert.match(css, /env\(safe-area-inset-bottom/);
     assert.match(rule('.tabbar'), /grid-template-columns: repeat\(4, 1fr\)/);
     // local fonts with Cyrillic (і, ї, є, ґ = U+0400-045F, U+0490-0491) and system fallbacks
-    assert.match(rule(':root'), /--font: 'Onest', -apple-system, BlinkMacSystemFont/);
-    assert.match(rule(':root'), /--f-display: 'Onest'/);
-    for (const fam of ['onest']) {
+    assert.match(rule(':root'), /--font: 'Fixel', -apple-system, BlinkMacSystemFont/);
+    assert.match(rule(':root'), /--f-display: 'Fixel Display'/);
+    for (const fam of ['fixel']) {
       for (const sub of ['cyrillic', 'latin']) {
         assert.match(css, new RegExp(`url\\(fonts/${fam}-${sub}\\.woff2\\)`));
         assert.ok(fs.existsSync(path.join(PUBLIC, 'fonts', `${fam}-${sub}.woff2`)), `${fam}-${sub}`);
       }
     }
     assert.match(css, /unicode-range: U\+0301, U\+0400-045F, U\+0490-0491/);
-    // light «Крейда» theme by default …
+    // light «Фарфор» theme by default …
     assert.match(html, /<html lang="uk" data-theme="light">/);
-    assert.match(rule(":root[data-theme='light']"), /--bg: #f4f5f3/);
-    assert.match(rule(":root[data-theme='light']"), /--text: #1b1f1d/);
-    assert.match(rule(":root[data-theme='light']"), /--accent: #2b59d9/);
+    assert.match(rule(":root[data-theme='light']"), /--bg: #e9edf2/);
+    assert.match(rule(":root[data-theme='light']"), /--text: #131a26/);
+    assert.match(rule(":root[data-theme='light']"), /--accent: #1d3573/);
     assert.match(rule(":root[data-theme='light']"), /--accent-ink: #ffffff/);
-    // … and the dark «Графіт» theme via the switch
-    assert.match(rule(':root'), /--bg: #16191d/);
-    assert.match(rule(':root'), /--text: #e9ebe8/);
-    assert.match(rule(':root'), /--accent: #7d9bff/);
+    // … and the dark «Титан» theme via the switch
+    assert.match(rule(':root'), /--bg: #1b1e23/);
+    assert.match(rule(':root'), /--text: #eef0f3/);
+    assert.match(rule(':root'), /--accent: #c9d6e8/);
     // content never slides under the tab bar
     assert.match(rule('main#views'), /calc\(84px \+ env\(safe-area-inset-bottom\)\)/);
     assert.match(rule('.card'), /border: 0; border-radius: var\(--radius\)/);
@@ -1230,22 +1230,21 @@ describe('Weekly plan, stability and home dashboard', async () => {
   test('home screen: title with date, settings button, schedule card, legend and next workout', () => {
     const html = ui.renderWorkout(ctx());
     clean(html);
-    assert.match(html, /<h1>Тренування<\/h1><p class="screen-date">Вівторок, 1 грудня<\/p>/);
+    assert.match(html, /<p>Вівторок, 1 грудня<\/p>/);
     assert.match(html, /data-tab="profile" data-anchor="settings" aria-label="Налаштування"/);
-    assert.match(html, /Мій розклад і стабільність/);
-    assert.match(html, /0 тиж\. поспіль/);
+    assert.match(html, /<b>0<i>тиж\.<\/i><\/b><span>без пропусків/);
     assert.equal((html.match(/data-action="day-plan"/g) || []).length, 7);
-    assert.match(html, /class="wd today"/);
-    for (const cls of ['done', 'rest', 'planned']) assert.match(html, new RegExp(`wd-dot ${cls}`));
-    assert.match(html, /<span class="wd-label">—<\/span>/);
-    assert.match(html, /План<\/span>.*Виконано<\/span>.*Відпочинок<\/span>/s);
-    assert.match(html, /Серія поспіль без пропусків/);
-    assert.match(html, /Стабільність за місяць/);
-    assert.match(html, /Наступне тренування завтра/);
-    assert.match(html, /<div class="hero-title">Низ A<\/div>/);
-    assert.match(html, /Виконано підходів: 0 з 21/);
+    assert.match(html, /class="hm-day rest today"/);
+    for (const cls of ['done', 'rest', 'planned']) assert.match(html, new RegExp(`hm-day ${cls}`));
+    assert.match(html, /aria-label="Середа, 2 грудня: Низ A, заплановано"/);
+    assert.match(html, /<span>за місяць/);
+    assert.match(html, /<p class="hm-when">Завтра<\/p><h1 class="hm-title">Низ A<\/h1>/);
+    assert.match(html, /<dt>Підходи<\/dt><dd>21<\/dd>/);
+    assert.match(html, /<dt>Хвилини<\/dt><dd>\d+<\/dd>/);
+    assert.match(html, /<li class="on"><span>Ноги<\/span><b>\d+<\/b><\/li>/);
+    assert.equal((html.match(/<svg class="body /g) || []).length, 2, 'front and back');
+    assert.match(html, /fill="var\(--m3\)"/);
     assert.match(html, /data-action="start-day" data-program="tpl-upper-lower-db" data-day="tpl-ul-l1"/);
-    assert.doesNotMatch(html, /class="hero-play"/);
   });
 
   test('home screen shows the active workout with progress and «Продовжити»', () => {
@@ -1253,7 +1252,7 @@ describe('Weekly plan, stability and home dashboard', async () => {
     const draft = makeWorkout(today, [{ uid: 'a', exerciseId: 'db-hammer', sets: [s(true), s(true), s(false)] }], { name: 'Верх A', finishedAt: null });
     const home = ui.renderWorkout(ctx({ draft }));
     assert.match(home, /Йде тренування/);
-    assert.match(home, /Виконано підходів: 2 з 3/);
+    assert.match(home, /<dt>Підходи<\/dt><dd>2<i>\/3<\/i><\/dd>/);
     assert.match(home, /data-action="open-active"/);
     assert.match(home, /hero-fill w65/);
     const active = ui.renderWorkout(ctx({ draft, workoutScreen: 'active' }));
@@ -1827,7 +1826,7 @@ describe('Sleep, supplements and bot snapshot (v2.0.0)', async () => {
     assert.match(outs.sheet, /data-input="supp-time" data-idx="1" value="21:00"/);
     assert.match(outs.sheet, /data-action="supp-day" data-value="1" aria-pressed="true"/);
     assert.match(outs.home, /Сон: <b>7 год 50 хв<\/b>/);
-    assert.match(outs.home, /💊 1\/1/);
+    assert.match(outs.home, /Добавки 1\/1/);
     assert.match(outs.emptyHome, /data-action="profile-open" data-sub="supps"/);
     assert.equal(ui.APP_VERSION, JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version);
     assert.equal(ui.daysLabel([1, 2, 3, 4, 5]), 'у будні');
@@ -2078,7 +2077,7 @@ describe('Finished exercises collapse (v2.5.0)', async () => {
     assert.match(html, /20, 18 повт\./);
     assert.match(html, /class="done-ss">A1</);
     assert.match(html, /ex-done ss ss-last/);
-    assert.match(html, /🏆 Рекорд/);
+    assert.match(html, /pr-badge">Рекорд/);
     assert.doesNotMatch(html.replace(/"[^"]*"/g, '""'), /<[^>]*\sstyle=/);
   });
 });
@@ -2231,5 +2230,53 @@ describe('Set rating, short workout, progress photos (v2.8.0)', async () => {
     assert.match(html, /72 кг/);
     assert.match(html, /Наступне фото — через 21 день/);
     assert.match(ui.renderPhotos(base({ photos: { list: [] } })), /лише на цьому пристрої/);
+  });
+});
+
+describe('«Фарфор» and «Титан» design (v2.9.0)', async () => {
+  const ui = await import('../public/js/ui.js');
+  const css = fs.readFileSync(path.join(PUBLIC, 'styles.css'), 'utf8');
+  const tokens = (selector) => {
+    const block = css.slice(css.indexOf(`\n${selector} {`)).split('\n}')[0];
+    return Object.fromEntries([...block.matchAll(/--([a-z0-9-]+): (#[0-9a-f]{6});/g)].map((m) => [m[1], m[2]]));
+  };
+  const lum = (hex) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+
+  test('text is readable in both themes (WCAG AA)', () => {
+    for (const sel of [':root', ":root[data-theme='light']"]) {
+      const t = tokens(sel);
+      for (const bg of ['bg', 'card', 'card-2', 'row', 'inset', 'slab']) {
+        assert.ok(contrast(t.text, t[bg]) >= 7, `${sel} text on ${bg}`);
+        assert.ok(contrast(t.muted, t[bg]) >= 4.5, `${sel} muted on ${bg}: ${contrast(t.muted, t[bg]).toFixed(2)}`);
+      }
+      assert.ok(contrast(t['accent-ink'], t.accent) >= 4.5, `${sel} accent button`);
+      assert.ok(contrast(t['accent-text'], t.card) >= 4.5, `${sel} accent text`);
+      for (const [a, b] of [['m1', 'm2'], ['m2', 'm3']]) assert.ok(contrast(t[a], t[b]) >= 1.4, `${sel} ${a}/${b} differ`);
+    }
+  });
+
+  test('hero title: day letter apart, long names get a smaller size, free workout without a program', () => {
+    assert.deepEqual(ui.heroTitle('День B: акцент плечі'), { lead: 'день B', title: 'Плечі' });
+    assert.deepEqual(ui.heroTitle('Груди / Плечі / Трицепс'), { lead: '', title: 'Груди / Плечі / Трицепс' });
+    assert.deepEqual(ui.heroTitle('Ранок: '), { lead: '', title: 'Ранок' });
+    const base = { getEx, allExercises: EXERCISES, workouts: [], measurements: [], favorites: new Set(), notes: new Map(), draft: null, prSet: new Set(), folds: new Set(), today: '2026-12-22' };
+    const html = ui.renderWorkout({ ...base, settings: schema.sanitizeSettings({ activeProgramId: 'tpl-gym-lever' }), programs: PROGRAM_TEMPLATES });
+    assert.match(html, /hm-title long/);
+    const home = (activeProgramId, today) => ui.renderWorkout({ ...base, today, settings: schema.sanitizeSettings({ activeProgramId }), programs: PROGRAM_TEMPLATES });
+    const backDay = home('tpl-home-mwf', '2026-12-25'); // Friday: «День C: акцент спина й руки»
+    assert.match(backDay, /<li class="on"><span>Спина<\/span>/);
+    assert.match(backDay, /class="body body-front side"/, 'a back day shows the back');
+    assert.match(home('tpl-home-mwf', '2026-12-21'), /class="body body-back side"/, 'a chest day shows the front');
+    const own = { id: 'p', name: 'Порожня', days: [{ id: 'd', name: 'День', exercises: [] }] };
+    for (const programs of [[own], []]) {
+      const free = ui.renderWorkout({ ...base, settings: schema.sanitizeSettings({ activeProgramId: 'p' }), programs });
+      assert.match(free, /Вільне тренування/);
+      assert.match(free, /data-action="start-empty"/);
+      assert.doesNotMatch(free, /NaN|Infinity|undefined/);
+    }
   });
 });

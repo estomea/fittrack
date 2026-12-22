@@ -3,105 +3,115 @@
    the bottom third; every touch target is at least 44×44 px.
    Тема «Залізо»: графіт, крейдяний білий, сигнальний помаранчевий акцент,
    лайм для виконаного. Темна за замовчуванням, світла — перемикачем.
-   Шрифти локальні (офлайн, CSP font-src 'self'): Onest — весь текст і цифри
-   (тонкі великі цифри — головний акцент теми «Крейда»). Кирилиця з і, ї, є, ґ. */
+   Шрифти локальні (офлайн, CSP font-src 'self'): Fixel (MacPaw, ліцензія OFL) — весь текст і цифри
+   (тонкі великі цифри — головний акцент обох тем). Кирилиця з і, ї, є, ґ. */
 
-@font-face { font-family: 'Onest'; font-style: normal; font-weight: 100 900; font-display: swap; src: url(fonts/onest-cyrillic.woff2) format('woff2'); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
-@font-face { font-family: 'Onest'; font-style: normal; font-weight: 100 900; font-display: swap; src: url(fonts/onest-latin.woff2) format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+/* Один змінний файл: вужчий крій для тексту, ширший для заголовків і великих цифр. */
+@font-face { font-family: 'Fixel'; font-style: normal; font-weight: 100 900; font-stretch: 87.5%; font-display: swap; src: url(fonts/fixel-cyrillic.woff2) format('woff2'); unicode-range: U+0301, U+0400-045F, U+0490-0491; }
+@font-face { font-family: 'Fixel'; font-style: normal; font-weight: 100 900; font-stretch: 87.5%; font-display: swap; src: url(fonts/fixel-latin.woff2) format('woff2'); unicode-range: U+0020-00FF, U+02BC, U+2013-2014, U+2018-201E, U+2022, U+2026, U+2030, U+20AC, U+2116, U+2190-2193, U+2212, U+2215, U+2248, U+2264-2265; }
+@font-face { font-family: 'Fixel Display'; font-style: normal; font-weight: 100 900; font-stretch: 100%; font-display: swap; src: url(fonts/fixel-cyrillic.woff2) format('woff2'); unicode-range: U+0301, U+0400-045F, U+0490-0491; }
+@font-face { font-family: 'Fixel Display'; font-style: normal; font-weight: 100 900; font-stretch: 100%; font-display: swap; src: url(fonts/fixel-latin.woff2) format('woff2'); unicode-range: U+0020-00FF, U+02BC, U+2013-2014, U+2018-201E, U+2022, U+2026, U+2030, U+20AC, U+2116, U+2190-2193, U+2212, U+2215, U+2248, U+2264-2265; }
 
 :root {
-  /* Темна тема «Графіт»: холодний сірий і той самий синій акцент, що й у світлій */
-  --bg: #16191d;
-  --card: #1f2328;
-  --card-2: #292e34;        /* fills: buttons, chips, segmented controls */
-  --card-3: #343a41;        /* controls on top of fills */
-  --row: #292e34;           /* set rows inside a card */
-  --field: #1f2328;         /* number fields inside rows */
-  --sheet: #1f2328;         /* bottom sheets */
-  --sheet-item: #292e34;
-  --line: rgba(233, 235, 232, 0.08);
-  --line-strong: rgba(233, 235, 232, 0.16);
-  --text: #e9ebe8;
-  --muted: #949a9f;
-  --faint: #5f656b;
-  --accent: #7d9bff;
-  --accent-press: #6886f0;
-  --accent-soft: rgba(125, 155, 255, 0.13);
-  --accent-text: #9ab1ff;   /* помаранчевий як колір тексту */
-  --accent-ink: #10131a;    /* текст на помаранчевому */
-  --accent-2: #b9c8ff;
-  --hero: #7d9bff;
-  --done: #4cc38a;
-  --done-ink: #10131a;
-  --done-soft: rgba(76, 195, 138, 0.14);
+  /* Темна тема «Титан»: графіт і холодна сталь. Єдиний світлий метал — те, що ввімкнено або натискають */
+  --bg: #1b1e23;
+  --card: #23272d;
+  --card-2: #2e333a;
+  --card-3: #3a4049;
+  --row: #2a2f36;
+  --field: #1f2328;
+  --sheet: #23272d;
+  --sheet-item: #2e333a;
+  --line: rgba(238, 240, 243, 0.09);
+  --line-strong: rgba(238, 240, 243, 0.2);
+  --text: #eef0f3;
+  --muted: #9aa2ad;
+  --faint: #6b737e;
+  --accent: #c9d6e8;
+  --accent-press: #b2c2d8;
+  --accent-soft: rgba(201, 214, 232, 0.12);
+  --accent-text: #c9d6e8;
+  --accent-ink: #14171b;
+  --accent-2: #e6edf7;
+  --hero: #c9d6e8;
+  --done: #c9d6e8;
+  --done-ink: #14171b;
+  --done-soft: rgba(201, 214, 232, 0.13);
   --danger: #ff5a4e;
   --danger-soft: rgba(255, 90, 78, 0.15);
   --ok: #4cc38a;
   --warn: #f5b83d;
-  --info: #6fc3ff;
-  --body: #2c3238;
-  --body-line: #14171a;     /* контури й волокна м'язів */
-  --muscle-static: #333a41; /* м'язи, які не рахуються в аналітиці */
-  --muscle-idle: #465059;
+  --info: #8aa0c2;
+  --body: #2b3037;
+  --body-line: #14171b;
+  --muscle-static: #31373f;
+  --muscle-idle: #3a414b;
   --shadow: 0 -6px 30px rgba(0, 0, 0, 0.45);
-  --chrome: #16191d;
-  --inset: #292e34;         /* tiles inside a card */
-  --slab: #16191d;          /* таймер, табло, тости — завжди темна плита */
-  --slab-text: #e9ebe8;
+  --chrome: #1b1e23;
+  --inset: #2a2f36;
+  --slab: #14171b;
+  --slab-text: #eef0f3;
   --knurl: transparent;
   --radius: 14px;
   --gap: 16px;
-  --font: 'Onest', -apple-system, BlinkMacSystemFont, 'SF Pro Text', Roboto, 'Segoe UI', Arial, sans-serif;
-  --f-display: 'Onest', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --f-mono: 'Onest', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font: 'Fixel', -apple-system, BlinkMacSystemFont, 'SF Pro Text', Roboto, 'Segoe UI', Arial, sans-serif;
+  --f-display: 'Fixel Display', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --f-mono: 'Fixel', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --tabbar-h: 66px;
   --timer-h: 76px;
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-t: env(safe-area-inset-top, 0px);
   color-scheme: dark;
+  --m1: #56627a;
+  --m2: #8aa0c2;
+  --m3: #dfe9f8;
 }
 
 :root[data-theme='light'] {
-  /* Світла тема «Крейда»: холодний світлий фон, білі картки, синій акцент як диск на штанзі */
-  --bg: #f4f5f3;
+  /* Світла тема «Фарфор»: холодний фарфоровий фон, білі поверхні, navy — м'язи, кнопки й усе активне */
+  --bg: #e9edf2;
   --card: #ffffff;
-  --card-2: #eceeeb;
-  --card-3: #e0e3df;
-  --row: #f4f5f3;
+  --card-2: #eef1f5;
+  --card-3: #dfe4eb;
+  --row: #f1f4f8;
   --field: #ffffff;
   --sheet: #ffffff;
-  --sheet-item: #f4f5f3;
-  --line: rgba(27, 31, 29, 0.08);
-  --line-strong: rgba(27, 31, 29, 0.16);
-  --text: #1b1f1d;
-  --muted: #666c68;
-  --faint: #a4a9a5;
-  --accent: #2b59d9;
-  --accent-press: #2149bd;
-  --accent-soft: rgba(43, 89, 217, 0.09);
-  --accent-text: #2448b8;
+  --sheet-item: #f1f4f8;
+  --line: rgba(19, 26, 38, 0.08);
+  --line-strong: rgba(19, 26, 38, 0.18);
+  --text: #131a26;
+  --muted: #5d6677;
+  --faint: #a3acba;
+  --accent: #1d3573;
+  --accent-press: #162a5e;
+  --accent-soft: #e0e6f3;
+  --accent-text: #1d3573;
   --accent-ink: #ffffff;
-  --accent-2: #9db3f0;
-  --hero: #2b59d9;
-  --done: #2e9e68;
+  --accent-2: #6d85bd;
+  --hero: #1d3573;
+  --done: #1d3573;
   --done-ink: #ffffff;
-  --done-soft: rgba(46, 158, 104, 0.12);
+  --done-soft: #e0e6f3;
   --danger: #d92d20;
   --danger-soft: rgba(217, 45, 32, 0.08);
-  --ok: #24804f;
+  --ok: #24704f;
   --warn: #a86a12;
-  --info: #0e7490;
-  --body: #e9ece8;
-  --body-line: #98a199;
-  --muscle-static: #dfe4de;
-  --muscle-idle: #d0d6cf;
-  --shadow: 0 -6px 30px rgba(27, 31, 29, 0.10);
-  --chrome: #f4f5f3;
-  --inset: #f4f5f3;
-  --slab: #1b1f1d;
-  --slab-text: #f4f5f3;
+  --info: #5b7fb8;
+  --body: #fbfcfd;
+  --body-line: #aeb8c6;
+  --muscle-static: #e4e9ef;
+  --muscle-idle: #dde3ea;
+  --shadow: 0 -6px 30px rgba(19, 26, 38, 0.12);
+  --chrome: #e9edf2;
+  --inset: #f1f4f8;
+  --slab: #ffffff;
+  --slab-text: #131a26;
   --knurl: transparent;
   color-scheme: light;
+  --m1: #bcc8e2;
+  --m2: #6d85bd;
+  --m3: #1d3573;
+  --radius: 20px;
 }
 
 * { box-sizing: border-box; }
@@ -142,11 +152,6 @@ body.editor-on main#views { padding-bottom: 62vh; }
 .screen-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 4px 2px 0; }
 .screen-head h1 { font-size: 27.5px; line-height: 1.1; font-weight: 600; letter-spacing: -0.6px; margin: 0; }
 .screen-date { margin-top: 4px; color: var(--muted); font-size: 14px; font-weight: 500; }
-.head-btn {
-  display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; flex: 0 0 44px;
-  border-radius: 50%; border: 0; background: var(--card); color: var(--text);
-}
-.head-btn .ic { width: 22px; height: 22px; stroke-width: 1.8; }
 .center { text-align: center; }
 h2 { font-size: 14.5px; margin: 0 0 8px; }
 h3 { font-size: 14px; margin: 0 0 6px; }
@@ -346,7 +351,7 @@ textarea.input { min-height: 80px; resize: vertical; }
 .ex-head .help-btn { width: 32px; height: 32px; flex-basis: 32px; border-radius: 50%; background: var(--card-2); font-size: 14px; margin-right: 4px; }
 .yt-btn {
   display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 54px; border-radius: 14px;
-  text-decoration: none; color: #fff; background: #ff0033; font-size: 14.5px; font-weight: 500;
+  text-decoration: none; color: var(--text); background: var(--card-2); font-size: 14.5px; font-weight: 500;
 }
 .yt-btn:active { opacity: 0.85; }
 .yt-btn .yt-ic { width: 26px; height: 18px; flex: 0 0 auto; }
@@ -536,7 +541,7 @@ svg.body { display: block; }
 .heat-legend { display: flex; justify-content: center; gap: 18px; margin: 8px 0 10px; font-size: 11px; color: var(--muted); }
 .heat-legend span { display: flex; align-items: center; gap: 4px; }
 .heat-legend i { width: 14px; height: 14px; border-radius: 4px; display: inline-block; }
-.hl-0 { background: #2a2f3a; } .hl-1 { background: rgba(255, 59, 48, 0.3); } .hl-2 { background: rgba(255, 59, 48, 0.65); } .hl-3 { background: #ff3b30; }
+.hl-0 { background: var(--muscle-idle); } .hl-1 { background: var(--m1); } .hl-2 { background: var(--m2); } .hl-3 { background: var(--m3); }
 .muscle-info { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--card-2); }
 .chart { width: 100%; height: auto; display: block; touch-action: pan-y; }
 .chart .grid { stroke: var(--line); stroke-width: 1; }
@@ -649,35 +654,6 @@ svg.body { display: block; }
 .hold-box.running .rt-fill { transition: width 0.2s linear; }
 
 /* --------------------------------------------- home: plan & stability card */
-.plan-card { display: flex; flex-direction: column; gap: 12px; }
-.plan-card h2 { margin: 0; font-size: 14.5px; }
-.streak-pill {
-  display: inline-flex; align-items: center; gap: 4px; padding: 5px 10px; border-radius: 999px;
-  background: var(--inset); font-size: 12px; font-weight: 500; white-space: nowrap;
-}
-.week-strip { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
-.wd {
-  display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; min-height: 44px;
-  padding: 8px 0 6px; border: 0; border-radius: 14px; background: transparent; color: var(--text);
-}
-.wd.today { background: var(--accent-soft); }
-.wd-dow { font-size: 11px; font-weight: 500; color: var(--muted); }
-.wd.today .wd-dow { color: var(--accent); }
-.wd-dot {
-  display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 50%;
-  font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; border: 2px solid transparent;
-}
-.wd-dot.missed { border: 2px dashed var(--card-3); color: var(--muted); }
-.wd-dot.rest { background: var(--card-3); color: var(--muted); }
-.wd-dot.planned { border-color: var(--accent); color: var(--accent); }
-.wd-dot.done { background: var(--accent); color: #fff; }
-.wd-label {
-  max-width: 100%; padding: 0 2px; font-size: 10px; line-height: 1.2; color: var(--muted);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.wk-legend { display: flex; justify-content: center; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
-.wk-legend span { display: inline-flex; align-items: center; gap: 5px; }
-.wk-legend .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
 .dot.planned { border: 2px solid var(--accent); }
 .dot.done { background: var(--accent); }
 .dot.rest { background: var(--card-3); }
@@ -687,27 +663,7 @@ svg.body { display: block; }
 .mini-stat span { font-size: 12px; color: var(--muted); line-height: 1.3; }
 
 /* ------------------------------------------- home: next / active workout */
-.hero-card {
-  display: flex; flex-direction: column; gap: 4px; padding: 20px; border-radius: 20px;
-  background: var(--hero); color: #fff; box-shadow: 0 12px 28px -14px rgba(29, 99, 237, 0.7);
-}
-.hero-kicker { font-size: 12px; font-weight: 500; letter-spacing: 0; opacity: 0.85; }
-.hero-title { font-size: 20.5px; font-weight: 600; line-height: 1.2; letter-spacing: -0.3px; margin-top: 2px; }
-.hero-sub { font-size: 13px; opacity: 0.85; }
-.hero-bar { height: 6px; margin: 14px 0 10px; border-radius: 3px; background: rgba(255, 255, 255, 0.25); overflow: hidden; }
 .hero-fill { height: 100%; border-radius: 3px; background: #fff; width: 0; }
-.hero-row { display: flex; align-items: flex-end; gap: 12px; }
-.hero-progress { font-size: 13px; font-weight: 500; opacity: 0.95; margin-bottom: 12px; }
-.hero-btn {
-  min-height: 44px; padding: 0 20px; border: 0; border-radius: 999px;
-  background: rgba(255, 255, 255, 0.2); color: #fff; font-size: 14px; font-weight: 500;
-}
-.hero-play {
-  display: inline-flex; align-items: center; justify-content: center; width: 64px; height: 64px; flex: 0 0 64px;
-  border: 0; border-radius: 50%; background: #fff; color: var(--hero); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
-}
-.hero-play svg { width: 28px; height: 28px; fill: currentColor; margin-left: 3px; }
-.hero-play:active, .hero-btn:active { transform: scale(0.96); }
 
 /* day-plan sheet */
 .plan-opt.selected { box-shadow: inset 0 0 0 2px var(--accent); }
@@ -759,9 +715,9 @@ svg.body { display: block; }
 .pick-item { grid-template-columns: 44px 1fr; }
 .muscle-legend { display: flex; flex-direction: column; gap: 4px; }
 .mdot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
-.mdot.primary { background: #ff3b30; }
-.mdot.secondary { background: #3b82f6; }
-.mdot.focus { background: transparent; border: 2.5px solid #ff3b30; }
+.mdot.primary { background: var(--m3); }
+.mdot.secondary { background: var(--m1); }
+.mdot.focus { background: transparent; border: 2.5px solid var(--m3); }
 
 /* iOS Safari gives date inputs an intrinsic width wider than the card */
 input.input[type='date'] { display: block; min-width: 0; max-width: 100%; -webkit-appearance: none; appearance: none; text-align: left; }
@@ -789,8 +745,7 @@ body { font-family: var(--font); }
 h2 { font-family: var(--f-display); font-size: 14px; font-weight: 500; letter-spacing: -0.3px; }
 .modal-head h2 { font-family: var(--f-display); font-size: 16.5px; font-weight: 600; letter-spacing: -0.5px; }
 .ex-head .ex-title, .ex-title { font-family: var(--f-display); font-weight: 500; letter-spacing: -0.3px; }
-.fold-title, .se-label, .wk-stat span, .field > span, .cal-dow, .wd-dow { font-family: var(--f-mono); letter-spacing: 0; }
-.head-btn { width: 48px; height: 48px; flex-basis: 48px; border-radius: 14px; border: 1px solid var(--line); }
+.fold-title, .se-label, .wk-stat span, .field > span, .cal-dow { font-family: var(--f-mono); letter-spacing: 0; }
 
 /* Картки: тонка рамка замість однакових сірих плашок */
 .card { border: 1px solid var(--line); border-radius: var(--radius); }
@@ -838,17 +793,6 @@ h2 { font-family: var(--f-display); font-size: 14px; font-weight: 500; letter-sp
 .tab[aria-selected='true']::before { content: ''; position: absolute; top: -1px; left: 28%; right: 28%; height: 3px; border-radius: 0 0 3px 3px; background: var(--accent); }
 
 /* Головна: розклад тижня */
-.plan-card h2 { font-size: 14px; }
-.streak-pill { background: var(--accent-soft); color: var(--accent-text); font-family: var(--f-mono); }
-.wd { position: relative; border-radius: 12px; min-height: 84px; }
-.wd.today { background: transparent; }
-.wd.today::after { content: ''; position: absolute; bottom: 0; left: 28%; right: 28%; height: 3px; border-radius: 3px; background: var(--accent); }
-.wd.today .wd-dow { color: var(--text); }
-.wd-dot { width: 38px; height: 38px; font-family: var(--f-mono); font-size: 12.5px; }
-.wd-dot.done { background: var(--done); color: var(--done-ink); font-size: 14.5px; font-weight: 600; }
-.wd-dot.planned { border: 2.5px solid var(--accent); color: var(--accent-text); }
-.wd-dot.rest { background: var(--card-2); color: var(--faint); }
-.wd-dot.missed { border: 2px solid var(--faint); color: var(--faint); background: repeating-linear-gradient(-45deg, transparent 0 4px, var(--line) 4px 5px); }
 .dot.done { background: var(--done); }
 .dot.planned { border-color: var(--accent); }
 .mini-stats { gap: 0; border-top: 1px solid var(--line); padding-top: 4px; }
@@ -857,26 +801,7 @@ h2 { font-family: var(--f-display); font-size: 14px; font-weight: 500; letter-sp
 .mini-stat b { font-family: var(--f-display); font-size: 18px; letter-spacing: -0.8px; }
 
 /* Головна: плита «Наступне тренування» з насічкою грифа */
-.hero-card {
-  position: relative; overflow: hidden; isolation: isolate; border-radius: 22px; padding: 20px 18px;
-  background: var(--hero); color: var(--accent-ink); box-shadow: 0 16px 34px -18px rgba(43, 89, 217, 0.6);
-}
-.hero-card::before {
-  content: ''; position: absolute; inset: 0; z-index: -1;
-  background-image: repeating-linear-gradient(45deg, var(--knurl) 0 1.5px, transparent 1.5px 9px), repeating-linear-gradient(-45deg, var(--knurl) 0 1.5px, transparent 1.5px 9px);
-  -webkit-mask-image: linear-gradient(100deg, transparent 40%, #000 82%); mask-image: linear-gradient(100deg, transparent 40%, #000 82%);
-}
-.hero-kicker { font-family: var(--f-mono); font-size: 11.5px; letter-spacing: 0; opacity: 0.75; }
-.hero-title { font-family: var(--f-display); font-size: 21.5px; font-weight: 600; letter-spacing: -1px; line-height: 1.08; margin-top: 8px; }
-.hero-sub { font-weight: 500; opacity: 0.8; }
-.hero-bar { height: 8px; background: rgba(20, 20, 20, 0.16); }
 .hero-fill { background: var(--accent-ink); }
-.hero-progress { font-weight: 500; opacity: 0.85; }
-.hero-btn { min-height: 48px; background: rgba(20, 20, 20, 0.14); color: var(--accent-ink); font-weight: 600; }
-.hero-play {
-  width: 70px; height: 70px; flex-basis: 70px; background: var(--accent-ink); color: var(--accent);
-  box-shadow: inset 0 0 0 6px rgba(255, 255, 255, 0.06), inset 0 0 0 7px rgba(0, 0, 0, 0.45), 0 8px 22px rgba(0, 0, 0, 0.25);
-}
 .day-btn { min-height: 64px; border: 1px solid var(--line); background: var(--card-2); }
 .day-btn strong { font-weight: 500; }
 
@@ -1022,7 +947,7 @@ h2 { font-family: var(--f-display); font-size: 14px; font-weight: 500; letter-sp
 @keyframes tg-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
 
-/* ------------------------------------------------ тема «Крейда» (2.2)
+/* ------------------------------------------------ спокійна типографіка (2.2)
    Світлий мінімалізм: менший і легший текст, без штрихування й капслоку.
    Єдиний сміливий елемент — великі тонкі цифри (вага, таймер, статистика). */
 .view-head h1, .screen-head h1 { font-size: 24px; font-weight: 600; letter-spacing: -0.4px; }
@@ -1030,11 +955,7 @@ h2 { font-family: var(--f-display); font-size: 14px; font-weight: 500; letter-sp
 h2 { font-size: 16px; font-weight: 600; letter-spacing: -0.1px; }
 .modal-head h2 { font-size: 17px; font-weight: 600; letter-spacing: -0.2px; }
 .ex-head .ex-title, .ex-title { font-weight: 500; letter-spacing: 0; }
-.fold-title, .se-label, .wk-stat span, .field > span, .cal-dow, .wd-dow, .rt-label { letter-spacing: 0; font-weight: 400; }
-.hero-card { box-shadow: none; border-radius: 18px; }
-.hero-card::before { display: none; }
-.hero-kicker { font-size: 13px; font-weight: 400; opacity: 0.85; }
-.hero-title { font-size: 22px; font-weight: 600; letter-spacing: -0.4px; }
+.fold-title, .se-label, .wk-stat span, .field > span, .cal-dow, .rt-label { letter-spacing: 0; font-weight: 400; }
 .mini-stat b, .streak-num, .wk-stat b, .merge-stats b { font-weight: 300; letter-spacing: -0.5px; }
 .mini-stat b { font-size: 30px; }
 .rt-time, .wk-header .rt-time { font-weight: 300; font-size: 36px; letter-spacing: -1px; }
@@ -1045,13 +966,7 @@ h2 { font-size: 16px; font-weight: 600; letter-spacing: -0.1px; }
 #toast.pr { font-size: 14px; font-weight: 500; letter-spacing: 0; }
 .card { box-shadow: none; }
 .screen-head h1::after, .view-head h1::after { content: none; }
-.hero-card { background: var(--card); color: var(--text); border: 1px solid var(--line); }
-.hero-kicker, .hero-sub { color: var(--muted); opacity: 1; }
-.hero-bar { background: var(--card-2); height: 4px; }
 .hero-fill { background: var(--accent); }
-.hero-progress { color: var(--muted); font-weight: 400; }
-.hero-btn { background: var(--accent); color: var(--accent-ink); font-weight: 500; }
-.hero-play { background: var(--accent-soft); color: var(--accent); box-shadow: none; border: 0; }
 .seg { background: var(--card-2); }
 .seg button.active { background: var(--card); color: var(--text); box-shadow: 0 1px 3px rgba(27, 31, 29, 0.12); font-weight: 500; }
 .chip.active { background: var(--accent-soft); border-color: transparent; color: var(--accent-text); }
@@ -1080,9 +995,9 @@ h2 { font-size: 16px; font-weight: 600; letter-spacing: -0.1px; }
 .mload b { font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; }
 .mload-bar { height: 6px; border-radius: 3px; background: var(--muscle-static); overflow: hidden; }
 .mload-bar .hero-fill { display: block; }
-.mload-bar .hl-1 { background: rgba(255, 59, 48, 0.4); }
-.mload-bar .hl-2 { background: rgba(255, 59, 48, 0.7); }
-.mload-bar .hl-3 { background: #ff3b30; }
+.mload-bar .hl-1 { background: var(--m1); }
+.mload-bar .hl-2 { background: var(--m2); }
+.mload-bar .hl-3 { background: var(--m3); }
 
 /* 2.3.0: частини м'яза — усі варіанти видно одразу, без прокрутки */
 .part-row { flex-wrap: wrap; overflow: visible; }
@@ -1130,8 +1045,6 @@ body.effort-on main#views { padding-bottom: calc(190px + var(--timer-h) + env(sa
 .set-effort.e2::before { background: var(--accent); }
 .set-effort.e3::before { background: var(--danger); }
 
-.hero-btns { display: flex; flex-wrap: wrap; gap: 8px; }
-.hero-btn.alt { background: var(--card-2); color: var(--text); }
 .short-list { list-style: none; margin: 0; padding: 0; }
 .short-list li { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
 .short-list li:last-child { border-bottom: 0; }
@@ -1153,3 +1066,123 @@ body.effort-on main#views { padding-bottom: calc(190px + var(--timer-h) + env(sa
 .ph-preview { max-height: 38vh; }
 .ph-full { max-height: 62vh; }
 .modal-foot a.btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; color: var(--text); }
+
+/* ------------------------------------------------ «Фарфор» і «Титан» (2.9)
+   Головний екран: замість картки — тіло з м'язами наступного тренування. */
+.hm-bar { display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
+.hm-bar p { font-size: 15px; color: var(--muted); }
+.hm-gear { display: grid; place-items: center; width: 44px; height: 44px; margin-right: -10px; border: 0; background: none; color: var(--text); }
+.hm-gear svg { width: 22px; height: 22px; }
+.hm-hero { position: relative; }
+.hm-when { font-size: 15px; color: var(--muted); }
+.hm-title { font-family: var(--f-display); font-weight: 500; font-size: 46px; line-height: 1; letter-spacing: -1.6px; margin: 6px 0 0; overflow-wrap: break-word; }
+.hm-title.mid { font-size: 34px; letter-spacing: -1px; line-height: 1.05; }
+.hm-title.long { font-size: 27px; letter-spacing: -0.6px; line-height: 1.12; }
+.hm-note { font-size: 14px; color: var(--muted); margin-top: 12px; line-height: 1.45; }
+.hm-groups { list-style: none; margin: 18px 0 0; padding: 0; font-size: 15px; line-height: 1.65; color: var(--muted); }
+.hm-groups li { display: flex; gap: 10px; }
+.hm-groups li span { min-width: 78px; }
+.hm-groups b { font-weight: 400; font-variant-numeric: tabular-nums; }
+.hm-groups .on { color: var(--text); font-weight: 500; }
+.hm-groups .on b { font-weight: 500; }
+.hm-meta { display: flex; margin: 0; }
+.hm-meta div { display: flex; flex-direction: column-reverse; }
+.hm-meta dt { font-size: 13px; color: var(--muted); }
+.hm-meta dd { margin: 0; font-family: var(--f-display); font-weight: 400; font-size: 27px; line-height: 1.2; letter-spacing: -0.8px; }
+.hm-meta dd i { font-style: normal; color: var(--faint); }
+.hm-bar2 { height: 4px; border-radius: 4px; background: var(--card-3); overflow: hidden; }
+.hm-bar2 .hero-fill { display: block; }
+.hm-go { display: flex; gap: 8px; }
+.hm-start, .hm-alt { min-height: 56px; border: 0; font: 500 16px/1.1 var(--font); }
+.hm-start { flex: 1; }
+.hm-start:active, .hm-alt:active { transform: scale(0.985); }
+.hm-fig svg { display: block; }
+.hm-week { margin-top: 12px; display: grid; grid-template-columns: repeat(7, 1fr); }
+.hm-day { display: flex; flex-direction: column; align-items: center; gap: 8px; min-height: 66px; padding: 0; border: 0; background: none; color: var(--muted); }
+.hm-day span { font-size: 13px; }
+.hm-day.today span { color: var(--text); font-weight: 600; }
+.hm-day b { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; font: 500 15px/1 var(--f-display); color: var(--text); }
+.hm-day.rest b { color: var(--muted); font-weight: 400; }
+.hm-day.missed b { color: var(--muted); font-weight: 400; box-shadow: inset 0 0 0 1px var(--faint); }
+.hm-stats { display: grid; grid-template-columns: repeat(3, 1fr); padding: 0 8px; margin: 10px 0 12px; }
+.hm-stats b { display: block; font: 400 30px/1.1 var(--f-display); letter-spacing: -0.6px; }
+.hm-stats i { font: 400 15px/1 var(--font); letter-spacing: 0; margin-left: 3px; color: var(--muted); }
+.hm-stats span { font-size: 13px; color: var(--muted); }
+body, main#views { overflow-x: clip; }
+
+/* Фарфор: одна велика фігура стоїть на кнопці */
+:root[data-theme='light'] .hm-copy { position: relative; z-index: 1; min-height: 312px; padding-right: 172px; }
+:root[data-theme='light'] .hm-hero.free .hm-copy { min-height: 388px; }
+:root[data-theme='light'] .hm-meta { position: relative; z-index: 1; gap: 26px; margin-bottom: 26px; }
+:root[data-theme='light'] .hm-bar2 { position: relative; z-index: 1; margin: -10px 172px 26px 0; }
+:root[data-theme='light'] .hm-go { position: relative; z-index: 1; }
+:root[data-theme='light'] .hm-fig { position: absolute; right: -26px; bottom: 50px; width: 204px; }
+:root[data-theme='light'] .hm-fig svg { width: 204px; height: 418px; filter: drop-shadow(0 22px 26px rgba(40, 62, 110, 0.18)); }
+:root[data-theme='light'] .hm-fig .side { display: none; }
+:root[data-theme='light'] .hm-start { border-radius: 18px; background: var(--accent); color: #ffffff; }
+:root[data-theme='light'] .hm-alt { padding: 0 22px; border-radius: 18px; background: #ffffff; color: var(--text); }
+:root[data-theme='light'] .hm-week { padding: 18px 8px 14px; border-radius: 24px; background: #ffffff; }
+:root[data-theme='light'] .hm-day.done b { background: var(--accent); color: #ffffff; }
+:root[data-theme='light'] .hm-day.planned b { background: var(--accent-soft); color: var(--accent-text); }
+
+/* Титан: тіло спереду і ззаду на сталевій плиті */
+:root:not([data-theme='light']) .hm-title { font-weight: 400; letter-spacing: -1.2px; }
+:root:not([data-theme='light']) .hm-groups { display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 12px; font-size: 14px; }
+:root:not([data-theme='light']) .hm-groups li { gap: 5px; }
+:root:not([data-theme='light']) .hm-groups li span { min-width: 0; }
+:root:not([data-theme='light']) .hm-fig { display: flex; justify-content: center; gap: 6px; height: 318px; margin: 20px -16px 0; padding-top: 16px; overflow: hidden; background: linear-gradient(#2a2f36, #1f2328); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+:root:not([data-theme='light']) .hm-fig svg { width: 184px; height: 377px; flex: 0 0 auto; }
+:root:not([data-theme='light']) .hm-meta { justify-content: space-between; margin: 20px 4px 22px; }
+:root:not([data-theme='light']) .hm-meta dd { font-weight: 300; font-size: 36px; }
+:root:not([data-theme='light']) .hm-bar2 { margin: -6px 0 22px; }
+:root:not([data-theme='light']) .hm-start { border-radius: 10px; background: linear-gradient(#e6edf7, #b9c7db); color: #14171b; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7); }
+:root:not([data-theme='light']) .hm-alt { padding: 0 20px; border-radius: 10px; background: transparent; color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
+:root:not([data-theme='light']) .hm-day b { border-radius: 9px; }
+:root:not([data-theme='light']) .hm-day.done b { background: var(--accent); color: var(--accent-ink); }
+:root:not([data-theme='light']) .hm-day.planned b { box-shadow: inset 0 0 0 1px var(--accent); }
+:root:not([data-theme='light']) .hm-stats { padding-top: 20px; border-top: 1px solid var(--line); }
+:root:not([data-theme='light']) .hm-stats b { font-weight: 300; }
+:root:not([data-theme='light']) .card { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05); }
+
+/* Плити тренування й таймера: у «Фарфорі» білі, у «Титані» темні */
+.wk-header .rt-time, #rest-timer .rt-time { font-variant-numeric: tabular-nums; }
+:root[data-theme='light'] #rest-timer { box-shadow: none; border-top: 1px solid var(--line); }
+#rest-timer .icon-btn { background: var(--card-2); }
+#rest-timer .icon-btn[data-action='timer-skip'] { background: var(--accent); color: var(--accent-ink); }
+#toast { background: #131a26; color: #ffffff; }
+:root:not([data-theme='light']) #toast { background: #3a4049; }
+
+/* Чищення: лінійні іконки замість емодзі, спокійні кружечки, один стиль станів */
+.menu-ic .ic, .ex-note .ic, .streak-flame .ic, .sf-timer .ic, .cardio-head .ic { width: 20px; height: 20px; vertical-align: -4px; }
+.cardio-head .ic, .ex-note .ic { width: 16px; height: 16px; vertical-align: -3px; }
+.ex-note .ic { flex: 0 0 auto; margin-top: 2px; }
+.streak-flame { color: var(--accent-text); }
+.streak-flame .ic { width: 26px; height: 26px; }
+.group-btn .star { display: grid; place-items: center; color: var(--text); }
+.icon-btn.on { color: var(--accent-text); }
+.icon-btn.on .ic, .fav-btn.on .ic { fill: currentColor; }
+.tile-actions .icon-btn { background: var(--card-2); color: var(--muted); box-shadow: none; }
+.tile-actions .icon-btn.on { color: var(--accent-text); }
+.chip.active .badge { background: transparent; color: inherit; padding: 0; min-width: 0; }
+.q-chip b { font: 500 17px/1 var(--f-display); }
+.switch span { background: var(--card-3); }
+:root:not([data-theme='light']) .switch input:checked + span::after { background: var(--accent-ink); }
+.cal-day.selected { outline: 2px solid var(--text); outline-offset: 2px; }
+.cal-day.today { box-shadow: none; }
+.cal-day.today::after { content: ''; position: absolute; bottom: 5px; left: 50%; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: currentColor; }
+.cal-day { position: relative; }
+.btn-primary { font-weight: 500; }
+.accent-btn { background: var(--accent-soft); color: var(--accent-text); font-weight: 500; }
+
+@media (max-width: 359px) {
+  .hm-title { font-size: 38px; }
+  .hm-title.mid { font-size: 28px; }
+  .hm-title.long { font-size: 22px; }
+  :root[data-theme='light'] .hm-copy { padding-right: 132px; min-height: 292px; }
+  :root[data-theme='light'] .hm-fig, :root[data-theme='light'] .hm-fig svg { width: 180px; }
+  :root[data-theme='light'] .hm-fig svg { height: 369px; }
+  :root[data-theme='light'] .hm-meta { gap: 16px; }
+  .hm-day b { width: 34px; height: 34px; }
+  .hm-stats b { font-size: 25px; }
+  .hm-stats span { font-size: 11.5px; }
+}
