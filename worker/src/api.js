@@ -11,8 +11,9 @@ import {
 } from './accounts.js';
 import { ACCOUNT_DELETED } from './messages.js';
 import { recentMarks } from './marks.js';
+import { latestBackup, listBackups, readBackup, saveBackup, MAX_BACKUP_BODY } from './backups.js';
 
-export const API_VERSION = '2.1.0';
+export const API_VERSION = '2.2.0';
 const LOCAL_ORIGIN_RE = /^http:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/;
 
 // ------------------------------------------------------------------ CORS
@@ -104,7 +105,10 @@ export function registrationAllowed(ip, now = Date.now()) {
 /** status + «✅ Прийняв» marks from Telegram that the PWA should save as intakes. */
 async function statusWithMarks(user, env) {
   const date = localParts(Date.now(), userTimeZone(user)).date;
-  return { ...statusBody(user, env), supplementMarks: user.telegram_chat_id ? await recentMarks(env, user.id, date) : [] };
+  const body = { ...statusBody(user, env), supplementMarks: user.telegram_chat_id ? await recentMarks(env, user.id, date) : [] };
+  // No "backup" key at all = this server has no backup table yet; null = no backup saved yet.
+  try { body.backup = await latestBackup(env, user.id); } catch (err) { console.error('backup status:', err && err.message); }
+  return body;
 }
 
 function statusBody(user, env) {
@@ -158,8 +162,9 @@ export async function handleApi(request, env, url) {
     '/api/sync': 'POST',
     '/api/account': 'DELETE',
   };
-  if (!routes[path]) return json(404, { error: 'not_found' }, cors);
-  if (routes[path] !== method) return json(405, { error: 'method_not_allowed' }, cors);
+  const isBackup = path === '/api/backup' && (method === 'GET' || method === 'POST');
+  if (!routes[path] && path !== '/api/backup') return json(404, { error: 'not_found' }, cors);
+  if (!isBackup && routes[path] !== method) return json(405, { error: 'method_not_allowed' }, cors);
 
   const user = await authenticate(request, env);
   if (!user) return json(401, { error: 'unauthorized' }, cors);
@@ -215,6 +220,22 @@ export async function handleApi(request, env, url) {
     if (stmts.length) await env.DB.batch(stmts);
     const updated = { ...user, timezone: tz, settings_json: settingsJSON, last_sync_at: stmts.length ? ts : user.last_sync_at };
     return json(200, { ok: true, changed: stmts.length > 0, ...(await statusWithMarks(updated, env)) }, cors);
+  }
+
+  if (isBackup) {
+    // Accounts without Telegram are removed after a week, so a backup there would be a false promise.
+    if (!user.telegram_chat_id) return json(409, { error: 'telegram_required' }, cors);
+    if (method === 'GET') {
+      const date = url.searchParams.get('date');
+      if (date === null) return json(200, { backups: await listBackups(env, user.id) }, cors);
+      const found = await readBackup(env, user.id, date);
+      return found ? json(200, found, cors) : json(404, { error: 'backup_not_found' }, cors);
+    }
+    const body = await readJsonBody(request, MAX_BACKUP_BODY);
+    if (body.error) return json(body.error, { error: body.error === 413 ? 'payload_too_large' : body.error === 415 ? 'json_required' : 'invalid_json' }, cors);
+    const now = Date.now();
+    const res = await saveBackup(env, user.id, body.value, localParts(now, userTimeZone(user)).date, now);
+    return res.error ? json(res.status, { error: res.error }, cors) : json(200, { ok: true, backup: res.backup }, cors);
   }
 
   if (path === '/api/account') {

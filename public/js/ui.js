@@ -192,7 +192,17 @@ function daySets(day) {
 
 /** Home screen: «time to make a backup» (not shown when everything is already saved). */
 function renderBackupCard(ctx) {
-  const r = backupReminder(ctx.lastExport, ctx.workouts, ctx.today, ctx.backupSnooze);
+  const cloud = ctx.tg && ctx.tg.cloud;
+  if (cloud && cloud.offer) {
+    return `<section class="card stack backup-card" aria-label="Копія на сервері">
+      <h2>Знайдено вашу копію</h2>
+      <p class="muted small">На сервері є ${cloud.offer.workouts} ${plural(cloud.offer.workouts, 'тренування', 'тренування', 'тренувань')}, збережено ${esc(fmtSyncTime(cloud.offer.savedAt))}. Відновити на цьому пристрої?</p>
+      <div class="row"><button type="button" class="btn btn-primary grow" data-action="cloud-restore" data-date="${esc(cloud.offer.date)}">Відновити</button><button type="button" class="btn grow" data-action="cloud-skip">Не потрібно</button></div>
+    </section>`;
+  }
+  // A backup on the server counts as well as an exported file.
+  const saved = [ctx.lastExport, cloud && cloud.savedAt].filter(Boolean).sort().pop() || null;
+  const r = backupReminder(saved, ctx.workouts, ctx.today, ctx.backupSnooze);
   if (!r) return '';
   const when = r.never ? 'Резервної копії ще не було.' : `Остання копія — ${r.days} ${plural(r.days, 'день', 'дні', 'днів')} тому.`;
   return `<section class="card stack backup-card" aria-label="Резервна копія">
@@ -1184,7 +1194,7 @@ function renderTodayCard(input) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '2.6.0';
+export const APP_VERSION = '2.7.0';
 
 // ------------------------------------------------------ Telegram bot (2.1.0)
 
@@ -1203,6 +1213,31 @@ function fmtSyncTime(iso) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return 'ще не було';
   return d.toLocaleString('uk-UA', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
+/** «Копія на сервері» inside «Резервні копії». */
+export function renderCloud(tg) {
+  const c = tg && tg.cloud;
+  if (!tg || tg.phase === 'off') return '';
+  let body;
+  if (!tg.linked) body = '<p class="muted small">Підключіть Telegram у розділі вище — і тренування зберігатимуться на сервері самі. На новому телефоні досить знову підключити той самий Telegram.</p>';
+  else if (!c || !c.supported) body = '<p class="muted small">Сервер зараз недоступний або ще не вміє зберігати копії.</p>';
+  else if (c.offer) {
+    body = `<p class="small">Знайдено копію: ${c.offer.workouts} ${plural(c.offer.workouts, 'тренування', 'тренування', 'тренувань')}, ${esc(fmtSyncTime(c.offer.savedAt))}.</p>
+      <div class="row"><button type="button" class="btn btn-primary grow" data-action="cloud-restore" data-date="${esc(c.offer.date)}">Відновити</button><button type="button" class="btn grow" data-action="cloud-skip">Не потрібно</button></div>`;
+  } else {
+    body = `<p class="small">${c.savedAt ? `<b class="ok">Зберігається автоматично.</b> Остання копія: ${esc(fmtSyncTime(c.savedAt))}, ${c.workouts} ${plural(c.workouts, 'тренування', 'тренування', 'тренувань')}.` : 'Копія збережеться автоматично після першого тренування.'}</p>
+      <div class="row"><button type="button" class="btn grow" data-action="cloud-save"${c.busy ? ' disabled' : ''}>Зберегти зараз</button><button type="button" class="btn grow" data-action="cloud-list">Відновити</button></div>
+      <p class="muted tiny">Зберігаються копії за останні 7 днів із записами. Якщо відключити Telegram, вони видаляються.</p>`;
+  }
+  return `<div class="stack cloud-box"><h3>На сервері</h3>${body}${c && c.error ? `<p class="tg-error small" role="alert">${esc(c.error)}</p>` : ''}</div>`;
+}
+
+/** Which day to restore. */
+export function modalCloudList(list) {
+  const rows = list.map((b) => `<button type="button" class="btn btn-block" data-action="cloud-restore" data-date="${esc(b.date)}">${esc(fmtSyncTime(b.savedAt))} · ${b.workouts} ${plural(b.workouts, 'тренування', 'тренування', 'тренувань')}</button>`).join('');
+  return modalShell('Копії на сервері', `<div class="stack">${rows || '<p class="muted">На сервері ще немає копій.</p>'}</div>`,
+    '<button type="button" class="btn btn-block" data-action="modal-close">Закрити</button>');
 }
 
 /** Card «Telegram-бот та нагадування»: off / idle / waiting / linked. */
@@ -1303,8 +1338,10 @@ export function renderProfile(input) {
       <div class="set-line"><div class="lbl">Вага грифа, кг</div>${seg([[20, '20'], [15, '15'], [10, '10'], [7, '7']], s.barbellKg, 'set', 'barbellKg')}</div>
       <p class="muted small">Скільки пар блинів доступно (для калькулятора):</p>
       <div class="plates-grid">${plates}</div>`)}
-    ${fold(ctx, 'backup', 'Резервні копії', ctx.lastExport ? `Останній експорт: ${esc(new Date(ctx.lastExport).toLocaleDateString('uk-UA'))}` : 'Експорт / імпорт .json', `
-      <p class="muted small">Дані зберігаються лише на цьому пристрої. Робіть експорт регулярно — файл .json можна відновити на будь-якому пристрої.</p>
+    ${fold(ctx, 'backup', 'Резервні копії', ctx.tg && ctx.tg.cloud && ctx.tg.cloud.on && ctx.tg.cloud.savedAt ? `На сервері: ${esc(fmtSyncTime(ctx.tg.cloud.savedAt))}` : ctx.lastExport ? `Останній експорт: ${esc(new Date(ctx.lastExport).toLocaleDateString('uk-UA'))}` : 'Експорт / імпорт .json', `
+      ${renderCloud(ctx.tg)}
+      ${ctx.tg && ctx.tg.phase !== 'off' ? '<h3>У файлі</h3>' : ''}
+      <p class="muted small">Файл .json можна відновити на будь-якому пристрої, навіть без Telegram.</p>
       <div class="row">
         <button type="button" class="btn btn-primary grow" data-action="export">Експорт .json</button>
         <button type="button" class="btn grow" data-action="import">Імпорт .json</button>

@@ -1,4 +1,4 @@
-// FitTrack — bot.js (2.1.0)
+// FitTrack — bot.js (2.2.0)
 // Client of the FitTrack Telegram-bot API: zero-config device registration,
 // one-time Telegram link, offline sync queue and reminder preferences.
 // DOM-free: storage, fetch and timers are injected, so Node tests can drive it
@@ -26,6 +26,7 @@ export const NOTIF_LABELS = Object.freeze({
 export const META_ACCOUNT = 'tg.account';
 export const META_PREFS = 'tg.prefs';
 export const META_STATUS = 'tg.status';
+export const META_CLOUD = 'tg.cloud';
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -33,6 +34,7 @@ const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 const LINK_RE = /^https:\/\/t\.me\/[A-Za-z0-9_]{5,64}\?start=[A-Za-z0-9_-]{20,64}$/;
 export const POLL_EVERY_MS = 3000;
 export const POLL_FOR_MS = 2 * 60 * 1000;
+export const CLOUD_EVERY_MS = 3 * 60 * 1000; // small edits are saved at most this often; a new workout at once
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 export function sanitizeNotify(raw) {
@@ -78,15 +80,57 @@ function apiErrorText(status, data) {
   if (status === 0) return 'Немає зʼєднання із сервером бота. Перевірте інтернет і спробуйте ще раз.';
   if (status === 401) return 'Сервер бота не впізнав цей пристрій.';
   if (status === 403) return 'Сервер бота не приймає запити з цієї адреси застосунку.';
+  if (status === 409 && code === 'telegram_required') return 'Спочатку підключіть Telegram.';
   if (status === 413) return 'Забагато даних для синхронізації.';
+  if (status === 507) return 'На сервері закінчилося місце для копій. Збережіть копію у файл.';
   if (status === 429) return 'Забагато спроб. Спробуйте трохи пізніше.';
   if (status === 503 && code === 'bot_not_configured') return 'Бот ще не налаштований адміністратором.';
   return `Помилка сервера бота (${status}).`;
 }
 
+const BACKUP_DATE = (v) => typeof v === 'string' && DATE_RE.test(v);
+
+/** Backup description from the server: { date, savedAt, workouts } or null. */
+export function sanitizeCloudMeta(raw) {
+  if (!isObj(raw) || !BACKUP_DATE(raw.date) || typeof raw.savedAt !== 'string' || Number.isNaN(Date.parse(raw.savedAt))) return null;
+  return { date: raw.date, savedAt: new Date(raw.savedAt).toISOString(), workouts: Number.isInteger(raw.workouts) && raw.workouts >= 0 ? raw.workouts : 0 };
+}
+
+function toBase64(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return btoa(bin);
+}
+
+async function pipe(bytes, stream) {
+  return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+}
+
+/** Text → 'gz1.<base64>' (or 'js1.<base64>' where the browser cannot compress). */
+export async function packText(text) {
+  const bytes = new TextEncoder().encode(text);
+  if (typeof CompressionStream !== 'function') return `js1.${toBase64(bytes)}`;
+  return `gz1.${toBase64(await pipe(bytes, new CompressionStream('gzip')))}`;
+}
+
+export async function unpackText(packed) {
+  const m = typeof packed === 'string' ? /^(gz1|js1)\.([A-Za-z0-9+/]+={0,2})$/.exec(packed) : null;
+  if (!m) throw new Error('Копія на сервері пошкоджена.');
+  const bytes = Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0));
+  if (m[1] === 'js1') return new TextDecoder().decode(bytes);
+  if (typeof DecompressionStream !== 'function') throw new Error('Оновіть браузер, щоб відновити цю копію.');
+  return new TextDecoder().decode(await pipe(bytes, new DecompressionStream('gzip')));
+}
+
+async function sha256(text) {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 /**
  * store: { getMeta, setMeta, deleteMeta, queuePut, queueAll, queueDelete } (storage.js in the browser).
  * getSnapshot: () => buildBotSnapshot(...) of the current data.
+ * getBackup: async () => ({ backup, workouts, records }) — the same object as the .json export.
  * onChange(event): called after every state change ('linked' when Telegram was just connected).
  * onMarks(marks): «✅ Прийняв» pressed in Telegram — the app saves them as supplement intakes.
  */
@@ -95,6 +139,7 @@ export function createBotClient({
   fetchImpl = (...args) => globalThis.fetch(...args),
   store,
   getSnapshot,
+  getBackup = null,
   onChange = () => {},
   onMarks = async () => {},
   isOnline = () => !globalThis.navigator || globalThis.navigator.onLine !== false,
@@ -117,12 +162,20 @@ export function createBotClient({
   let retryTimer = 0;
   let retryDelay = 0;
   let flushing = null;
+  // Backups on the server. ready: this device may write there (nothing foreign is waiting for the user's decision).
+  const NO_CLOUD = Object.freeze({ ready: false, hash: '', savedAt: null, workouts: 0 });
+  let cloud = { ...NO_CLOUD };
+  let cloudLatest = null;
+  let cloudSupported = false;
+  let cloudBusy = null;
+  let cloudError = '';
+  let cloudTimer = 0;
   let again = false;
 
   const emit = (event) => { try { onChange(event || 'change'); } catch { /* UI errors must not break sync */ } };
   const effectiveTz = () => (prefs.tzAuto ? detectTimeZone() : prefs.timezone);
 
-  async function request(path, { method = 'GET', body, auth = true } = {}) {
+  async function request(path, { method = 'GET', body, auth = true, timeout = 10000 } = {}) {
     const headers = {};
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (auth) {
@@ -131,7 +184,7 @@ export function createBotClient({
       headers.Authorization = `Bearer ${account.deviceSecret}`;
     }
     const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
-    const timer = ctrl ? timers.setTimeout(() => ctrl.abort(), 10000) : 0;
+    const timer = ctrl ? timers.setTimeout(() => ctrl.abort(), timeout) : 0;
     let res;
     try {
       res = await fetchImpl(api + path, {
@@ -170,6 +223,66 @@ export function createBotClient({
     };
     if (status.linked && waiting) { waiting = false; linkUrl = ''; stopPolling(); }
     if (status.linked && !wasLinked) emit('linked');
+    applyCloud(data);
+  }
+
+  // ------------------------------------------------- backups on the server
+
+  function applyCloud(data) {
+    if (!('backup' in data)) return; // an older server without backups
+    const had = Boolean(cloudOffer());
+    cloudSupported = true;
+    cloudLatest = sanitizeCloudMeta(data.backup);
+    // Nothing on the server yet: this device may start saving. Otherwise the user decides first
+    // (restore or not), so that an empty new phone never replaces the backup of the old one.
+    if (status.linked && !cloud.ready && !cloudLatest) {
+      setCloud({ ready: true }).then(() => (getBackup ? schedule('cloud') : null)).catch(() => {}); // the first backup, right after linking
+    }
+    if (Boolean(cloudOffer()) !== had) emit('cloud');
+  }
+
+  function cloudOffer() {
+    return cloudSupported && status.linked && !cloud.ready ? cloudLatest : null;
+  }
+
+  async function setCloud(patch) {
+    cloud = { ...cloud, ...patch };
+    await store.setMeta(META_CLOUD, cloud);
+  }
+
+  const cloudOn = () => Boolean(getBackup && account && api && cloudSupported && status.linked && cloud.ready);
+
+  /** Save a full backup when something changed. Returns true when it was sent. */
+  async function saveCloud({ force = false } = {}) {
+    if (!cloudOn() || !isOnline()) return false;
+    if (cloudBusy) return cloudBusy;
+    cloudBusy = (async () => {
+      const { backup, workouts, records } = await getBackup();
+      if (!records) return false;
+      const hash = await sha256(JSON.stringify({ ...backup, exportedAt: null }));
+      if (hash === cloud.hash) return false;
+      const wait = Date.parse(cloud.savedAt || 0) + CLOUD_EVERY_MS - now();
+      if (!force && workouts === cloud.workouts && wait > 0) {
+        if (!cloudTimer) cloudTimer = timers.setTimeout(() => { cloudTimer = 0; saveCloud().catch(() => {}); }, wait);
+        return false;
+      }
+      const res = await request('/api/backup', { method: 'POST', body: { workouts, data: await packText(JSON.stringify(backup)) }, timeout: 45000 });
+      const meta = sanitizeCloudMeta(res.backup);
+      if (!meta) throw new Error('Некоректна відповідь сервера бота.');
+      cloudLatest = meta;
+      await setCloud({ hash, savedAt: meta.savedAt, workouts });
+      cloudError = '';
+      return true;
+    })();
+    try {
+      return await cloudBusy;
+    } catch (e) {
+      cloudError = e.message;
+      throw e;
+    } finally {
+      cloudBusy = null;
+      emit('cloud');
+    }
   }
 
   async function resetAccount() {
@@ -179,6 +292,11 @@ export function createBotClient({
     stopPolling();
     status = { linked: false, active: false, telegramName: null, lastSyncAt: null };
     pending = 0;
+    cloud = { ...NO_CLOUD };
+    cloudLatest = null;
+    cloudError = '';
+    if (cloudTimer) { timers.clearTimeout(cloudTimer); cloudTimer = 0; }
+    await store.deleteMeta(META_CLOUD);
     await store.deleteMeta(META_ACCOUNT);
     await store.deleteMeta(META_STATUS);
     const items = await store.queueAll();
@@ -251,6 +369,7 @@ export function createBotClient({
         pending = (await store.queueAll()).length;
         retryDelay = 0;
         error = '';
+        saveCloud().catch(() => {}); // its error is shown next to the backup
         return true;
       } catch (e) {
         if (e.status === 401) { await resetAccount(); return false; }
@@ -301,6 +420,15 @@ export function createBotClient({
       }
       const st = await store.getMeta(META_STATUS);
       if (isObj(st) && account) status = { linked: st.linked === true, active: st.active === true, telegramName: typeof st.telegramName === 'string' ? st.telegramName : null, lastSyncAt: typeof st.lastSyncAt === 'string' ? st.lastSyncAt : null };
+      const c = await store.getMeta(META_CLOUD);
+      if (isObj(c) && account) {
+        cloud = {
+          ready: c.ready === true,
+          hash: typeof c.hash === 'string' ? c.hash : '',
+          savedAt: typeof c.savedAt === 'string' && !Number.isNaN(Date.parse(c.savedAt)) ? c.savedAt : null,
+          workouts: Number.isInteger(c.workouts) ? c.workouts : 0,
+        };
+      }
       pending = (await store.queueAll()).length;
       emit();
       if (!account) return;
@@ -327,7 +455,39 @@ export function createBotClient({
         timezone: effectiveTz(),
         tzAuto: prefs.tzAuto,
         detectedTz: detectTimeZone(),
+        cloud: {
+          supported: cloudSupported,
+          on: cloudOn(),
+          offer: cloudOffer(),
+          savedAt: cloud.savedAt,
+          workouts: cloud.workouts,
+          busy: Boolean(cloudBusy),
+          error: cloudError,
+        },
       };
+    },
+
+    saveCloud,
+
+    /** Backups kept on the server, newest first. */
+    async listCloud() {
+      const res = await request('/api/backup');
+      return (Array.isArray(res.backups) ? res.backups : []).map(sanitizeCloudMeta).filter(Boolean);
+    },
+
+    /** The .json text of one backup. */
+    async readCloud(date) {
+      if (!BACKUP_DATE(date)) throw new Error('Копію не знайдено.');
+      const res = await request(`/api/backup?date=${date}`, { timeout: 45000 });
+      return unpackText(res.data);
+    },
+
+    /** The user restored the found backup or does not need it: from now on this device saves its own. */
+    async acceptCloud() {
+      if (cloud.ready) return;
+      await setCloud({ ready: true });
+      emit('cloud');
+      await schedule('data');
     },
 
     /** «Підключити Telegram»: register if needed (reusing an existing account), get a one-time link, start polling. */

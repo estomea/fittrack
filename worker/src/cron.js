@@ -49,6 +49,7 @@ export async function runCron(env, now = Date.now()) {
       db.prepare('DELETE FROM user_snapshots WHERE user_id IN (SELECT id FROM users WHERE telegram_chat_id IS NULL AND updated_at < ?)').bind(cutoff),
       db.prepare('DELETE FROM telegram_link_tokens WHERE user_id IN (SELECT id FROM users WHERE telegram_chat_id IS NULL AND updated_at < ?)').bind(cutoff),
       db.prepare('DELETE FROM supplement_marks WHERE user_id IN (SELECT id FROM users WHERE telegram_chat_id IS NULL AND updated_at < ?)').bind(cutoff),
+      db.prepare('DELETE FROM cloud_backups WHERE user_id IN (SELECT id FROM users WHERE telegram_chat_id IS NULL AND updated_at < ?)').bind(cutoff),
       db.prepare('DELETE FROM users WHERE telegram_chat_id IS NULL AND updated_at < ?').bind(cutoff),
       db.prepare('DELETE FROM supplement_marks WHERE date < ?').bind(addDaysKey(new Date(now).toISOString().slice(0, 10), -(MARKS_KEEP_DAYS + 1))),
     );

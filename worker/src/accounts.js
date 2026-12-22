@@ -69,6 +69,7 @@ export function deleteAccountStatements(db, userId) {
     db.prepare('DELETE FROM telegram_link_tokens WHERE user_id = ?').bind(userId),
     db.prepare('DELETE FROM user_snapshots WHERE user_id = ?').bind(userId),
     db.prepare('DELETE FROM supplement_marks WHERE user_id = ?').bind(userId),
+    db.prepare('DELETE FROM cloud_backups WHERE user_id = ?').bind(userId),
     db.prepare('DELETE FROM users WHERE id = ?').bind(userId),
   ];
 }
@@ -113,7 +114,13 @@ export async function linkTelegram(env, token, chatId, name, now = Date.now(), {
   const previous = await db.prepare('SELECT id FROM users WHERE telegram_chat_id = ? AND id != ?').bind(chat, user.id).first();
   const stmts = [];
   // The chat was linked to an older FitTrack account (e.g. a reinstalled app): move it to the new one.
-  if (previous) stmts.push(...unlinkStatements(db, previous.id, now));
+  // Its backups move too — this is how a lost phone's workouts are restored: the Telegram chat is the key.
+  if (previous) {
+    stmts.push(
+      ...unlinkStatements(db, previous.id, now),
+      db.prepare('UPDATE OR REPLACE cloud_backups SET user_id = ? WHERE user_id = ?').bind(user.id, previous.id),
+    );
+  }
   stmts.push(
     db.prepare('UPDATE users SET telegram_chat_id = ?, telegram_name = ?, telegram_active = 1, updated_at = ? WHERE id = ?')
       .bind(chat, name || null, nowISO(now), user.id),

@@ -1,4 +1,4 @@
-// FitTrack Telegram bot 2.1.0 — Cloudflare Worker entry point.
+// FitTrack Telegram bot 2.2.0 — Cloudflare Worker entry point.
 //   fetch     → /api/* for the FitTrack PWA and /api/webhook/telegram for Telegram
 //   scheduled → Cron Trigger: reminders and housekeeping
 // Bindings (wrangler.toml): DB (D1). Secrets: BOT_TOKEN, WEBHOOK_SECRET.
@@ -18,7 +18,7 @@ export default {
       }
       if (url.pathname.startsWith('/api/')) return await handleApi(request, env, url);
       if (url.pathname === '/') {
-        return new Response('FitTrack Telegram bot API 2.1.0. Перевірка: /api/health', {
+        return new Response('FitTrack Telegram bot API 2.2.0. Перевірка: /api/health', {
           headers: { 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff' },
         });
       }

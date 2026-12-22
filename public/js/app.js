@@ -1137,6 +1137,7 @@ async function showImport(result, source) {
   }
   const stats = await storage.previewMerge(result.value);
   state.pendingImport = result.value;
+  state.pendingCloud = false;
   openModal(ui.modalImport({ stats, counts: countLive(result.value.data), exportedAt: result.value.exportedAt, source }), 'import');
 }
 
@@ -1145,6 +1146,53 @@ async function onImportFile(file) {
   if (file.size > 5 * 1024 * 1024) { toast('Файл завеликий (максимум 5 МБ)'); return; }
   const text = await file.text();
   await showImport(storage.parseBackupText(text), file.name);
+}
+
+/** Everything the .json export has, for the automatic backup on the server. */
+async function cloudBackup() {
+  const backup = await storage.exportBackup(state.settings);
+  const counts = countLive(backup.data);
+  return { backup, workouts: counts.workouts, records: Object.values(counts).reduce((a, n) => a + n, 0) };
+}
+
+async function cloudSave() {
+  try {
+    toast(await state.bot.saveCloud({ force: true }) ? 'Копію збережено на сервері' : 'На сервері вже найновіша копія');
+  } catch (err) {
+    toast(err.message, 5000);
+  }
+  renderView('profile');
+}
+
+async function cloudList() {
+  try {
+    openModal(ui.modalCloudList(await state.bot.listCloud()), 'cloud');
+  } catch (err) {
+    toast(err.message, 5000);
+  }
+}
+
+async function cloudRestore(date) {
+  try {
+    toast('Завантажуємо копію…');
+    const text = await state.bot.readCloud(date);
+    await showImport(storage.parseBackupText(text), 'сервер FitTrack');
+    state.pendingCloud = Boolean(state.pendingImport);
+  } catch (err) {
+    toast(err.message, 5000);
+  }
+}
+
+function cloudSkip() {
+  confirmModal({
+    title: 'Не відновлювати копію?',
+    text: 'Далі на сервері зберігатимуться дані цього пристрою. Старі копії ще залишаться у списку, доки їх не замінять нові (7 днів із записами).',
+    confirmLabel: 'Не відновлювати',
+  }, async () => {
+    await state.bot.acceptCloud();
+    renderView('workout');
+    renderView('profile');
+  });
 }
 
 async function applyImport(mode) {
@@ -1162,6 +1210,7 @@ async function applyImport(mode) {
       await storage.setMeta('lastExport', incoming.exportedAt);
     }
     state.pendingImport = null;
+    if (state.pendingCloud) { state.pendingCloud = false; await state.bot.acceptCloud(); }
     closeModal();
     await refreshData();
     if (state.draft) persistDraft();
@@ -1241,9 +1290,11 @@ function initBot() {
   state.bot = createBotClient({
     store: storage,
     getSnapshot: botSnapshot,
+    getBackup: cloudBackup,
     onMarks: applyBotMarks,
     onChange: (event) => {
       if (event === 'linked') toast('Telegram підключено ✅', 3500);
+      if (event === 'cloud' && !state.draft) renderView('workout'); // «Знайдено вашу копію» / reminder
       if (state.tab === 'profile' && !state.modal && !isEditingField()) renderView('profile');
     },
   });
@@ -1279,7 +1330,7 @@ async function tgSyncNow() {
 function tgDisconnect() {
   confirmModal({
     title: 'Відключити Telegram',
-    text: 'Нагадування припиняться, а ваші дані буде видалено із сервера бота. Тренування на цьому пристрої залишаться. Продовжити?',
+    text: 'Нагадування припиняться, а ваші дані й резервні копії буде видалено із сервера. Тренування на цьому пристрої залишаться. Продовжити?',
     confirmLabel: 'Відключити',
     danger: true,
   }, async () => {
@@ -1872,6 +1923,10 @@ async function onClick(e) {
     case 'server-push': await serverPush(); break;
     case 'server-pull': await serverPull(); break;
     case 'tg-connect': await tgConnect(); break;
+    case 'cloud-save': await cloudSave(); break;
+    case 'cloud-list': await cloudList(); break;
+    case 'cloud-restore': await cloudRestore(d.date); break;
+    case 'cloud-skip': cloudSkip(); break;
     case 'tg-cancel': state.bot.cancel(); break;
     case 'tg-sync': await tgSyncNow(); break;
     case 'tg-disconnect': tgDisconnect(); break;

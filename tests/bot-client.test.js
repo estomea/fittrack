@@ -298,3 +298,158 @@ describe('Telegram card (UI)', () => {
     assert.match(html, new RegExp(`FitTrack ${ui.APP_VERSION.replaceAll('.', '\\.')}`));
   });
 });
+
+describe('Automatic backups on the server (2.7.0)', () => {
+  const CHAT = 5150;
+  const makeData = (n) => {
+    const workouts = Array.from({ length: n }, (_, i) => schema.cleanWorkout({
+      id: `w${i}`, date: `2026-12-${String(i + 1).padStart(2, '0')}`, name: 'День А', startedAt: '2026-12-01T10:00:00.000Z', finishedAt: '2026-12-01T11:00:00.000Z', updatedAt: '2026-12-01T11:00:00.000Z',
+      exercises: [{ uid: 'a', exerciseId: 'db-goblet', sets: [{ id: `s${i}`, weight: 20, reps: 10, done: true }] }],
+    }));
+    return { backup: schema.buildBackup({ workouts }, schema.DEFAULT_SETTINGS), workouts: n, records: n };
+  };
+  function device(env, count) {
+    const d = { data: makeData(count), clock: Date.now(), store: memoryStore(), timers: fakeTimers(), events: [], posts: 0, env };
+    let ip = 0;
+    d.client = createBotClient({
+      apiUrl: API, store: d.store, timers: d.timers, getSnapshot: snapshot, isOnline: () => true, now: () => d.clock,
+      getBackup: async () => d.data, onChange: (e) => d.events.push(e),
+      fetchImpl: async (url, init) => {
+        if (url.endsWith('/api/backup') && init.method === 'POST') d.posts += 1;
+        ip += 1;
+        return worker.fetch(new Request(url, { method: init.method, headers: { ...init.headers, Origin: ORIGIN, 'CF-Connecting-IP': `203.0.113.${ip}` }, body: init.body }), env, { waitUntil() {} });
+      },
+    });
+    return d;
+  }
+  async function link(d) {
+    const url = await d.client.connect();
+    await pressStart(d.env, url, CHAT);
+    // The chat already belongs to another device: the bot asks, the user confirms.
+    const token = new URL(url).searchParams.get('start');
+    await worker.fetch(new Request(`${API}/api/webhook/telegram`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Telegram-Bot-Api-Secret-Token': WEBHOOK_SECRET },
+      body: JSON.stringify({ update_id: 2, callback_query: { id: '1', data: `relink:${token}`, from: { id: CHAT, first_name: 'Марко' }, message: { message_id: 1, chat: { id: CHAT, type: 'private' } } } }),
+    }), d.env, {});
+    await d.client.checkStatus();
+    assert.equal(d.client.view().phase, 'linked');
+  }
+  const newEnv = () => setup().env;
+
+  test('pack / unpack round-trip, also without CompressionStream', async () => {
+    const { packText, unpackText } = await import('../public/js/bot.js');
+    const text = JSON.stringify(makeData(30).backup);
+    const packed = await packText(text);
+    assert.match(packed, /^gz1\./);
+    assert.ok(packed.length < text.length / 2);
+    assert.equal(await unpackText(packed), text);
+    const CS = globalThis.CompressionStream;
+    try { globalThis.CompressionStream = undefined; const p = await packText('Привіт'); assert.match(p, /^js1\./); assert.equal(await unpackText(p), 'Привіт'); } finally { globalThis.CompressionStream = CS; }
+    await assert.rejects(unpackText('<b>'), /пошкоджена/);
+  });
+
+  test('saves after linking, skips unchanged data, throttles small edits but not a new workout', async () => {
+    const d = device(newEnv(), 3);
+    assert.equal(await d.client.saveCloud({ force: true }), false, 'nothing without Telegram');
+    await link(d);
+    assert.equal(d.client.view().cloud.on, true);
+    await new Promise((r) => setTimeout(r, 5));
+    assert.ok(d.store.queue.has('cloud'), 'the first backup is queued by linking itself');
+    assert.equal(await d.client.saveCloud(), true);
+    assert.equal(await d.client.saveCloud({ force: true }), false, 'unchanged');
+    d.data = { ...d.data, backup: { ...d.data.backup, settings: { ...d.data.backup.settings, restSuperset: 45 } } };
+    assert.equal(await d.client.saveCloud(), false, 'small edit waits');
+    d.clock += 4 * 60 * 1000;
+    assert.equal(await d.client.saveCloud(), true);
+    d.data = makeData(4);
+    assert.equal(await d.client.saveCloud(), true, 'a new workout is saved at once');
+    assert.equal(d.posts, 3);
+    assert.equal(d.client.view().cloud.workouts, 4);
+    const list = await d.client.listCloud();
+    assert.equal(list.length, 1, 'one backup per day');
+    assert.deepEqual(JSON.parse(await d.client.readCloud(list[0].date)).data.workouts, d.data.backup.data.workouts);
+  });
+
+  test('lost phone: the same Telegram on a new device offers the backup and nothing is overwritten before the decision', async () => {
+    const env = newEnv();
+    const old = device(env, 9);
+    await link(old);
+    await old.client.saveCloud();
+    const fresh = device(env, 1);
+    await link(fresh);
+    const v = fresh.client.view().cloud;
+    assert.equal(v.offer.workouts, 9);
+    assert.equal(v.on, false);
+    assert.ok(fresh.events.includes('cloud'));
+    assert.equal(await fresh.client.saveCloud({ force: true }), false);
+    const back = schema.sanitizeBackup(JSON.parse(await fresh.client.readCloud(v.offer.date)));
+    assert.equal(back.value.data.workouts.length, 9);
+    fresh.data = makeData(10);
+    await fresh.client.acceptCloud();
+    assert.equal(fresh.client.view().cloud.offer, null);
+    assert.equal(await fresh.client.saveCloud(), true);
+    await old.client.checkStatus();
+    assert.equal(old.client.view().cloud.on, false, 'the old phone no longer writes');
+    await assert.rejects(old.client.listCloud(), /підключіть Telegram/);
+  });
+
+  test('disconnect removes the backups; an older server without backups is not a problem', async () => {
+    const env = newEnv();
+    const d = device(env, 2);
+    await link(d);
+    await d.client.saveCloud();
+    await d.client.disconnect();
+    assert.equal(env.DB.rows('SELECT * FROM cloud_backups').length, 0);
+    assert.equal(d.client.view().cloud.savedAt, null);
+    const env2 = newEnv();
+    env2.DB.db.exec('DROP TABLE cloud_backups');
+    const u = await register2(env2);
+    const res = await worker.fetch(new Request(`${API}/api/status`, { headers: { 'X-User-Id': u.userId, Authorization: `Bearer ${u.deviceSecret}` } }), env2, {});
+    assert.equal(res.status, 200);
+    assert.equal('backup' in (await res.json()), false);
+  });
+
+  async function register2(env) {
+    const r = await worker.fetch(new Request(`${API}/api/register`, { method: 'POST', headers: { Origin: ORIGIN, 'CF-Connecting-IP': '203.0.113.250' } }), env, {});
+    return r.json();
+  }
+
+  test('server: validation, isolation, 7 days kept, size limits, orphan cleanup', async () => {
+    const b = await import('../worker/src/backups.js');
+    const { runCron } = await import('../worker/src/cron.js');
+    const env = newEnv();
+    const a = device(env, 2);
+    await link(a);
+    const acc = a.store.meta.get(META_ACCOUNT);
+    const other = await register2(env);
+    const h = (u) => ({ 'X-User-Id': u.userId, Authorization: `Bearer ${u.deviceSecret}`, 'Content-Type': 'application/json' });
+    const post = (u, body) => worker.fetch(new Request(`${API}/api/backup`, { method: 'POST', headers: h(u), body: JSON.stringify(body) }), env, {});
+    assert.equal((await post(acc, { data: '<script>' })).status, 400);
+    assert.equal((await post(acc, { data: `gz1.${'A'.repeat(1_100_000)}` })).status, 413);
+    assert.equal((await post(other, { data: 'gz1.AAAA' })).status, 409, 'no Telegram');
+    assert.equal((await post({ ...acc, deviceSecret: other.deviceSecret }, { data: 'gz1.AAAA' })).status, 401);
+    for (let i = 1; i <= 10; i += 1) assert.ok((await b.saveBackup(env, acc.userId, { data: 'gz1.AAAA', workouts: i }, `2026-11-${String(i).padStart(2, '0')}`)).backup);
+    const list = await b.listBackups(env, acc.userId);
+    assert.deepEqual(list.map((x) => x.date.slice(8)), ['10', '09', '08', '07', '06', '05', '04']);
+    assert.equal(await b.readBackup(env, other.userId, '2026-11-10'), null);
+    env.DB.db.exec(`UPDATE cloud_backups SET bytes = ${b.MAX_TOTAL_CHARS}`);
+    assert.equal((await b.saveBackup(env, acc.userId, { data: 'gz1.AAAA' }, '2026-11-11')).status, 507);
+    env.DB.db.exec("UPDATE users SET telegram_chat_id = NULL, updated_at = '2026-01-01T00:00:00.000Z'");
+    await runCron(env, Date.parse('2026-12-22T03:01:00Z'));
+    assert.equal(env.DB.rows('SELECT * FROM cloud_backups').length, 0);
+  });
+
+  test('screens: offer, automatic, not linked', async () => {
+    const env = newEnv();
+    const d = device(env, 2);
+    assert.match(ui.renderCloud(d.client.view()), /Підключіть Telegram/);
+    await link(d);
+    await d.client.saveCloud();
+    assert.match(ui.renderCloud(d.client.view()), /Зберігається автоматично/);
+    const fresh = device(env, 0);
+    await link(fresh);
+    const html = ui.renderCloud(fresh.client.view());
+    assert.match(html, /Знайдено копію: 2 тренування/);
+    assert.match(html, /data-action="cloud-restore" data-date="\d{4}-\d{2}-\d{2}"/);
+  });
+});

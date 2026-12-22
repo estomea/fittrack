@@ -198,7 +198,7 @@ describe('Registration and device authentication', () => {
     const r = await call(ctx.env, 'GET', '/api/health');
     assert.equal(r.status, 200);
     assert.equal(r.json.ok, true);
-    assert.equal(r.json.version, '2.1.0');
+    assert.equal(r.json.version, '2.2.0');
   });
 });
 
