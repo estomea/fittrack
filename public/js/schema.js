@@ -37,6 +37,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   plates: Object.freeze({ '25': 4, '20': 2, '15': 2, '10': 2, '5': 2, '2.5': 2, '1.25': 2 }),
   restCompound: 120,
   restIsolation: 75,
+  restSuperset: 60, // once after the whole pair
   sound: true,
   vibration: true,
   wakeLock: true,
@@ -456,6 +457,7 @@ export function sanitizeSettings(s) {
     plates,
     restCompound: Math.round(num(src.restCompound, 15, 900, DEFAULT_SETTINGS.restCompound)),
     restIsolation: Math.round(num(src.restIsolation, 15, 900, DEFAULT_SETTINGS.restIsolation)),
+    restSuperset: Math.round(num(src.restSuperset, 15, 900, DEFAULT_SETTINGS.restSuperset)),
     sound: typeof src.sound === 'boolean' ? src.sound : DEFAULT_SETTINGS.sound,
     vibration: typeof src.vibration === 'boolean' ? src.vibration : DEFAULT_SETTINGS.vibration,
     wakeLock: typeof src.wakeLock === 'boolean' ? src.wakeLock : DEFAULT_SETTINGS.wakeLock,

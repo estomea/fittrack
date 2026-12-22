@@ -79,6 +79,7 @@ const state = {
   audio: null,
   serverAvailable: false,
   lastExport: null,
+  backupSnooze: null, // 'YYYY-MM-DD': do not show the backup reminder before this day
   folds: new Set(),
   openDone: new Set(), // finished exercises the user opened again (they are collapsed by default)
   cardioRun: null, // { uid, setId, startedAt, base, tick } while the cardio stopwatch runs
@@ -153,6 +154,7 @@ function ctx() {
     phaseMode: state.phaseMode,
     serverAvailable: state.serverAvailable,
     lastExport: state.lastExport,
+    backupSnooze: state.backupSnooze,
     tg: state.bot ? state.bot.view() : null,
     today: todayKey(),
   };
@@ -548,7 +550,8 @@ function completeSet(we, set) {
   } else if (!calc.nextStep(state.draft.exercises, we.uid, we.sets.indexOf(set))) {
     stopRest(); // the last set of the workout: nothing to rest for
   } else if (calc.shouldStartRest(state.draft.exercises, we.uid)) {
-    startRest(calc.restSeconds(ex, state.settings));
+    const ss = calc.supersetInfo(state.draft.exercises, we.uid);
+    startRest(calc.restSeconds(ex, state.settings, Boolean(ss && ss.inSuperset)));
   } else {
     const info = calc.supersetInfo(state.draft.exercises, we.uid);
     const nextEx = getEx(state.draft.exercises[info.start + info.position + 1].exerciseId);
@@ -1120,6 +1123,7 @@ async function doExport() {
     state.lastExport = backup.exportedAt;
     await storage.setMeta('lastExport', backup.exportedAt);
     renderView('profile');
+    renderView('workout'); // the reminder on the home screen goes away
     toast('Резервну копію збережено');
   } catch (err) {
     toast(`Помилка експорту: ${err.message}`, 5000);
@@ -1152,6 +1156,10 @@ async function applyImport(mode) {
       const token = state.settings.serverToken;
       state.settings = storage.saveSettings({ ...res.settings, serverToken: token });
       applyTheme();
+    }
+    if (mode === 'overwrite' && incoming.exportedAt) { // everything here is already in that file
+      state.lastExport = incoming.exportedAt;
+      await storage.setMeta('lastExport', incoming.exportedAt);
     }
     state.pendingImport = null;
     closeModal();
@@ -1854,6 +1862,11 @@ async function onClick(e) {
       break;
     }
     case 'export': await doExport(); break;
+    case 'backup-later':
+      state.backupSnooze = calc.addDays(todayKey(), 3);
+      renderView('workout');
+      await storage.setMeta('backupSnooze', state.backupSnooze);
+      break;
     case 'import': byId('file-import').click(); break;
     case 'import-apply': await applyImport(d.mode); break;
     case 'server-push': await serverPush(); break;
@@ -2098,6 +2111,7 @@ async function boot() {
     await storage.openDB();
     await refreshData();
     state.lastExport = await storage.getMeta('lastExport');
+    state.backupSnooze = await storage.getMeta('backupSnooze');
   } catch (err) {
     toast(`Не вдалося відкрити базу даних: ${err.message}`, 8000);
     state.exMap = new Map(EXERCISES.map((e) => [e.id, e]));

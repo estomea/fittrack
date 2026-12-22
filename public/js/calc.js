@@ -580,7 +580,9 @@ export function weightSteps(ex, units) {
   return db ? [1, 2.5] : [2.5, 5];
 }
 
-export function restSeconds(ex, settings) {
+/** Rest after a set: a superset has its own (shorter) rest, taken once after the whole pair. */
+export function restSeconds(ex, settings, inSuperset = false) {
+  if (inSuperset) return settings.restSuperset;
   return ex && ex.compound ? settings.restCompound : settings.restIsolation;
 }
 
@@ -588,6 +590,26 @@ export function fmtClock(totalSeconds) {
   const s = Math.max(0, Math.round(totalSeconds));
   const m = Math.floor(s / 60);
   return `${m}:${String(s % 60).padStart(2, '0')}`;
+}
+
+// ------------------------------------------------------------- backups
+
+export const BACKUP_DAYS = 14;
+
+/**
+ * Backup reminder: null, or { days, workouts, never } when there are workouts that are not in any backup
+ * and the last export (or, without exports, the first workout) was at least two weeks ago.
+ */
+export function backupReminder(lastExport, workouts, todayKey, snoozeUntil = null) {
+  if (snoozeUntil && todayKey < snoozeUntil) return null;
+  const done = (workouts || []).filter((w) => !w.deletedAt && w.finishedAt);
+  const at = lastExport ? new Date(lastExport) : null;
+  const known = at && Number.isFinite(at.getTime());
+  const unsaved = known ? done.filter((w) => new Date(w.updatedAt || w.finishedAt) > at) : done;
+  if (!unsaved.length) return null;
+  const from = known ? dateKey(at) : done.reduce((min, w) => (w.date < min ? w.date : min), todayKey);
+  const days = Math.round((parseDateKey(todayKey) - parseDateKey(from)) / 86400000);
+  return days >= BACKUP_DAYS ? { days, workouts: unsaved.length, never: !known } : null;
 }
 
 // ------------------------------------------------------------- warm-up

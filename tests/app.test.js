@@ -2082,3 +2082,57 @@ describe('Finished exercises collapse (v2.5.0)', async () => {
     assert.doesNotMatch(html.replace(/"[^"]*"/g, '""'), /<[^>]*\sstyle=/);
   });
 });
+
+describe('Superset rest (v2.5.1)', async () => {
+  const ui = await import('../public/js/ui.js');
+  test('supersets have their own rest, 60 s by default; other exercises are unchanged', () => {
+    const s = schema.sanitizeSettings({});
+    assert.equal(s.restSuperset, 60);
+    assert.equal(calc.restSeconds(getEx('db-hammer'), s, true), 60);
+    assert.equal(calc.restSeconds(getEx('db-hammer'), s), 75);
+    assert.equal(calc.restSeconds(getEx('db-bench-flat'), s), 120);
+    assert.equal(calc.restSeconds(getEx('db-bench-flat'), s, true), 60);
+  });
+  test('the setting is validated, kept in backups and old settings get the default', () => {
+    assert.equal(schema.sanitizeSettings({ restIsolation: 90 }).restSuperset, 60);
+    assert.equal(schema.sanitizeSettings({ restSuperset: 45 }).restSuperset, 45);
+    assert.equal(schema.sanitizeSettings({ restSuperset: 5 }).restSuperset, schema.sanitizeSettings({ restIsolation: 5 }).restIsolation === 15 ? 15 : 60);
+    const html = ui.renderProfile({ settings: schema.sanitizeSettings({}), getEx, allExercises: EXERCISES, workouts: [], measurements: [], programs: PROGRAM_TEMPLATES, favorites: new Set(), notes: new Map(), folds: new Set(), today: '2026-12-22' });
+    assert.match(html, /Суперсети \(після пари\)/);
+    assert.match(html, /data-key="restSuperset" data-delta="-15"/);
+  });
+});
+
+describe('Backup reminder (v2.6.0)', async () => {
+  const ui = await import('../public/js/ui.js');
+  const w = (date) => makeWorkout(date, [{ uid: 'a', exerciseId: 'db-goblet', sets: [makeSet()] }], { updatedAt: `${date}T17:00:00.000Z` });
+  const today = '2026-12-22';
+
+  test('appears two weeks after the last backup and only when there is something new', () => {
+    const list = [w('2026-12-01'), w('2026-12-10'), w('2026-12-20')];
+    assert.deepEqual(calc.backupReminder('2026-12-05T12:00:00.000Z', list, today), { days: 17, workouts: 2, never: false });
+    assert.equal(calc.backupReminder('2026-12-09T12:00:00.000Z', list, today), null, '13 days');
+    assert.equal(calc.backupReminder('2026-12-08T12:00:00.000Z', list, today).days, 14);
+    assert.equal(calc.backupReminder('2026-12-02T12:00:00.000Z', [w('2026-12-01')], today), null, 'everything is saved');
+    assert.equal(calc.backupReminder(null, [], today), null);
+  });
+
+  test('never exported: counted from the first workout; snooze and deleted workouts', () => {
+    assert.deepEqual(calc.backupReminder(null, [w('2026-12-01'), w('2026-12-20')], today), { days: 21, workouts: 2, never: true });
+    assert.equal(calc.backupReminder(null, [w('2026-12-15')], today), null);
+    assert.equal(calc.backupReminder(null, [w('2026-12-01')], today, '2026-12-25'), null);
+    assert.ok(calc.backupReminder(null, [w('2026-12-01')], today, today), 'shown again on the snooze day');
+    assert.equal(calc.backupReminder(null, [{ ...w('2026-12-01'), deletedAt: '2026-12-02T00:00:00.000Z' }], today), null);
+    assert.ok(calc.backupReminder('garbage', [w('2026-12-01')], today).never);
+  });
+
+  test('home screen card: text and buttons; hidden when not needed', () => {
+    const c = (over) => ({ settings: schema.sanitizeSettings({}), getEx, allExercises: EXERCISES, workouts: [w('2026-12-01'), w('2026-12-20')], measurements: [], programs: PROGRAM_TEMPLATES, favorites: new Set(), notes: new Map(), draft: null, folds: new Set(), today, lastExport: '2026-12-01T10:00:00.000Z', backupSnooze: null, ...over });
+    const html = ui.renderWorkout(c());
+    assert.match(html, /Остання копія — 21 день тому\. Не збережено: 2 тренування/);
+    assert.match(html, /data-action="export">Зберегти копію/);
+    assert.match(html, /data-action="backup-later"/);
+    assert.match(ui.renderWorkout(c({ lastExport: null })), /Резервної копії ще не було/);
+    assert.doesNotMatch(ui.renderWorkout(c({ lastExport: '2026-12-21T10:00:00.000Z' })), /backup-card/);
+  });
+});

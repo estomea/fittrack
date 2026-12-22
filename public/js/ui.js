@@ -6,7 +6,7 @@
 
 import {
   fmtNum, fmtWeight, fmtTonnage, toDisplay, unitLabel, dumbbellHint, weightInMode,
-  weightSteps, exerciseDone, lastPerformance, matchPrevSet, progressionAdvice, workoutStats, weeklyStreak, dayStatus, monthGrid, regionLoad, heatColor, heatLevel,
+  weightSteps, backupReminder, exerciseDone, lastPerformance, matchPrevSet, progressionAdvice, workoutStats, weeklyStreak, dayStatus, monthGrid, regionLoad, heatColor, heatLevel,
   personalRecords, exerciseSeries, calcPlates, parseDateKey, round, supersetInfo, fmtClock, gymStepKg,
   weekStrip, monthConsistency, nextPlannedDay, planForDate, fmtPace, fmtCardio, fmtPaceSpeed, cardioSeconds,
   cardioSummary, cardioSessions, fmtDuration, sleepMinutes, sleepSummary, supplementDay, supplementAdherence,
@@ -190,6 +190,18 @@ function daySets(day) {
   return day ? day.exercises.reduce((n, x) => n + (Number(x.sets) || 0), 0) : 0;
 }
 
+/** Home screen: «time to make a backup» (not shown when everything is already saved). */
+function renderBackupCard(ctx) {
+  const r = backupReminder(ctx.lastExport, ctx.workouts, ctx.today, ctx.backupSnooze);
+  if (!r) return '';
+  const when = r.never ? 'Резервної копії ще не було.' : `Остання копія — ${r.days} ${plural(r.days, 'день', 'дні', 'днів')} тому.`;
+  return `<section class="card stack backup-card" aria-label="Резервна копія">
+      <h2>Збережіть резервну копію</h2>
+      <p class="muted small">${when} Не збережено: ${r.workouts} ${plural(r.workouts, 'тренування', 'тренування', 'тренувань')}. Дані є лише на цьому пристрої, тож збережіть файл у «Файли», хмару або надішліть собі.</p>
+      <div class="row"><button type="button" class="btn btn-primary grow" data-action="export">Зберегти копію</button><button type="button" class="btn grow" data-action="backup-later">Пізніше</button></div>
+    </section>`;
+}
+
 function renderHome(ctx) {
   const { settings, workouts, today } = ctx;
   const program = activeProgram(ctx);
@@ -266,6 +278,7 @@ function renderHome(ctx) {
           <button type="button" class="hero-btn" ${hero.action}>${esc(hero.label)}</button></div>
       </div>
     </section>
+    ${renderBackupCard(ctx)}
     ${renderTodayCard(ctx)}
     <details class="card fold" data-fold="start-other"${ctx.folds && ctx.folds.has('start-other') ? ' open' : ''}>
       <summary><span class="fold-name">Інше тренування</span><span class="fold-sum">${program ? esc(program.name) : ''}</span></summary>
@@ -1171,7 +1184,7 @@ function renderTodayCard(input) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '2.5.0';
+export const APP_VERSION = '2.6.0';
 
 // ------------------------------------------------------ Telegram bot (2.1.0)
 
@@ -1275,6 +1288,7 @@ export function renderProfile(input) {
       <h2>Таймер відпочинку та звук</h2>
       ${restLine('restCompound', 'Базові вправи')}
       ${restLine('restIsolation', 'Ізолюючі вправи')}
+      ${restLine('restSuperset', 'Суперсети (після пари)')}
       ${sw('sound', 'Звуковий сигнал', 'Три короткі сигнали')}
       ${sw('vibration', 'Вібрація', 'Не підтримується на iPhone')}
       ${sw('wakeLock', 'Не вимикати екран', 'Під час активного тренування')}
