@@ -10,6 +10,7 @@ import * as ui from './ui.js';
 import { phaseFrame, exerciseLoad, bodySprite } from './svg-anatomy.js';
 import { allMediaUrls, MEDIA_HOST } from './media.js';
 import { createBotClient } from './bot.js';
+import * as photos from './photos.js';
 
 /** Static element ids of index.html (verified by the test suite). */
 export const VIEW_IDS = {
@@ -79,6 +80,10 @@ const state = {
   audio: null,
   serverAvailable: false,
   lastExport: null,
+  effort: null, // { uid, setId }: the finished set the effort bar asks about
+  shortPlan: null, // { programId, dayId, minutes } of the «Мало часу» sheet
+  photos: { list: null, pose: 'front', before: null, after: null, error: '' },
+  photoForm: null, // { blob, w, h, url, pose, date }
   backupSnooze: null, // 'YYYY-MM-DD': do not show the backup reminder before this day
   folds: new Set(),
   openDone: new Set(), // finished exercises the user opened again (they are collapsed by default)
@@ -155,6 +160,7 @@ function ctx() {
     serverAvailable: state.serverAvailable,
     lastExport: state.lastExport,
     backupSnooze: state.backupSnooze,
+    photos: state.photos,
     tg: state.bot ? state.bot.view() : null,
     today: todayKey(),
   };
@@ -177,6 +183,7 @@ function renderEditor() {
   el.innerHTML = html;
   el.hidden = !html;
   document.body.classList.toggle('editor-on', Boolean(html));
+  renderEffort();
 }
 
 function render() {
@@ -187,6 +194,72 @@ function render() {
   renderView();
   renderEditor();
   tickElapsed();
+  if (state.tab === 'profile' && !state.photos.list) loadPhotos();
+}
+
+/** «Як пішло?» above the rest timer. */
+function renderEffort() {
+  const el = byId('effort-bar');
+  if (!el) return;
+  const show = state.effort && state.tab === 'workout' && state.workoutScreen === 'active' && !state.editing;
+  const html = show ? ui.renderEffortBar(ctx(), state.effort) : '';
+  el.innerHTML = html;
+  el.hidden = !html;
+  document.body.classList.toggle('effort-on', Boolean(html));
+}
+
+let effortTimer = 0;
+function askEffort(we, set, ex) {
+  clearTimeout(effortTimer);
+  const ask = state.settings.askEffort && ex && ex.measure !== 'cardio' && (set.type === 'N' || set.type === 'D');
+  state.effort = ask ? { uid: we.uid, setId: set.id } : null;
+  if (ask) effortTimer = setTimeout(hideEffort, 60000);
+}
+
+function hideEffort() {
+  clearTimeout(effortTimer);
+  state.effort = null;
+  renderEffort();
+}
+
+// --------------------------------------------------------------- photos
+
+async function loadPhotos() {
+  try {
+    for (const p of state.photos.list || []) URL.revokeObjectURL(p.url);
+    state.photos.list = await photos.loadPhotos();
+    state.photos.error = '';
+  } catch (err) {
+    state.photos.list = [];
+    state.photos.error = `Фото недоступні в цьому браузері (${err.message}).`;
+  }
+  if (state.tab === 'profile' && !isEditingField()) renderView('profile');
+}
+
+function dropPhotoForm() {
+  if (state.photoForm) URL.revokeObjectURL(state.photoForm.url);
+  state.photoForm = null;
+}
+
+async function onPhotoFile(file) {
+  if (!file) return;
+  const { blob, w, h } = await photos.preparePhoto(file);
+  dropPhotoForm();
+  const last = (state.photos.list || []).filter((p) => p.date === todayKey()).map((p) => p.pose);
+  const pose = (photos.POSES.find(([id]) => !last.includes(id)) || photos.POSES[0])[0];
+  state.photoForm = { blob, w, h, url: URL.createObjectURL(blob), pose, date: todayKey() };
+  openModal(ui.modalPhotoAdd(ctx(), state.photoForm), 'photo-add');
+}
+
+async function savePhotoForm() {
+  const f = state.photoForm;
+  if (!f) return;
+  await photos.savePhoto(f);
+  state.photos = { ...state.photos, pose: f.pose, before: null, after: null };
+  dropPhotoForm();
+  closeModal();
+  await loadPhotos();
+  toast('Фото збережено на цьому пристрої');
 }
 
 function switchTab(tab) {
@@ -244,6 +317,7 @@ function closeModal() {
   state.plate = null;
   state.techEx = null;
   state.confirmFn = null;
+  dropPhotoForm();
   cancelAnimationFrame(state.phaseRaf);
   state.phaseRaf = 0;
 }
@@ -465,13 +539,14 @@ function applyAdvice(entry, ex) {
   for (const s of entry.sets) { s.weight = tip.next; s.reps = Math.max(1, tip.reps); }
 }
 
-function startProgramDay(programId, dayId) {
+function startProgramDay(programId, dayId, minutes = 0) {
   const program = allPrograms().find((p) => p.id === programId);
   const day = program && program.days.find((d) => d.id === dayId);
   if (!day) return;
   withDraftCheck(() => {
     const ssSuffix = uid().slice(0, 6);
-    const exercises = day.exercises.map((x) => {
+    const plan = minutes ? calc.shortenDay(day.exercises, minutes, getEx, state.settings).list : day.exercises;
+    const exercises = plan.map((x) => {
       const ex = getEx(x.exerciseId);
       if (!ex) return null;
       const entry = buildExerciseEntry(ex, x.sets, x.repsMax);
@@ -534,6 +609,7 @@ function prevSetFor(we, set) {
 function afterDraftChange({ editor = true } = {}) {
   persistDraft();
   renderView('workout');
+  tickElapsed();
   if (editor) renderEditor();
 }
 
@@ -565,6 +641,7 @@ function completeSet(we, set) {
   } else {
     vibrate(15);
   }
+  askEffort(we, set, ex);
 }
 
 /** Програє анімацію «підхід виконано» / «рекорд» один раз (класи, без inline-стилів — CSP). */
@@ -582,7 +659,7 @@ function moveToNext(we, set) {
   if (!target) return;
   const header = qs('.wk-header', view);
   const top = header ? header.offsetHeight + (parseFloat(getComputedStyle(header).top) || 0) + 12 : 12;
-  const bottom = window.innerHeight - 170; // tab bar and rest timer
+  const bottom = window.innerHeight - 170 - (state.effort ? 96 : 0); // tab bar, rest timer, «як пішло?»
   const start = target.getBoundingClientRect().top;
   let delta = start - top;
   // A long card: its next set matters more than its title.
@@ -716,6 +793,7 @@ async function finishWorkout() {
       storage.clearDraft();
       state.draft = null;
       state.editing = null;
+      state.effort = null;
       state.workoutScreen = 'home';
       state.prSet = new Set();
       stopRest();
@@ -1590,6 +1668,44 @@ async function onClick(e) {
     // ----- workout lifecycle
     case 'start-empty': startEmpty(); break;
     case 'start-day': startProgramDay(d.program, d.day); break;
+    case 'short-open':
+      state.shortPlan = { programId: d.program, dayId: d.day, minutes: (state.shortPlan && state.shortPlan.minutes) || 40 };
+      openModal(ui.modalShort(ctx(), state.shortPlan), 'short');
+      break;
+    case 'short-min':
+      if (!state.shortPlan) break;
+      state.shortPlan.minutes = Number(d.value) === 30 ? 30 : 40;
+      openModal(ui.modalShort(ctx(), state.shortPlan), 'short');
+      break;
+    case 'short-start': closeModal(); startProgramDay(d.program, d.day, Number(d.minutes) === 30 ? 30 : 40); break;
+    case 'set-effort':
+    case 'effort-edit': {
+      const { set } = a === 'set-effort' ? findSet(d.uid, d.set) : currentEditing();
+      const v = Number(d.value);
+      if (set && [1, 2, 3].includes(v)) {
+        if (set.effort === v) delete set.effort; else set.effort = v;
+        vibrate(10);
+        if (a === 'set-effort') { clearTimeout(effortTimer); state.effort = null; }
+        afterDraftChange();
+      }
+      break;
+    }
+    case 'photo-add': byId('file-photo').click(); break;
+    case 'photo-pose': state.photos = { ...state.photos, pose: d.value, before: null, after: null }; renderView('profile'); break;
+    case 'photo-form-pose': if (state.photoForm) { state.photoForm.pose = d.value; openModal(ui.modalPhotoAdd(ctx(), state.photoForm), 'photo-add'); } break;
+    case 'photo-save': await savePhotoForm(); break;
+    case 'photo-open': {
+      const p = (state.photos.list || []).find((x) => x.id === d.id);
+      if (p) openModal(ui.modalPhoto(ctx(), p), 'photo');
+      break;
+    }
+    case 'photo-del':
+      confirmModal({ title: 'Видалити фото', text: 'Копії фото немає ніде, крім цього пристрою. Видалити назавжди?', confirmLabel: 'Видалити', danger: true }, async () => {
+        await photos.deletePhoto(d.id);
+        await loadPhotos();
+        toast('Фото видалено');
+      });
+      break;
     case 'repeat-workout': repeatWorkout(d.id); break;
     case 'finish-workout': finishWorkout(); break;
     case 'discard-workout': discardWorkout(); break;
@@ -1612,7 +1728,7 @@ async function onClick(e) {
       const { we, set } = findSet(d.uid, d.set);
       if (!set) break;
       const finished = !set.completed;
-      if (finished) { completeSet(we, set); state.openDone.delete(we.uid); } else { set.completed = false; persistDraft(); }
+      if (finished) { completeSet(we, set); state.openDone.delete(we.uid); } else { set.completed = false; delete set.effort; if (state.effort && state.effort.setId === set.id) state.effort = null; persistDraft(); }
       afterDraftChange();
       playSetFlash();
       if (finished) moveToNext(we, set);
@@ -2061,6 +2177,11 @@ function onChange(e) {
     el.value = '';
     return;
   }
+  if (el.id === 'file-photo') {
+    onPhotoFile(el.files && el.files[0]).catch((err) => toast(err.message, 5000));
+    el.value = '';
+    return;
+  }
   const key = el.dataset && el.dataset.change;
   if (!key) return;
   switch (key) {
@@ -2068,6 +2189,9 @@ function onChange(e) {
       saveSettings({ [el.dataset.key]: el.checked });
       if (el.dataset.key === 'wakeLock') { if (el.checked) requestWakeLock(); else releaseWakeLock(); }
       break;
+    case 'photo-date': if (state.photoForm && el.value && el.value <= todayKey()) state.photoForm.date = el.value; break;
+    case 'photo-before': state.photos.before = el.value; renderView('profile'); break;
+    case 'photo-after': state.photos.after = el.value; renderView('profile'); break;
     case 'token': saveSettings({ serverToken: el.value }); break;
     case 'progress-ex': state.progress.exerciseId = el.value; state.progress.point = null; renderView('progress'); break;
     case 'cx-group': state.cx.group = el.value; break;

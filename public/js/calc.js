@@ -667,15 +667,29 @@ export function matchPrevSet(sets, index, prevSets) {
 }
 
 /**
+ * How the last session of an exercise felt: 'easy', 'normal', 'hard' or null when too few sets were rated.
+ * «Hard» needs more than half of the sets — the last set is supposed to be the hardest one.
+ */
+export function sessionFeel(work) {
+  const marks = work.map((s) => (s.type === 'F' ? 3 : s.effort)).filter(Boolean);
+  if (!marks.length || marks.length * 2 < work.length) return null;
+  if (marks.every((m) => m === 1)) return 'easy';
+  if (marks.filter((m) => m === 3).length * 2 > marks.length) return 'hard';
+  return 'normal';
+}
+
+/**
  * Double progression: first add reps inside the target range, then weight.
  * target: { sets, min, max }; prevSets: completed sets of the last workout with this exercise.
  * Returns null (nothing to say) or { kind, weight, next, reps } — weights in kg in the current input mode:
  *   'first'  no history yet
  *   'up'     every working set reached the top of the range → `next` kg, expect about `reps`
  *   'more'   top reached, but one weight step is too big a jump → first do `reps` in every set
+ *   'hold'   top reached, but to failure → same weight again (or `reps` reps)
  *   'reps'   same weight, one more rep
  *   'down'   the first set was below the range → `next` kg
  *   'harder' bodyweight / timed exercise at the top → harder variation or extra weight
+ * `feel` ('easy' | 'normal' | 'hard') is added when the sets were rated.
  */
 export function progressionAdvice(ex, target, prevSets, settings) {
   if (!ex || !target || ex.measure === 'cardio') return null;
@@ -684,24 +698,113 @@ export function progressionAdvice(ex, target, prevSets, settings) {
   if (!work.length) return { kind: 'first' };
   const inMode = (s) => (ex.dumbbellMode === 'pair' ? weightInMode(s, mode) : Number(s.weight) || 0);
   const weight = Math.max(...work.map(inMode));
-  const atTop = work.length >= target.sets && work.every((s) => inMode(s) === weight && s.reps >= target.max);
-  if (ex.measure === 'time' || (ex.equipment === 'bodyweight' && !(weight > 0))) return { kind: atTop ? 'harder' : 'reps', weight, reps: null };
+  const feel = sessionFeel(work);
+  const mark = feel ? { feel } : {};
+  const all = work.length >= target.sets && work.every((s) => inMode(s) === weight);
+  const reached = (reps) => all && work.every((s) => s.reps >= reps);
+  const top = reached(target.max);
+  if (ex.measure === 'time' || (ex.equipment === 'bodyweight' && !(weight > 0))) {
+    return { kind: top && feel !== 'hard' ? 'harder' : 'reps', weight, reps: null, ...mark };
+  }
   if (!(weight > 0)) return { kind: 'first' };
   const step = gymStepKg(ex, { dumbbellMode: ex.dumbbellMode, inputMode: mode }, settings);
   const next = round(weight + step, 2);
-  if (atTop) {
+  // Reps at the usual effort (1–2 left): an easy set had about two more in it, a set to failure one less.
+  const shift = feel === 'easy' ? 2 : feel === 'hard' ? -1 : 0;
+  if (reached(target.max - shift)) {
     // Epley, solved for reps: how many reps the weakest set is worth with the heavier weight.
     const weakest = Math.min(...work.map((s) => s.reps));
-    const expected = Math.floor(30 * ((weight * (1 + weakest / 30)) / next - 1) + 1e-6);
-    if (expected >= target.min - 1) return { kind: 'up', weight, next, reps: Math.max(1, expected) };
+    const expected = Math.floor(30 * ((weight * (1 + (weakest + shift) / 30)) / next - 1) + 1e-6);
+    if (expected >= target.min - 1) return { kind: 'up', weight, next, reps: Math.max(1, expected), ...mark };
     // Light weights: do not chase endless reps, 20 clean ones are enough to try the next weight.
     const CEILING = 20;
-    if (weakest >= CEILING) return { kind: 'up', weight, next, reps: Math.max(1, expected) };
+    if (weakest >= CEILING) return { kind: 'up', weight, next, reps: Math.max(1, expected), ...mark };
     const need = Math.min(CEILING, Math.ceil(30 * ((next * (1 + (target.min - 1) / 30)) / weight - 1) - 1e-6));
-    return { kind: 'more', weight, next, reps: need };
+    return { kind: 'more', weight, next, reps: need, ...mark };
   }
-  if (inMode(work[0]) === weight && work[0].reps < target.min && weight - step > 0) return { kind: 'down', weight, next: round(weight - step, 2), reps: target.min };
-  return { kind: 'reps', weight, reps: null };
+  if (top) return { kind: 'hold', weight, next, reps: target.max + 1, ...mark }; // all reps are there, but to failure
+  if (feel !== 'easy' && inMode(work[0]) === weight && work[0].reps < target.min && weight - step > 0) return { kind: 'down', weight, next: round(weight - step, 2), reps: target.min, ...mark };
+  return { kind: 'reps', weight, reps: null, ...mark };
+}
+
+// ------------------------------------------------------- short workout
+
+/** Neighbouring exercises with the same `ss` tag are done together: [[bench], [curl, extension], …]. */
+export function dayParts(list) {
+  const parts = [];
+  for (const x of list) {
+    const last = parts[parts.length - 1];
+    if (x.ss && last && last[0].ss === x.ss) last.push(x);
+    else parts.push([x]);
+  }
+  return parts;
+}
+
+/** Seconds: work, rests, warm-ups and changing the equipment. */
+function partSeconds(part, getEx, settings) {
+  const inSuperset = part.length > 1;
+  let total = 0;
+  for (const x of part) {
+    const ex = getEx(x.exerciseId);
+    if (!ex) continue;
+    if (ex.measure === 'cardio') { total += (x.repsMax || 20) * 60; continue; }
+    const reps = ((x.repsMin || x.repsMax || 10) + (x.repsMax || 10)) / 2;
+    const work = (ex.measure === 'time' ? reps : reps * 3.5) * (ex.perSide ? 2 : 1) + 10;
+    total += 30 + (x.warmup ? 100 : 0) + x.sets * work;
+    if (!inSuperset) total += x.sets * restSeconds(ex, settings);
+  }
+  if (inSuperset) total += Math.max(...part.map((x) => x.sets)) * restSeconds(null, settings, true);
+  return total;
+}
+
+export function dayMinutes(list, getEx, settings) {
+  return Math.round(dayParts(list).reduce((n, p) => n + partSeconds(p, getEx, settings), 0) / 60);
+}
+
+/**
+ * Fit a program day into `minutes`. The first exercise always stays complete; the others lose a set first,
+ * then the least valuable ones are left out: small muscles and muscles the day already trains.
+ * Returns { list, removed: [exerciseId], minutes, full }.
+ */
+export function shortenDay(dayExercises, minutes, getEx, settings) {
+  const source = dayExercises.filter((x) => getEx(x.exerciseId)).map((x) => ({ ...x }));
+  const planned = new Map(source.map((x) => [x, x.sets]));
+  const full = dayMinutes(source, getEx, settings);
+  let parts = dayParts(source);
+  const seconds = () => parts.reduce((n, p) => n + partSeconds(p, getEx, settings), 0);
+  const limit = minutes * 60 * 1.04;
+  const seen = new Set();
+  const value = new Map();
+  parts.forEach((part) => {
+    const scores = part.map((x) => {
+      const ex = getEx(x.exerciseId);
+      const small = ex.group === 'core' || ex.group === 'forearms' || (ex.primary || []).includes('calves');
+      return (ex.compound ? 3 : small ? 1 : 2) * (seen.has(ex.group) ? 0.5 : 1);
+    });
+    part.forEach((x) => seen.add(getEx(x.exerciseId).group));
+    value.set(part, scores.reduce((a, b) => a + b, 0) / scores.length);
+  });
+  // Least valuable first; of two equal ones the later goes first.
+  const weakest = () => parts.slice(1).map((p, i) => [p, i]).sort((a, b) => value.get(a[0]) - value.get(b[0]) || b[1] - a[1]).map((x) => x[0]);
+  for (const part of weakest()) {
+    if (seconds() <= limit) break;
+    part.forEach((x) => { if (x.sets > 2) x.sets = 2; });
+  }
+  while (seconds() > limit && parts.length > 2) {
+    const drop = weakest()[0];
+    parts = parts.filter((p) => p !== drop);
+  }
+  if (seconds() > limit) parts.slice(1).forEach((p) => p.forEach((x) => { delete x.warmup; }));
+  if (seconds() > limit) parts[0].forEach((x) => { if (x.sets > 2) x.sets = 2; });
+  // Give the sets back while there is time left, main exercises first.
+  for (const part of parts) {
+    const before = part.map((x) => x.sets);
+    part.forEach((x) => { x.sets = planned.get(x); });
+    if (seconds() > limit) part.forEach((x, i) => { x.sets = before[i]; });
+  }
+  const list = parts.flat();
+  const kept = new Set(list);
+  return { list, removed: source.filter((x) => !kept.has(x)).map((x) => x.exerciseId), minutes: Math.round(seconds() / 60), full };
 }
 
 // ------------------------------------------------------------ supersets

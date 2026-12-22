@@ -38,6 +38,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   restCompound: 120,
   restIsolation: 75,
   restSuperset: 60, // once after the whole pair
+  askEffort: true, // «легко / нормально / важко» after a working set
   sound: true,
   vibration: true,
   wakeLock: true,
@@ -183,6 +184,8 @@ function cleanSet(s) {
     ...(num(s.sec, 0, 86400, 0) > 0 ? { sec: Math.round(num(s.sec, 0, 86400, 0)) } : {}),
     ...(num(s.level, 0, 40, 0) > 0 ? { level: Math.round(num(s.level, 0, 40, 0) * 10) / 10 } : {}),
     completed: s.completed === true,
+    // How the set felt: 1 easy (3+ reps left), 2 normal (1–2 left), 3 hard (nothing left). Omitted when not rated.
+    ...([1, 2, 3].includes(s.effort) ? { effort: s.effort } : {}),
     inputMode: enumOf(s.inputMode, ['single', 'total'], 'single'),
     dumbbellMode: enumOf(s.dumbbellMode, ['pair', 'single'], null),
   };
@@ -458,6 +461,7 @@ export function sanitizeSettings(s) {
     restCompound: Math.round(num(src.restCompound, 15, 900, DEFAULT_SETTINGS.restCompound)),
     restIsolation: Math.round(num(src.restIsolation, 15, 900, DEFAULT_SETTINGS.restIsolation)),
     restSuperset: Math.round(num(src.restSuperset, 15, 900, DEFAULT_SETTINGS.restSuperset)),
+    askEffort: typeof src.askEffort === 'boolean' ? src.askEffort : DEFAULT_SETTINGS.askEffort,
     sound: typeof src.sound === 'boolean' ? src.sound : DEFAULT_SETTINGS.sound,
     vibration: typeof src.vibration === 'boolean' ? src.vibration : DEFAULT_SETTINGS.vibration,
     wakeLock: typeof src.wakeLock === 'boolean' ? src.wakeLock : DEFAULT_SETTINGS.wakeLock,

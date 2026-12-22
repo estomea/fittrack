@@ -2136,3 +2136,100 @@ describe('Backup reminder (v2.6.0)', async () => {
     assert.doesNotMatch(ui.renderWorkout(c({ lastExport: '2026-12-21T10:00:00.000Z' })), /backup-card/);
   });
 });
+
+describe('Set rating, short workout, progress photos (v2.8.0)', async () => {
+  const ui = await import('../public/js/ui.js');
+  const photos = await import('../public/js/photos.js');
+  const settings = schema.sanitizeSettings({ dumbbellStepKg: 2.5 });
+  const bench = getEx('db-bench-flat');
+  const target = { sets: 3, min: 6, max: 10 };
+  const sets = (reps, efforts = [], weight = 20) => reps.map((r, i) => makeSet({ reps: r, weight, completed: true, dumbbellMode: 'pair', inputMode: 'single', ...(efforts[i] ? { effort: efforts[i] } : {}) }));
+  const advice = (reps, efforts) => calc.progressionAdvice(bench, target, sets(reps, efforts), settings);
+  const base = (over = {}) => ({ settings: schema.sanitizeSettings({ activeProgramId: 'tpl-home-mwf' }), getEx, allExercises: EXERCISES, workouts: [], measurements: [], programs: PROGRAM_TEMPLATES, favorites: new Set(), notes: new Map(), draft: null, prSet: new Set(), folds: new Set(), today: '2026-12-22', ...over });
+
+  test('the rating is stored only when valid; old sets are unchanged', () => {
+    const w = (effort) => schema.cleanWorkout({ id: 'w', date: '2026-12-22', exercises: [{ uid: 'a', exerciseId: 'db-bench-flat', sets: [{ id: 's', reps: 8, weight: 20, effort }] }] }).exercises[0].sets[0];
+    assert.equal(w(3).effort, 3);
+    for (const bad of [0, 4, '2', null, undefined]) assert.equal('effort' in w(bad), false);
+    assert.equal(schema.sanitizeSettings({}).askEffort, true);
+    assert.equal(schema.sanitizeSettings({ askEffort: false }).askEffort, false);
+  });
+
+  test('without ratings the advice is the same as before', () => {
+    assert.deepEqual(advice([10, 10, 10]), { kind: 'up', weight: 20, next: 22.5, reps: 5 });
+    assert.deepEqual(advice([10, 9, 8]), { kind: 'reps', weight: 20, reps: null });
+    assert.equal(advice([5, 5, 4]).kind, 'down');
+  });
+
+  test('easy sets bring the heavier weight sooner, sets to failure hold it back', () => {
+    assert.equal(advice([8, 8, 8], [1, 1, 1]).kind, 'up', 'top not reached yet, but three reps were left');
+    assert.equal(advice([7, 7, 7], [1, 1, 1]).kind, 'reps');
+    const hold = advice([10, 10, 10], [3, 3, 3]);
+    assert.equal(hold.kind, 'hold');
+    assert.equal(hold.reps, 11);
+    assert.equal(advice([11, 11, 11], [3, 3, 3]).kind, 'up', 'never stuck: one more rep is enough');
+    assert.equal(advice([10, 10, 10], [2, 2, 3]).kind, 'up', 'a hard last set is normal');
+    assert.equal(advice([10, 10, 10], [3]).kind, 'up', 'one rating of three says nothing');
+    assert.notEqual(advice([5, 5, 5], [1, 1, 1]).kind, 'down');
+    assert.ok(advice([10, 10, 10], [1, 1, 1]).reps > advice([10, 10, 10], [2, 2, 2]).reps);
+  });
+
+  test('screens: question bar, mark in the row, texts', () => {
+    const we = { uid: 'a', exerciseId: 'db-bench-flat', ss: null, target, sets: sets([10, 10, 10], [3, 3, 3]) };
+    const draft = { id: 'd', date: '2026-12-22', name: 'x', startedAt: '2026-12-22T10:00:00.000Z', exercises: [{ ...we, sets: [{ ...we.sets[0] }, makeSet({ completed: false })] }] };
+    const past = makeWorkout('2026-12-20', [we]);
+    const c = base({ draft, workoutScreen: 'active', workouts: [past] });
+    const html = ui.renderWorkout(c);
+    assert.match(html, /set-effort e3">важко/);
+    assert.match(html, /Усі повтори є, але на межі/);
+    const bar = ui.renderEffortBar(c, { uid: 'a', setId: draft.exercises[0].sets[0].id });
+    assert.equal((bar.match(/data-action="set-effort"/g) || []).length, 3);
+    assert.equal(ui.renderEffortBar(c, { uid: 'a', setId: 'gone' }), '');
+  });
+
+  test('short workout: every template fits, the first exercise stays complete, supersets stay together', () => {
+    for (const p of PROGRAM_TEMPLATES) {
+      for (const day of p.days) {
+        for (const min of ui.SHORT_MINUTES) {
+          const r = calc.shortenDay(day.exercises, min, getEx, settings);
+          assert.ok(r.minutes <= min * 1.06, `${p.id} ${day.name} ${min} → ${r.minutes}`);
+          assert.ok(r.minutes >= Math.min(min, r.full) * 0.8, `${p.id} ${day.name} ${min} → ${r.minutes}: too short`);
+          assert.equal(r.list[0].exerciseId, day.exercises[0].exerciseId);
+          assert.equal(r.list.length + r.removed.length, day.exercises.length);
+          for (const x of r.list) assert.ok(x.sets >= 2 || x.sets === day.exercises.find((y) => y.exerciseId === x.exerciseId).sets);
+          const tags = (list) => list.reduce((m, x) => (x.ss ? m.set(x.ss, (m.get(x.ss) || 0) + 1) : m), new Map());
+          for (const [tag, n] of tags(r.list)) assert.equal(n, tags(day.exercises).get(tag), 'whole superset or nothing');
+        }
+      }
+    }
+    const day = PROGRAM_TEMPLATES.find((p) => p.id === 'tpl-home-mwf').days[0];
+    const before = JSON.stringify(day);
+    calc.shortenDay(day.exercises, 30, getEx, settings);
+    assert.equal(JSON.stringify(day), before, 'the program itself is not changed');
+    assert.deepEqual(calc.shortenDay(day.exercises, 90, getEx, settings).removed, []);
+    assert.match(ui.renderWorkout(base()), /data-action="short-open"/);
+    const sheet = ui.modalShort(base(), { programId: 'tpl-home-mwf', dayId: day.id, minutes: 30 });
+    assert.match(sheet, /Цього разу без:/);
+    assert.match(sheet, /data-action="short-start"[^>]*data-minutes="30"/);
+  });
+
+  test('photos: before/after pair, order, sizes, never in backups', () => {
+    const p = (id, date, pose = 'front') => ({ id, date, pose, w: 3, h: 4, url: `blob:${id}` });
+    const list = [p('b', '2026-12-01'), p('c', '2026-12-22'), p('a', '2026-11-01'), p('s', '2026-12-22', 'side')];
+    assert.deepEqual(photos.sortPhotos(list).map((x) => x.id), ['c', 's', 'b', 'a']);
+    let pair = photos.comparePair(list, 'front');
+    assert.deepEqual([pair.before.id, pair.after.id], ['a', 'c']);
+    pair = photos.comparePair(list, 'front', 'b', 'c');
+    assert.equal(pair.before.id, 'b');
+    assert.equal(photos.comparePair(list, 'side').after, null);
+    assert.equal(photos.comparePair(list, 'back').before, null);
+    assert.deepEqual(photos.fitSize(3000, 4000), { w: 1050, h: 1400 });
+    assert.deepEqual(photos.fitSize(300, 400), { w: 300, h: 400 });
+    assert.equal(schema.STORES.includes('photos'), false);
+    const html = ui.renderPhotos(base({ photos: { list: photos.sortPhotos(list), pose: 'front' }, measurements: [{ date: '2026-12-20', bodyweight: 72 }] }));
+    assert.match(html, /51 день різниці/);
+    assert.match(html, /72 кг/);
+    assert.match(html, /Наступне фото — через 21 день/);
+    assert.match(ui.renderPhotos(base({ photos: { list: [] } })), /лише на цьому пристрої/);
+  });
+});

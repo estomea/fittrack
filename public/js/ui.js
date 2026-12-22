@@ -6,11 +6,12 @@
 
 import {
   fmtNum, fmtWeight, fmtTonnage, toDisplay, unitLabel, dumbbellHint, weightInMode,
-  weightSteps, backupReminder, exerciseDone, lastPerformance, matchPrevSet, progressionAdvice, workoutStats, weeklyStreak, dayStatus, monthGrid, regionLoad, heatColor, heatLevel,
+  weightSteps, shortenDay, backupReminder, exerciseDone, lastPerformance, matchPrevSet, progressionAdvice, workoutStats, weeklyStreak, dayStatus, monthGrid, regionLoad, heatColor, heatLevel,
   personalRecords, exerciseSeries, calcPlates, parseDateKey, round, supersetInfo, fmtClock, gymStepKg,
   weekStrip, monthConsistency, nextPlannedDay, planForDate, fmtPace, fmtCardio, fmtPaceSpeed, cardioSeconds,
   cardioSummary, cardioSessions, fmtDuration, sleepMinutes, sleepSummary, supplementDay, supplementAdherence,
 } from './calc.js';
+import { POSES, PHOTO_EVERY_DAYS, comparePair } from './photos.js';
 import { EQUIPMENT, GROUPS, MUSCLES, PARTS, REGIONS, SET_TYPES } from './data.js';
 import { renderBody, exerciseThumb, exerciseBodies, groupIcon, phaseSVG, plateSVG, exerciseLoad } from './svg-anatomy.js';
 import { PLATE_SIZES, youtubeLink, isValidYoutubeInput } from './schema.js';
@@ -246,6 +247,7 @@ function renderHome(ctx) {
         kicker: `Наступне тренування ${relativeDay(next.key, today)}`, title: next.day.name, sub: program.name,
         progress: `Виконано підходів: 0 з ${daySets(next.day)}`, label: 'Почати',
         action: `data-action="start-day" data-program="${esc(program.id)}" data-day="${esc(next.day.id)}"`, pct: 0,
+        short: `data-action="short-open" data-program="${esc(program.id)}" data-day="${esc(next.day.id)}"`,
       };
     } else {
       hero = { kicker: 'Наступне тренування', title: 'Вільне тренування', sub: 'Додайте вправи під час тренування', progress: 'Виконано підходів: 0 з 0', label: 'Почати', action: 'data-action="start-empty"', pct: 0 };
@@ -285,7 +287,7 @@ function renderHome(ctx) {
       <div class="hero-bar"><div class="hero-fill w${pctWidth}"></div></div>
       <div class="hero-row">
         <div class="grow"><div class="hero-progress">${esc(hero.progress)}</div>
-          <button type="button" class="hero-btn" ${hero.action}>${esc(hero.label)}</button></div>
+          <div class="hero-btns"><button type="button" class="hero-btn" ${hero.action}>${esc(hero.label)}</button>${hero.short ? `<button type="button" class="hero-btn alt" ${hero.short}>Мало часу</button>` : ''}</div></div>
       </div>
     </section>
     ${renderBackupCard(ctx)}
@@ -299,6 +301,94 @@ function renderHome(ctx) {
         <button type="button" class="btn btn-block btn-ghost" data-action="tab" data-tab="library" data-sub="programs">Змінити програму</button>
       </div>
     </details>`;
+}
+
+export const SHORT_MINUTES = Object.freeze([30, 40]);
+
+/** «Мало часу»: the day fitted into 30 or 40 minutes, shown before the start. */
+export function modalShort(ctx, { programId, dayId, minutes }) {
+  const program = ctx.programs.find((p) => p.id === programId);
+  const day = program && program.days.find((d) => d.id === dayId);
+  if (!day) return modalShell('Мало часу', '<p class="muted">День не знайдено.</p>');
+  const plan = shortenDay(day.exercises, minutes, ctx.getEx, ctx.settings);
+  const name = (id) => (ctx.getEx(id) || { name: id }).name;
+  const fits = plan.full <= minutes;
+  const rows = plan.list.map((x) => {
+    const range = x.repsMin === x.repsMax ? x.repsMax : `${x.repsMin}–${x.repsMax}`;
+    return `<li><span>${esc(name(x.exerciseId))}</span><b>${x.sets} × ${range}</b></li>`;
+  }).join('');
+  const body = `
+    ${seg(SHORT_MINUTES.map((m) => [m, `${m} хвилин`]), minutes, 'short-min')}
+    <p class="small"><b>${esc(day.name)}</b><br><span class="muted">${fits ? `Увесь день і так займає близько ${plan.full} хв.` : `Близько ${plan.minutes} хв замість ${plan.full}. Головні вправи залишаються.`}</span></p>
+    <ul class="short-list">${rows}</ul>
+    ${plan.removed.length ? `<p class="muted small">Цього разу без: ${esc(plan.removed.map(name).join(', '))}.</p>` : ''}`;
+  return modalShell('Мало часу', body, `<button type="button" class="btn btn-primary btn-block btn-lg" data-action="short-start" data-program="${esc(programId)}" data-day="${esc(dayId)}" data-minutes="${minutes}">Почати на ${minutes} хв</button>`);
+}
+
+// ------------------------------------------------------- progress photos
+
+const poseName = (id) => (POSES.find((p) => p[0] === id) || [])[1] || '';
+
+/** Body weight closest to the photo's date (within 10 days), «72,5 кг» or ''. */
+function weightNear(ctx, date) {
+  const at = parseDateKey(date);
+  let best = null;
+  for (const m of ctx.measurements) {
+    if (m.bodyweight == null) continue;
+    const gap = Math.abs(parseDateKey(m.date) - at) / 86400000;
+    if (gap <= 10 && (!best || gap < best.gap)) best = { gap, w: m.bodyweight };
+  }
+  return best ? `${fmtNum(best.w, 1)} кг` : '';
+}
+
+export function renderPhotos(ctx) {
+  const ph = ctx.photos || {};
+  const list = ph.list;
+  const add = `<button type="button" class="btn ${list && list.length ? '' : 'btn-primary '}btn-block" data-action="photo-add">${icon('plus')} Додати фото</button>`;
+  if (ph.error) return `<div class="card stack" id="photos"><h2>Фото прогресу</h2><p class="muted small">${esc(ph.error)}</p></div>`;
+  if (!list) return '<div class="card stack" id="photos"><h2>Фото прогресу</h2><p class="muted small">Завантажуємо…</p></div>';
+  if (!list.length) {
+    return `<div class="card stack" id="photos"><h2>Фото прогресу</h2>
+      <p class="muted small">Робіть фото раз на 3 тижні при тому самому світлі й у тій самій позі, і тут буде видно «було — стало».</p>
+      ${add}<p class="muted tiny">Фото зберігаються лише на цьому пристрої: їх немає ні на сервері, ні в копіях.</p></div>`;
+  }
+  const pose = list.some((p) => p.pose === ph.pose) ? ph.pose : list[0].pose;
+  const pair = comparePair(list, pose, ph.before, ph.after);
+  const side = (p, label, which) => {
+    if (!p) return `<div class="ph-empty"><span>Наступне фото з’явиться тут</span></div>`;
+    const options = pair.list.map((x) => `<option value="${esc(x.id)}"${x.id === p.id ? ' selected' : ''}>${esc(fmtDateShort(x.date))} ${x.date.slice(0, 4)}</option>`).join('');
+    const kg = weightNear(ctx, p.date);
+    return `<div class="ph-side"><button type="button" class="ph-shot" data-action="photo-open" data-id="${esc(p.id)}" aria-label="${label}, ${esc(fmtDateLong(p.date))}. Відкрити"><img src="${esc(p.url)}" alt="" width="${p.w}" height="${p.h}"></button>
+      <div class="ph-cap"><b>${label}</b>${kg ? `<span>${esc(kg)}</span>` : ''}</div>
+      <select class="input" data-change="photo-${which}" aria-label="${label}: дата">${options}</select></div>`;
+  };
+  const gap = pair.after ? Math.round((parseDateKey(pair.after.date) - parseDateKey(pair.before.date)) / 86400000) : 0;
+  const since = Math.round((parseDateKey(ctx.today) - parseDateKey(list[0].date)) / 86400000);
+  const left = PHOTO_EVERY_DAYS - since;
+  const poses = POSES.filter(([id]) => list.some((p) => p.pose === id));
+  const strip = list.map((p) => `<button type="button" class="ph-thumb" data-action="photo-open" data-id="${esc(p.id)}" aria-label="${esc(poseName(p.pose))}, ${esc(fmtDateLong(p.date))}"><img src="${esc(p.url)}" alt="" loading="lazy"><span>${esc(fmtDateShort(p.date))}</span></button>`).join('');
+  return `<div class="card stack" id="photos">
+      <div class="row-between"><h2>Фото прогресу</h2><span class="muted small">${gap > 0 ? `${gap} ${plural(gap, 'день', 'дні', 'днів')} різниці` : ''}</span></div>
+      ${poses.length > 1 ? seg(poses, pose, 'photo-pose') : ''}
+      <div class="ph-pair">${side(pair.before, 'Було', 'before')}${side(pair.after, 'Стало', 'after')}</div>
+      ${list.length > 2 ? `<div class="ph-strip">${strip}</div>` : ''}
+      ${add}
+      <p class="muted tiny">${left > 0 ? `Наступне фото — через ${left} ${plural(left, 'день', 'дні', 'днів')}.` : 'Час зробити нове фото.'} Фото зберігаються лише на цьому пристрої: їх немає ні на сервері, ні в копіях.</p>
+    </div>`;
+}
+
+export function modalPhotoAdd(ctx, form) {
+  return modalShell('Нове фото', `
+    <img class="ph-preview" src="${esc(form.url)}" alt="Обране фото">
+    <div class="field"><span>Ракурс</span>${seg(POSES, form.pose, 'photo-form-pose')}</div>
+    <label class="field"><span>Дата</span><input class="input" type="date" data-change="photo-date" value="${esc(form.date)}" max="${esc(ctx.today)}"></label>`,
+  '<button type="button" class="btn" data-action="modal-close">Скасувати</button><button type="button" class="btn btn-primary" data-action="photo-save">Зберегти</button>');
+}
+
+export function modalPhoto(ctx, p) {
+  const kg = weightNear(ctx, p.date);
+  return modalShell(`${poseName(p.pose)} · ${fmtDateLong(p.date)}`, `<img class="ph-full" src="${esc(p.url)}" alt="Фото прогресу">${kg ? `<p class="muted small">Вага тіла: ${esc(kg)}</p>` : ''}`,
+    `<a class="btn" href="${esc(p.url)}" download="fittrack-${esc(p.date)}-${esc(p.pose)}.jpg">Зберегти у файл</a><button type="button" class="btn btn-danger" data-action="photo-del" data-id="${esc(p.id)}">Видалити</button>`);
 }
 
 /** Bottom sheet: change what is planned for a day — once or for that weekday. */
@@ -420,26 +510,46 @@ function renderSetRow(ctx, we, ex, s, working, prevSet) {
   const prevLine = prevSet
     ? `<button type="button" class="set-prev" data-action="set-copy" ${ids} aria-label="Минулого разу ${esc(prevText(prevSet, ex, ctx))}. Скопіювати" title="Минулого разу — натисніть, щоб скопіювати"><span aria-hidden="true">↺</span> ${esc(prevCompact(prevSet, ex, ctx))}</button>`
     : '';
+  const felt = s.completed && s.effort ? `<span class="set-effort e${s.effort}">${esc(effortLabel(s.effort).toLowerCase())}</span>` : '';
   return `
     <div class="set-row${ex.measure === 'cardio' ? ' cardio' : ''}${s.completed ? ' done' : ''}${isPr && s.completed ? ' pr' : ''}">
       <button type="button" class="set-type t-${s.type}" data-action="set-edit" ${ids} aria-label="Підхід ${esc(setTypeLabel(s, working))}: ${esc(SET_TYPES[s.type])}. Деталі">${esc(setTypeLabel(s, working))}</button>
       <div class="set-fields">${fields}</div>
       <button type="button" class="check-btn" data-action="set-done" ${ids} aria-pressed="${s.completed ? 'true' : 'false'}" aria-label="${s.completed ? 'Скасувати виконання' : 'Позначити виконаним'}">✓</button>
-      ${prevLine || pr || pace ? `<div class="set-sub">${prevLine}${pr}${pace}</div>` : ''}
+      ${prevLine || pr || pace || felt ? `<div class="set-sub">${prevLine}${pr}${felt}${pace}</div>` : ''}
     </div>`;
+}
+
+export const EFFORT = Object.freeze([[1, 'Легко', '3+ у запасі'], [2, 'Нормально', '1–2 у запасі'], [3, 'Важко', 'на межі']]);
+const effortLabel = (v) => (EFFORT.find((e) => e[0] === v) || [])[1] || '';
+
+/** One question above the rest timer: how did the set that was just finished feel? */
+export function renderEffortBar(ctx, ref) {
+  const we = ref && ctx.draft && ctx.draft.exercises.find((e) => e.uid === ref.uid);
+  const set = we && we.sets.find((s) => s.id === ref.setId);
+  const ex = we && ctx.getEx(we.exerciseId);
+  if (!set || !ex) return '';
+  const n = we.sets.filter((s) => s.type !== 'W').indexOf(set) + 1;
+  return `<div class="ef-head"><span class="ef-title">${esc(ex.name)}</span><span class="ef-sub">підхід ${n}: як пішло?</span></div>
+    <div class="ef-row">${EFFORT.map(([v, label, hint]) => `<button type="button" class="ef-btn e${v}" data-action="set-effort" data-uid="${esc(we.uid)}" data-set="${esc(set.id)}" data-value="${v}" aria-pressed="${set.effort === v}"><b>${esc(label)}</b><small>${esc(hint)}</small></button>`).join('')}</div>`;
 }
 
 /** Text of the progression hint; weights are in kg and in the user's dumbbell input mode. */
 function adviceText(tip, target, ex, units) {
   const w = (kg) => esc(fmtWeight(kg, units));
   const time = ex.measure === 'time';
+  const felt = tip.feel === 'easy' ? 'Минулого разу було легко. ' : tip.feel === 'hard' ? 'Минулого разу було важко. ' : '';
   switch (tip.kind) {
     case 'first': return 'Перший раз: оберіть вагу, з якою лишається 1–2 повтори в запасі.';
-    case 'up': return `Час додати вагу: <b>${w(tip.next)}</b>. Почніть приблизно з ${tip.reps} ${plural(tip.reps, 'повтору', 'повторів', 'повторів')}.`;
-    case 'more': return `Вага ${w(tip.weight)}: доведіть усі підходи до <b>${tip.reps}</b> ${plural(tip.reps, 'повтору', 'повторів', 'повторів')}, тоді переходьте на ${w(tip.next)}.`;
+    case 'hold': return `Усі повтори є, але на межі. Повторіть <b>${w(tip.weight)}</b>: стане легше або вийде ${tip.reps} ${plural(tip.reps, 'повтор', 'повтори', 'повторів')} — додамо вагу.`;
+    case 'up': return `${felt}Час додати вагу: <b>${w(tip.next)}</b>. Почніть приблизно з ${tip.reps} ${plural(tip.reps, 'повтору', 'повторів', 'повторів')}.`;
+    case 'more': return `${felt}Вага ${w(tip.weight)}: доведіть усі підходи до <b>${tip.reps}</b> ${plural(tip.reps, 'повтору', 'повторів', 'повторів')}, тоді переходьте на ${w(tip.next)}.`;
     case 'down': return `Минулого разу було заважко: візьміть <b>${w(tip.next)}</b>.`;
     case 'harder': return 'Верхня межа досягнута: ускладніть вправу або додайте вагу.';
-    default: return time ? 'Додайте 5 секунд хоча б в одному підході.' : `${tip.weight > 0 ? `Та сама вага ${w(tip.weight)}` : 'Як минулого разу'}: додайте 1 повтор хоча б в одному підході.`;
+    default:
+      if (!time && tip.feel === 'hard') return `${felt}Та сама вага${tip.weight > 0 ? ` ${w(tip.weight)}` : ''} і ті самі повтори, але впевненіше.`;
+      if (!time && tip.feel === 'easy') return `${felt}${tip.weight > 0 ? `Та сама вага ${w(tip.weight)}` : 'Та сама вправа'}: додайте 1–2 повтори в кожному підході.`;
+      return time ? 'Додайте 5 секунд хоча б в одному підході.' : `${tip.weight > 0 ? `Та сама вага ${w(tip.weight)}` : 'Як минулого разу'}: додайте 1 повтор хоча б в одному підході.`;
   }
 }
 
@@ -663,6 +773,7 @@ export function renderSetEditor(ctx) {
     </div>
     ${weightRow}
     ${amountRow}
+    ${set.completed && set.type !== 'W' && !isCardio ? `<div class="field"><span>Як пішло?</span>${seg(EFFORT.map(([v, l]) => [v, l]), set.effort || 0, 'effort-edit')}</div>` : ''}
     <div class="se-meta">
       ${pairToggle ? `<div class="grow">${pairToggle}</div>` : ''}
       ${prevSet ? `<button type="button" class="btn btn-sm" data-action="set-copy" data-uid="${esc(we.uid)}" data-set="${esc(set.id)}">Минулий раз: ${esc(prevText(prevSet, ex, ctx))} ⧉</button>` : '<span class="muted small">Минулих результатів ще немає</span>'}
@@ -726,7 +837,7 @@ export function renderWorkoutDetail(ctx, w) {
   const head = workoutTitle(w, ctx.programs);
   const exHtml = w.exercises.map((we) => {
     const ex = ctx.getEx(we.exerciseId);
-    const sets = we.sets.filter((s) => s.completed).map((s) => `<span class="detail-set${s.type === 'W' ? ' w' : ''}">${s.type !== 'N' ? `${esc(s.type)} ` : ''}${fmtSetValue(s, ex, units)}</span>`).join('');
+    const sets = we.sets.filter((s) => s.completed).map((s) => `<span class="detail-set${s.type === 'W' ? ' w' : ''}">${s.type !== 'N' ? `${esc(s.type)} ` : ''}${fmtSetValue(s, ex, units)}${s.effort ? `<span class="unit"> · ${esc(effortLabel(s.effort).toLowerCase())}</span>` : ''}</span>`).join('');
     return `<div class="detail-ex"><b>${esc(ex ? ex.name : 'Видалена вправа')}</b><div class="detail-sets">${sets || '<span class="muted small">без виконаних підходів</span>'}</div></div>`;
   }).join('');
   return `
@@ -1032,6 +1143,7 @@ function renderMeasurements(ctx) {
       <div class="fields-2">${form}</div>
       <button type="button" class="btn btn-primary btn-block" data-action="meas-save">Зберегти замір</button>
     </div>
+    ${renderPhotos(ctx)}
     ${rows ? `<div class="card flat">${rows}</div>` : ''}`;
 }
 
@@ -1194,7 +1306,7 @@ function renderTodayCard(input) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '2.7.0';
+export const APP_VERSION = '2.8.0';
 
 // ------------------------------------------------------ Telegram bot (2.1.0)
 
@@ -1324,6 +1436,7 @@ export function renderProfile(input) {
       ${restLine('restCompound', 'Базові вправи')}
       ${restLine('restIsolation', 'Ізолюючі вправи')}
       ${restLine('restSuperset', 'Суперсети (після пари)')}
+      ${sw('askEffort', 'Питати, як пройшов підхід', 'Легко / нормально / важко — для точної підказки ваги')}
       ${sw('sound', 'Звуковий сигнал', 'Три короткі сигнали')}
       ${sw('vibration', 'Вібрація', 'Не підтримується на iPhone')}
       ${sw('wakeLock', 'Не вимикати екран', 'Під час активного тренування')}

@@ -1106,3 +1106,50 @@ h2 { font-size: 16px; font-weight: 600; letter-spacing: -0.1px; }
 .done-text > span { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .done-ss { margin-right: 6px; color: var(--accent-text); font-size: 12px; }
 .done-fold { margin-top: 8px; }
+
+/* 2.8.0: оцінка підходу, «Мало часу», фото прогресу */
+#effort-bar {
+  position: fixed; left: 0; right: 0; z-index: 43; bottom: calc(var(--tabbar-h) + var(--safe-b));
+  padding: 10px max(12px, env(safe-area-inset-right)) 10px max(12px, env(safe-area-inset-left));
+  background: var(--card); border-top: 1px solid var(--line); box-shadow: 0 -8px 24px rgba(15, 20, 18, 0.1);
+}
+body.timer-on #effort-bar { bottom: calc(var(--tabbar-h) + var(--timer-h) + var(--safe-b)); }
+body.effort-on main#views { padding-bottom: calc(190px + var(--timer-h) + env(safe-area-inset-bottom)); }
+.ef-head { display: flex; align-items: baseline; gap: 6px; margin-bottom: 8px; font-size: 13px; }
+.ef-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.ef-sub { flex: 0 0 auto; color: var(--muted); }
+.ef-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.ef-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-height: 52px; padding: 6px 4px; border: 0; border-radius: 12px; background: var(--card-2); color: var(--text); }
+.ef-btn b { font-size: 14px; font-weight: 600; }
+.ef-btn small { font-size: 11px; color: var(--muted); }
+.ef-btn:active, .ef-btn[aria-pressed='true'] { background: var(--accent); color: var(--accent-ink); }
+.ef-btn:active small, .ef-btn[aria-pressed='true'] small { color: inherit; opacity: 0.8; }
+.set-effort { font-size: 12px; color: var(--muted); }
+.set-effort::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: var(--faint); vertical-align: 1px; }
+.set-effort.e1::before { background: var(--ok); }
+.set-effort.e2::before { background: var(--accent); }
+.set-effort.e3::before { background: var(--danger); }
+
+.hero-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.hero-btn.alt { background: var(--card-2); color: var(--text); }
+.short-list { list-style: none; margin: 0; padding: 0; }
+.short-list li { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.short-list li:last-child { border-bottom: 0; }
+.short-list b { flex: 0 0 auto; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.ph-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; }
+.ph-side { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ph-shot { display: block; padding: 0; border: 0; border-radius: 12px; overflow: hidden; background: var(--card-2); aspect-ratio: 3 / 4; }
+.ph-shot img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.ph-cap { display: flex; justify-content: space-between; gap: 6px; font-size: 13px; }
+.ph-cap b { font-weight: 600; }
+.ph-cap span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.ph-side .input { min-height: 40px; font-size: 13px; padding: 0 10px; }
+.ph-empty { display: grid; place-items: center; aspect-ratio: 3 / 4; padding: 12px; border: 1px dashed var(--line-strong); border-radius: 12px; text-align: center; font-size: 12.5px; color: var(--muted); }
+.ph-strip { display: flex; gap: 8px; overflow-x: auto; margin: 0 -4px; padding: 2px 4px; }
+.ph-thumb { flex: 0 0 64px; display: flex; flex-direction: column; gap: 4px; padding: 0; border: 0; background: none; color: var(--muted); font-size: 11px; }
+.ph-thumb img { width: 64px; height: 84px; object-fit: cover; border-radius: 9px; background: var(--card-2); }
+.ph-preview, .ph-full { display: block; width: auto; max-width: 100%; margin: 0 auto; border-radius: 12px; }
+.ph-preview { max-height: 38vh; }
+.ph-full { max-height: 62vh; }
+.modal-foot a.btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; color: var(--text); }
