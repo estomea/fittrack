@@ -1087,3 +1087,11 @@ h2 { font-size: 16px; font-weight: 600; letter-spacing: -0.1px; }
 /* 2.3.0: частини м'яза — усі варіанти видно одразу, без прокрутки */
 .part-row { flex-wrap: wrap; overflow: visible; }
 .part-row .chip { min-height: 38px; font-size: 14px; }
+
+/* 2.4.0: ціль і підказка прогресу */
+.ex-goal { margin: 8px 0 2px; padding: 9px 12px; border-radius: 10px; background: var(--card-2); font-size: 13.5px; line-height: 1.4; }
+.ex-goal > b { font-weight: 600; }
+.ex-goal > span { display: block; color: var(--muted); }
+.ex-goal > span b { color: var(--text); font-weight: 600; }
+.ex-goal.up { background: var(--accent-soft); }
+.ex-goal.up > span, .ex-goal.up > span b { color: var(--accent-text); }

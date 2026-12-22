@@ -631,6 +631,57 @@ export function warmupSets(workingWeight, step, minWeight = 0) {
   return out;
 }
 
+// --------------------------------------------------------- progression
+
+/**
+ * The set of last time that corresponds to set #index now: warm-ups are matched with warm-ups and working
+ * sets with working sets, so an added or skipped warm-up does not shift the hints.
+ */
+export function matchPrevSet(sets, index, prevSets) {
+  if (!prevSets || !sets[index]) return null;
+  const warm = sets[index].type === 'W';
+  const n = sets.slice(0, index).filter((s) => (s.type === 'W') === warm).length;
+  return prevSets.filter((s) => (s.type === 'W') === warm)[n] || null;
+}
+
+/**
+ * Double progression: first add reps inside the target range, then weight.
+ * target: { sets, min, max }; prevSets: completed sets of the last workout with this exercise.
+ * Returns null (nothing to say) or { kind, weight, next, reps } — weights in kg in the current input mode:
+ *   'first'  no history yet
+ *   'up'     every working set reached the top of the range → `next` kg, expect about `reps`
+ *   'more'   top reached, but one weight step is too big a jump → first do `reps` in every set
+ *   'reps'   same weight, one more rep
+ *   'down'   the first set was below the range → `next` kg
+ *   'harder' bodyweight / timed exercise at the top → harder variation or extra weight
+ */
+export function progressionAdvice(ex, target, prevSets, settings) {
+  if (!ex || !target || ex.measure === 'cardio') return null;
+  const mode = settings.dumbbellInputMode || 'single';
+  const work = (prevSets || []).filter((s) => s.completed !== false && s.type !== 'W' && s.type !== 'D' && Number(s.reps) > 0);
+  if (!work.length) return { kind: 'first' };
+  const inMode = (s) => (ex.dumbbellMode === 'pair' ? weightInMode(s, mode) : Number(s.weight) || 0);
+  const weight = Math.max(...work.map(inMode));
+  const atTop = work.length >= target.sets && work.every((s) => inMode(s) === weight && s.reps >= target.max);
+  if (ex.measure === 'time' || (ex.equipment === 'bodyweight' && !(weight > 0))) return { kind: atTop ? 'harder' : 'reps', weight, reps: null };
+  if (!(weight > 0)) return { kind: 'first' };
+  const step = gymStepKg(ex, { dumbbellMode: ex.dumbbellMode, inputMode: mode }, settings);
+  const next = round(weight + step, 2);
+  if (atTop) {
+    // Epley, solved for reps: how many reps the weakest set is worth with the heavier weight.
+    const weakest = Math.min(...work.map((s) => s.reps));
+    const expected = Math.floor(30 * ((weight * (1 + weakest / 30)) / next - 1) + 1e-6);
+    if (expected >= target.min - 1) return { kind: 'up', weight, next, reps: Math.max(1, expected) };
+    // Light weights: do not chase endless reps, 20 clean ones are enough to try the next weight.
+    const CEILING = 20;
+    if (weakest >= CEILING) return { kind: 'up', weight, next, reps: Math.max(1, expected) };
+    const need = Math.min(CEILING, Math.ceil(30 * ((next * (1 + (target.min - 1) / 30)) / weight - 1) - 1e-6));
+    return { kind: 'more', weight, next, reps: need };
+  }
+  if (inMode(work[0]) === weight && work[0].reps < target.min && weight - step > 0) return { kind: 'down', weight, next: round(weight - step, 2), reps: target.min };
+  return { kind: 'reps', weight, reps: null };
+}
+
 // ------------------------------------------------------------ supersets
 
 /**

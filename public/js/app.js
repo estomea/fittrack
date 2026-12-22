@@ -452,6 +452,14 @@ function plannedWarmupSet(entry, ex) {
   return newSet(ex, { type: 'W', weight: 0, reps: 12 });
 }
 
+/** Pre-fill the weight suggested by the progression (up or down); reps start from what is realistic. */
+function applyAdvice(entry, ex) {
+  const prev = calc.lastPerformance(state.workouts, ex.id, null);
+  const tip = calc.progressionAdvice(ex, entry.target, prev && prev.sets, state.settings);
+  if (!tip || (tip.kind !== 'up' && tip.kind !== 'down')) return;
+  for (const s of entry.sets) { s.weight = tip.next; s.reps = Math.max(1, tip.reps); }
+}
+
 function startProgramDay(programId, dayId) {
   const program = allPrograms().find((p) => p.id === programId);
   const day = program && program.days.find((d) => d.id === dayId);
@@ -462,6 +470,10 @@ function startProgramDay(programId, dayId) {
       const ex = getEx(x.exerciseId);
       if (!ex) return null;
       const entry = buildExerciseEntry(ex, x.sets, x.repsMax);
+      if (ex.measure !== 'cardio') {
+        entry.target = { sets: x.sets, min: x.repsMin, max: x.repsMax };
+        applyAdvice(entry, ex);
+      }
       // Program days may pre-link exercises into a superset (same `ss` tag on neighbours).
       if (x.ss) entry.ss = `${x.ss}-${ssSuffix}`;
       if (x.warmup && ex.measure !== 'cardio') entry.sets.unshift(plannedWarmupSet(entry, ex));
@@ -482,6 +494,7 @@ function repeatWorkout(id) {
         uid: uid(),
         exerciseId: we.exerciseId,
         ss: we.ss || null,
+        ...(we.target ? { target: we.target } : {}),
         sets: we.sets.map((s) => newSet(ex, { type: s.type, weight: carryWeight(s, ex), reps: s.reps })),
       };
     }).filter(Boolean);
@@ -510,7 +523,7 @@ function currentEditing() {
 
 function prevSetFor(we, set) {
   const prev = calc.lastPerformance(state.workouts, we.exerciseId, state.draft.id);
-  return prev ? prev.sets[we.sets.indexOf(set)] || null : null;
+  return prev ? calc.matchPrevSet(we.sets, we.sets.indexOf(set), prev.sets) : null;
 }
 
 function afterDraftChange({ editor = true } = {}) {

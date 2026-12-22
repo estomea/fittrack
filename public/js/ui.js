@@ -6,7 +6,7 @@
 
 import {
   fmtNum, fmtWeight, fmtTonnage, toDisplay, unitLabel, dumbbellHint, weightInMode,
-  weightSteps, lastPerformance, workoutStats, weeklyStreak, dayStatus, monthGrid, regionLoad, heatColor, heatLevel,
+  weightSteps, lastPerformance, matchPrevSet, progressionAdvice, workoutStats, weeklyStreak, dayStatus, monthGrid, regionLoad, heatColor, heatLevel,
   personalRecords, exerciseSeries, calcPlates, parseDateKey, round, supersetInfo, fmtClock, gymStepKg,
   weekStrip, monthConsistency, nextPlannedDay, planForDate, fmtPace, fmtCardio, fmtPaceSpeed, cardioSeconds,
   cardioSummary, cardioSessions, fmtDuration, sleepMinutes, sleepSummary, supplementDay, supplementAdherence,
@@ -406,6 +406,29 @@ function renderSetRow(ctx, we, ex, s, working, prevSet) {
     </div>`;
 }
 
+/** Text of the progression hint; weights are in kg and in the user's dumbbell input mode. */
+function adviceText(tip, target, ex, units) {
+  const w = (kg) => esc(fmtWeight(kg, units));
+  const time = ex.measure === 'time';
+  switch (tip.kind) {
+    case 'first': return 'Перший раз: оберіть вагу, з якою лишається 1–2 повтори в запасі.';
+    case 'up': return `Час додати вагу: <b>${w(tip.next)}</b>. Почніть приблизно з ${tip.reps} ${plural(tip.reps, 'повтору', 'повторів', 'повторів')}.`;
+    case 'more': return `Вага ${w(tip.weight)}: доведіть усі підходи до <b>${tip.reps}</b> ${plural(tip.reps, 'повтору', 'повторів', 'повторів')}, тоді переходьте на ${w(tip.next)}.`;
+    case 'down': return `Минулого разу було заважко: візьміть <b>${w(tip.next)}</b>.`;
+    case 'harder': return 'Верхня межа досягнута: ускладніть вправу або додайте вагу.';
+    default: return time ? 'Додайте 5 секунд хоча б в одному підході.' : `${tip.weight > 0 ? `Та сама вага ${w(tip.weight)}` : 'Як минулого разу'}: додайте 1 повтор хоча б в одному підході.`;
+  }
+}
+
+/** Goal of the program and what to do today to progress. */
+function renderGoal(ctx, we, ex, prev) {
+  const t = we.target;
+  if (!t || ex.measure === 'cardio') return '';
+  const tip = progressionAdvice(ex, t, prev && prev.sets, ctx.settings);
+  const range = t.min === t.max ? t.min : `${t.min}–${t.max}`;
+  return `<div class="ex-goal${tip && tip.kind === 'up' ? ' up' : ''}"><b>Ціль: ${t.sets} × ${range}${ex.measure === 'time' ? ' с' : ''}</b>${ex.perSide ? ' на кожну сторону' : ''}${tip ? `<span>${adviceText(tip, t, ex, ctx.settings.units)}</span>` : ''}</div>`;
+}
+
 function renderExerciseCard(ctx, we, letters) {
   const ex = ctx.getEx(we.exerciseId);
   if (!ex) {
@@ -417,7 +440,7 @@ function renderExerciseCard(ctx, we, letters) {
   let working = 0;
   const rows = we.sets.map((s, i) => {
     if (s.type === 'N') working += 1;
-    return renderSetRow(ctx, we, ex, s, working, prev ? prev.sets[i] : null);
+    return renderSetRow(ctx, we, ex, s, working, prev ? matchPrevSet(we.sets, i, prev.sets) : null);
   }).join('');
   const isTime = ex.measure === 'time';
   const bw = ex.equipment === 'bodyweight';
@@ -455,6 +478,7 @@ function renderExerciseCard(ctx, we, letters) {
         <button type="button" class="icon-btn plain help-btn" data-action="tech" data-ex="${esc(ex.id)}" aria-label="Техніка виконання та відео">?</button>
         <button type="button" class="icon-btn plain" data-action="ex-menu" data-uid="${esc(we.uid)}" aria-label="Дії з вправою">•••</button>
       </div>
+      ${renderGoal(ctx, we, ex, prev)}
       ${noteHtml}
       <div class="set-head${bw || cardio ? ' bw' : ''}"><span>#</span>${head}<span>✓</span></div>
       <div class="set-list">${rows}</div>
@@ -502,7 +526,7 @@ export function renderSetEditor(ctx) {
   const [small, big] = weightSteps(ex, units);
   const idx = we.sets.indexOf(set);
   const prev = lastPerformance(ctx.workouts, we.exerciseId, ctx.draft.id);
-  const prevSet = prev ? prev.sets[idx] : null;
+  const prevSet = prev ? matchPrevSet(we.sets, idx, prev.sets) : null;
   const isTime = ex.measure === 'time';
   const isCardio = ex.measure === 'cardio';
   const showWeight = !isCardio && !(isTime && ex.equipment === 'bodyweight');
@@ -1115,7 +1139,7 @@ function renderTodayCard(input) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '2.3.0';
+export const APP_VERSION = '2.4.0';
 
 // ------------------------------------------------------ Telegram bot (2.1.0)
 
@@ -1212,8 +1236,8 @@ export function renderProfile(input) {
       <h2>Гантелі</h2>
       <p class="muted small">Як вводити вагу у вправах із двома гантелями. «За 1 гантелю» — пишіть число з гантелі (наприклад 15), застосунок сам порахує 30 кг для тоннажу та 1ПМ.</p>
       <div class="set-line seg-line">${seg([['single', 'За 1 гантелю'], ['total', 'Сума двох']], s.dumbbellInputMode, 'set', 'dumbbellInputMode')}</div>
-      <div class="set-line"><div class="lbl">Крок гантелей, кг<small>Для кнопок − / + і розминки</small></div>${seg([[1, '1'], [2, '2'], [2.5, '2,5']], s.dumbbellStepKg, 'set', 'dumbbellStepKg')}</div>
-      <p class="muted tiny">Кнопки − / + у підході змінюють вагу на цей крок (для штанги — на найменшу пару блинів, для тренажерів — на 2,5 кг).</p>
+      <div class="set-line"><div class="lbl">Крок гантелей, кг<small>Кнопки − / + і підказка ваги</small></div>${seg([[1, '1'], [2, '2'], [2.5, '2,5'], [5, '5']], s.dumbbellStepKg, 'set', 'dumbbellStepKg')}</div>
+      <p class="muted tiny">Розбірні гантелі: крок — це два найменші млинці, по одному з кожного боку. Млинці по 1,25 кг дають крок 2,5 кг, по 2,5 кг — крок 5 кг. Для штанги крок рахується з блинів, для тренажерів — 2,5 кг.</p>
     </div>
     <div class="card">
       <h2>Таймер відпочинку та звук</h2>
@@ -1413,6 +1437,16 @@ export function modalImport(info) {
   return modalShell('Відновлення з копії', body, foot);
 }
 
+/** «Наступного разу»: exercises where every set reached the top of the range. */
+function nextTime(ctx, w) {
+  const rows = w.exercises.map((we) => {
+    const ex = ctx.getEx(we.exerciseId);
+    const tip = ex && we.target ? progressionAdvice(ex, we.target, we.sets, ctx.settings) : null;
+    return tip && tip.kind === 'up' ? `<li>${esc(ex.name)} — <b>${esc(fmtWeight(tip.next, ctx.settings.units))}</b></li>` : '';
+  }).filter(Boolean);
+  return rows.length ? `<div><h3>Наступного разу додайте вагу</h3><ul class="small">${rows.join('')}</ul></div>` : '';
+}
+
 export function modalFinish(ctx, w, prs) {
   const stats = workoutStats(w, ctx.getEx);
   const units = ctx.settings.units;
@@ -1425,7 +1459,7 @@ export function modalFinish(ctx, w, prs) {
       ${stats.cardioMin ? `<div class="wk-stat"><b>${stats.cardioMin} хв</b><span>Кардіо${stats.km ? ` · ${esc(fmtNum(stats.km, 2))} км` : ''}</span></div>` : ''}
     </div>
     ${prList ? `<div><h3>Нові рекорди 🏆</h3><ul class="small">${prList}</ul></div>` : '<p class="muted">Чудова робота! Продовжуйте в тому ж дусі.</p>'}`;
-  return modalShell('Тренування збережено 💪', body, '<button type="button" class="btn btn-primary" data-action="modal-close">Готово</button>');
+  return modalShell('Тренування збережено 💪', body + nextTime(ctx, w), '<button type="button" class="btn btn-primary" data-action="modal-close">Готово</button>');
 }
 
 export function modalCustomExercise(ctx) {

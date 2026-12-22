@@ -190,7 +190,18 @@ function cleanSet(s) {
 function cleanWorkoutExercise(e) {
   if (!isPlainObject(e) || !idOk(e.exerciseId)) return null;
   const sets = Array.isArray(e.sets) ? e.sets.slice(0, 50).map(cleanSet).filter(Boolean) : [];
-  return { uid: idOk(e.uid) ? e.uid : uid(), exerciseId: e.exerciseId, ss: idOk(e.ss) ? e.ss : null, sets };
+  const target = cleanTarget(e.target);
+  return { uid: idOk(e.uid) ? e.uid : uid(), exerciseId: e.exerciseId, ss: idOk(e.ss) ? e.ss : null, ...(target ? { target } : {}), sets };
+}
+
+/** Goal copied from the program day: { sets, min, max } working sets and reps, or null. */
+function cleanTarget(t) {
+  if (!isPlainObject(t)) return null;
+  const int = (v, lo, hi) => (Number.isInteger(v) && v >= lo && v <= hi ? v : null);
+  const sets = int(t.sets, 1, 20);
+  const min = int(t.min, 1, 600);
+  const max = int(t.max, 1, 600);
+  return sets && min && max && min <= max ? { sets, min, max } : null;
 }
 
 export function cleanWorkout(w) {
@@ -440,7 +451,7 @@ export function sanitizeSettings(s) {
     theme: themeChosen ? enumOf(src.theme, ['dark', 'light'], DEFAULT_SETTINGS.theme) : DEFAULT_SETTINGS.theme,
     themeChosen,
     dumbbellInputMode: enumOf(src.dumbbellInputMode, ['single', 'total'], DEFAULT_SETTINGS.dumbbellInputMode),
-    dumbbellStepKg: [1, 2, 2.5].includes(src.dumbbellStepKg) ? src.dumbbellStepKg : DEFAULT_SETTINGS.dumbbellStepKg,
+    dumbbellStepKg: [1, 2, 2.5, 5].includes(src.dumbbellStepKg) ? src.dumbbellStepKg : DEFAULT_SETTINGS.dumbbellStepKg,
     barbellKg: num(src.barbellKg, 0, 50, DEFAULT_SETTINGS.barbellKg),
     plates,
     restCompound: Math.round(num(src.restCompound, 15, 900, DEFAULT_SETTINGS.restCompound)),

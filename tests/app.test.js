@@ -555,13 +555,16 @@ describe('Exercise database', () => {
     const names = PROGRAM_TEMPLATES.map((p) => p.name);
     assert.deepEqual(names, ['Фулбоді лише з гантелями', 'Верх/Низ із гантелями', 'Зал: Тренажери та блоки', 'Зал: Важільні тренажери та блоки (3 дні)', 'Класичний PPL', 'Моя програма: Пн / Ср / Пт']);
     const mine = PROGRAM_TEMPLATES.find((p) => p.id === 'tpl-home-mwf');
-    assert.deepEqual(mine.days.map((x) => x.exercises.length), [7, 8, 6]);
-    // Arm work is pre-linked into supersets: exactly two adjacent exercises per day share a tag.
+    assert.deepEqual(mine.days.map((x) => x.exercises.length), [8, 8, 9]);
+    // Supersets: every tag joins exactly two neighbours, arms are always one of them.
     for (const day of mine.days) {
+      const tags = [...new Set(day.exercises.map((x) => x.ss).filter(Boolean))];
+      assert.ok(tags.some((t) => t.endsWith('-arms')), day.id);
+      for (const t of tags) {
+        const at = day.exercises.map((x, i) => (x.ss === t ? i : -1)).filter((i) => i >= 0);
+        assert.deepEqual(at, [at[0], at[0] + 1], `${day.id} ${t}`);
+      }
       const tagged = day.exercises.map((x, i) => (x.ss ? i : -1)).filter((i) => i >= 0);
-      assert.equal(tagged.length, 2, day.id);
-      assert.equal(tagged[1] - tagged[0], 1, day.id);
-      assert.equal(day.exercises[tagged[0]].ss, day.exercises[tagged[1]].ss, day.id);
       assert.equal(schema.cleanProgram({ ...mine, days: [day] }).days[0].exercises[tagged[0]].ss, day.exercises[tagged[0]].ss);
     }
     assert.ok(mine.description.length <= 300);
@@ -1025,8 +1028,10 @@ describe('Minimal workout UI (v1.2)', async () => {
       assert.equal((row.match(/data-action="row-step"/g) || []).length, 2);
       assert.equal((row.match(/data-action="set-done"/g) || []).length, 1);
     }
-    assert.match(rows[0], /class="set-prev"[^>]*aria-label="Минулого разу 14 кг × 12/);
-    assert.match(rows[0], /↺<\/span> 14×12</);
+    // last time had no warm-up: the hint belongs to working set 1, not to the new warm-up row
+    assert.doesNotMatch(rows[0], /class="set-prev"/);
+    assert.match(rows[1], /class="set-prev"[^>]*aria-label="Минулого разу 14 кг × 12/);
+    assert.match(rows[1], /↺<\/span> 14×12</);
     assert.match(rows[1], /value="15"/);
   });
 
@@ -1947,5 +1952,84 @@ describe('Muscle parts: chest, biceps, triceps (v2.3.0)', async () => {
     assert.ok(list.length >= 6 && list.every((e) => e.focus.includes('chest-in')));
     assert.equal(ui.filterExercises(libCtx({ group: 'back', part: 'chest-in' })).length, ui.filterExercises(libCtx({ group: 'back' })).length, 'a stale part never hides other groups');
     assert.ok(ui.filterExercises(libCtx({ query: 'довга головка' })).length >= 10);
+  });
+});
+
+describe('Progression (v2.4.0)', async () => {
+  const ui = await import('../public/js/ui.js');
+  const settings = schema.sanitizeSettings({});
+  const bench = getEx('db-bench-flat');
+  const T = { sets: 3, min: 6, max: 10 };
+  const sets = (w, reps, over = {}) => reps.map((r) => makeSet({ weight: w, reps: r, dumbbellMode: 'pair', ...over }));
+  const tip = (ex, t, prev, st = settings) => calc.progressionAdvice(ex, t, prev, st);
+
+  test('double progression: reps first, then weight, then lighter when it was too heavy', () => {
+    assert.deepEqual(tip(bench, T, null), { kind: 'first' });
+    assert.equal(tip(bench, T, sets(20, [10, 9, 8])).kind, 'reps');
+    const up = tip(bench, T, sets(20, [10, 10, 10]));
+    assert.deepEqual([up.kind, up.next], ['up', 22.5]);
+    assert.ok(up.reps >= T.min - 1);
+    assert.equal(tip(bench, T, sets(20, [10, 10])).kind, 'reps', 'a missing set is not a finished goal');
+    assert.deepEqual([tip(bench, T, sets(25, [5, 4, 4])).kind, tip(bench, T, sets(25, [5, 4, 4])).next], ['down', 22.5]);
+    assert.equal(tip(bench, T, [makeSet({ type: 'W', weight: 10, reps: 12, dumbbellMode: 'pair' }), ...sets(20, [10, 10, 10])]).kind, 'up', 'warm-up is ignored');
+  });
+
+  test('a big plate step asks for more reps before the jump and never for more than 20', () => {
+    const st = schema.sanitizeSettings({ dumbbellStepKg: 5 });
+    assert.equal(st.dumbbellStepKg, 5);
+    const more = tip(bench, T, sets(20, [10, 10, 10]), st);
+    assert.deepEqual([more.kind, more.next, more.reps], ['more', 25, 14]);
+    assert.equal(tip(bench, T, sets(20, [14, 14, 14]), st).kind, 'up');
+    const lat = getEx('db-lateral-stand');
+    const L = { sets: 3, min: 12, max: 15 };
+    assert.equal(tip(lat, L, sets(5, [15, 15, 15]), st).reps, 20);
+    assert.equal(tip(lat, L, sets(5, [20, 20, 20]), st).kind, 'up');
+  });
+
+  test('«sum of two» input mode, bodyweight, timed and cardio exercises', () => {
+    const total = schema.sanitizeSettings({ dumbbellInputMode: 'total' });
+    const up = tip(bench, T, sets(20, [10, 10, 10]), total);
+    assert.deepEqual([up.weight, up.next], [40, 45], 'the step is counted for both dumbbells');
+    assert.equal(tip(getEx('bw-pushup'), { sets: 3, min: 10, max: 15 }, sets(0, [15, 15, 15], { dumbbellMode: null })).kind, 'harder');
+    assert.equal(tip(getEx('bw-plank'), { sets: 3, min: 30, max: 60 }, sets(0, [40, 40, 40], { dumbbellMode: null })).kind, 'reps');
+    assert.equal(tip(getEx('c-jog'), { sets: 1, min: 20, max: 30 }, sets(0, [20])), null);
+  });
+
+  test('hints of last time match warm-ups with warm-ups', () => {
+    const now = [{ type: 'W' }, { type: 'N' }, { type: 'N' }];
+    const prev = [{ type: 'N', reps: 10 }, { type: 'N', reps: 9 }];
+    assert.equal(calc.matchPrevSet(now, 0, prev), null);
+    assert.equal(calc.matchPrevSet(now, 1, prev).reps, 10);
+    assert.equal(calc.matchPrevSet(now, 2, prev).reps, 9);
+    assert.equal(calc.matchPrevSet([{ type: 'N' }], 0, [{ type: 'W', reps: 12 }, { type: 'N', reps: 8 }]).reps, 8);
+    assert.equal(calc.matchPrevSet(now, 1, null), null);
+  });
+
+  test('the goal is stored with the workout, validated, and old workouts are not touched', () => {
+    const clean = (target) => schema.cleanWorkout(makeWorkout('2026-12-22', [{ uid: 'a', exerciseId: 'db-bench-flat', target, sets: [makeSet()] }])).exercises[0];
+    assert.deepEqual(clean(T).target, T);
+    for (const bad of [null, 'x', { sets: 3, min: 12, max: 8 }, { sets: 0, min: 1, max: 2 }, { sets: 3, min: 'a', max: 8 }]) assert.ok(!('target' in clean(bad)));
+  });
+
+  test('workout card shows the goal and the hint; the finish screen lists the next weights', () => {
+    const past = makeWorkout('2026-12-19', [{ uid: 'p', exerciseId: 'db-bench-flat', target: T, sets: sets(20, [10, 10, 10]) }]);
+    const draft = makeWorkout('2026-12-22', [{ uid: 'a', exerciseId: 'db-bench-flat', target: T, sets: sets(22.5, [6, 6, 6], { completed: false }) }], { finishedAt: null });
+    const c = { settings, getEx, allExercises: EXERCISES, workouts: [past], measurements: [], programs: PROGRAM_TEMPLATES, favorites: new Set(), notes: new Map(), noteEdit: null, noteDraft: '', hold: null, draft, workoutScreen: 'active', editing: null, prSet: new Set(), folds: new Set(), today: '2026-12-22' };
+    const html = ui.renderWorkout(c);
+    assert.match(html, /class="ex-goal up"><b>Ціль: 3 × 6–10<\/b>/);
+    assert.match(html, /Час додати вагу: <b>22,5 кг<\/b>/);
+    assert.match(ui.modalFinish(c, past, []), /Наступного разу додайте вагу[\s\S]*22,5 кг/);
+    assert.doesNotMatch(ui.renderWorkout({ ...c, draft: { ...draft, exercises: draft.exercises.map(({ target, ...e }) => e) } }), /ex-goal/);
+  });
+
+  test('«Моя програма» trains every main muscle enough each week and fits the session length', () => {
+    const mine = PROGRAM_TEMPLATES.find((p) => p.id === 'tpl-home-mwf');
+    const week = mine.days.map((day, i) => makeWorkout(['2026-12-14', '2026-12-16', '2026-12-18'][i], day.exercises.map((x) => ({ uid: schema.uid(), exerciseId: x.exerciseId, sets: Array.from({ length: x.sets }, () => makeSet()) }))));
+    const load = calc.muscleLoad(week, getEx, '2026-12-18', 7);
+    for (const m of ['chestUpper', 'chestLower', 'lats', 'deltSide', 'biceps', 'triceps']) assert.ok(load[m].sets >= 10, `${m}: ${load[m].sets}`);
+    for (const m of ['quads', 'calves', 'abs', 'hamstrings']) assert.ok(load[m].sets >= 4, `${m}: ${load[m] && load[m].sets}`);
+    assert.ok(mine.days.every((day) => day.exercises.reduce((n, x) => n + x.sets, 0) <= 27));
+    const needs = mine.days.flatMap((day) => day.exercises.map((x) => getEx(x.exerciseId).equipment));
+    assert.ok(needs.every((e) => e === 'dumbbells'), 'home equipment only');
   });
 });
