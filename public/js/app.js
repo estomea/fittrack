@@ -7,7 +7,7 @@ import { EXERCISES, PROGRAM_TEMPLATES, MUSCLES } from './data.js';
 import { uid, nowISO, countLive, sanitizeYoutubeUrl, isValidYoutubeInput, cleanTime, supplementLogId } from './schema.js';
 import * as storage from './storage.js';
 import * as ui from './ui.js';
-import { phaseFrame, exerciseLoad } from './svg-anatomy.js';
+import { phaseFrame, exerciseLoad, bodySprite } from './svg-anatomy.js';
 import { allMediaUrls, MEDIA_HOST } from './media.js';
 import { createBotClient } from './bot.js';
 
@@ -1736,10 +1736,7 @@ async function onClick(e) {
     case 'muscle':
       state.progress.muscle = state.progress.muscle === d.muscle ? null : d.muscle;
       renderView('progress');
-      if (state.progress.muscle) {
-        qsa(`#${VIEW_IDS.progress} [data-muscle="${CSS.escape(state.progress.muscle)}"]`).forEach((p) => p.classList.add('selected'));
-        toast(MUSCLES[state.progress.muscle], 1200);
-      }
+      if (state.progress.muscle) toast(MUSCLES[state.progress.muscle], 1200);
       break;
     case 'chart-point': state.progress.point = Number(d.idx); renderView('progress'); break;
     case 'meas-save': await saveMeasurement(); break;
@@ -2038,6 +2035,7 @@ function errorWhere(err) {
 async function boot() {
   const missing = SHELL_IDS.filter((id) => !byId(id));
   if (missing.length) { await repairShell(missing); return; }
+  document.body.insertAdjacentHTML('beforeend', bodySprite()); // shapes shared by the small muscle icons
   try { sessionStorage.removeItem('fittrack.repair'); } catch { /* ignore */ }
   window.addEventListener('error', (e) => { if (e.error) toast(`${e.error.message}${errorWhere(e.error)}`, 6000); });
   window.addEventListener('unhandledrejection', (e) => { const r = e.reason; toast(`${(r && r.message) || r}${errorWhere(r)}`, 6000); });

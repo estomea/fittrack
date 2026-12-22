@@ -1829,3 +1829,50 @@ describe('Sleep, supplements and bot snapshot (v2.0.0)', async () => {
     assert.equal(ui.daysLabel([1, 3, 5]), 'Пн, Ср, Пт');
   });
 });
+
+describe('Detailed anatomy (v2.2.0)', async () => {
+  const anatomy = await import('../public/js/svg-anatomy.js');
+  const ui = await import('../public/js/ui.js');
+
+  test('every tracked muscle is drawn, inside the canvas, with valid coordinates', () => {
+    const drawn = new Set([...Object.keys(anatomy.BODY_VIEWS.front), ...Object.keys(anatomy.BODY_VIEWS.back)]);
+    assert.deepEqual([...drawn].sort(), [...MUSCLE_IDS].sort());
+    for (const [view, parts] of Object.entries(anatomy.BODY_VIEWS)) {
+      for (const [id, d] of Object.entries(parts)) {
+        assert.doesNotMatch(d, /NaN|undefined|Infinity/, `${view} ${id}`);
+        const nums = d.match(/-?\d+(\.\d+)?/g).map(Number);
+        nums.forEach((n, i) => assert.ok(i % 2 ? n > 0 && n < 410 : n > 10 && n <= 100.5, `${view} ${id}: ${n}`));
+      }
+      assert.ok(anatomy.BODY_VIEWS[anatomy.muscleView(Object.keys(parts)[0])]);
+    }
+    for (const m of MUSCLE_IDS) assert.ok(anatomy.BODY_VIEWS[anatomy.muscleView(m)][m], m);
+  });
+
+  test('small icons reference the shared sprite: every reference exists and the markup stays light', () => {
+    const ids = new Set([...anatomy.bodySprite().matchAll(/id="([^"]+)"/g)].map((m) => m[1]));
+    for (const e of EXERCISES) {
+      const html = anatomy.exerciseThumb(e);
+      const refs = [...html.matchAll(/href="#([^"]+)"/g)].map((m) => m[1]);
+      assert.ok(refs.length > 10 && refs.every((r) => ids.has(r)), e.id);
+      assert.ok(html.length < 4300, `${e.id}: ${html.length}`);
+    }
+    const app = fs.readFileSync(path.join(PUBLIC, 'js/app.js'), 'utf8');
+    assert.match(app, /insertAdjacentHTML\('beforeend', bodySprite\(\)\)/);
+  });
+
+  test('analytics: detailed map, selected muscle and the full list sorted by load', () => {
+    const w = makeWorkout('2026-12-21', [{ uid: 'a', exerciseId: 'db-bench-flat', sets: [makeSet(), makeSet(), makeSet()] }]);
+    const html = ui.renderAnalytics({
+      settings: schema.sanitizeSettings({}), getEx, allExercises: EXERCISES, workouts: [w], measurements: [], programs: PROGRAM_TEMPLATES, favorites: new Set(), notes: new Map(),
+      folds: new Set(['muscles']), calendar: { year: 2026, month: 11, selected: null }, progress: { exerciseId: null, muscle: 'chestLower', point: null }, today: '2026-12-22', analytics: 'overview',
+    });
+    assert.match(html, /class="fibres"/);
+    assert.match(html, /<path class="muscle selected"[^>]*data-muscle="chestLower"/);
+    assert.match(html, /data-fold="muscles" open/);
+    const rows = [...html.matchAll(/class="mload[^"]*" data-action="muscle" data-muscle="(\w+)"[\s\S]*?<b>([\d,]+)<\/b>/g)].map((m) => [m[1], Number(m[2].replace(',', '.'))]);
+    assert.equal(rows.length, MUSCLE_IDS.length);
+    assert.deepEqual(rows.map((r) => r[1]), rows.map((r) => r[1]).sort((a, b) => b - a));
+    assert.equal(rows[0][1], 3);
+    assert.doesNotMatch(html.replace(/"[^"]*"/g, '""'), /<[^>]*\sstyle=/);
+  });
+});

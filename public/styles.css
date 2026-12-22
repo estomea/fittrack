@@ -39,8 +39,10 @@
   --ok: #4cc38a;
   --warn: #f5b83d;
   --info: #6fc3ff;
-  --body: #292e34;
-  --muscle-idle: #343a41;
+  --body: #2c3238;
+  --body-line: #14171a;     /* контури й волокна м'язів */
+  --muscle-static: #333a41; /* м'язи, які не рахуються в аналітиці */
+  --muscle-idle: #465059;
   --shadow: 0 -6px 30px rgba(0, 0, 0, 0.45);
   --chrome: #16191d;
   --inset: #292e34;         /* tiles inside a card */
@@ -89,8 +91,10 @@
   --ok: #24804f;
   --warn: #a86a12;
   --info: #0e7490;
-  --body: #e6e9e5;
-  --muscle-idle: #dfe2de;
+  --body: #e9ece8;
+  --body-line: #98a199;
+  --muscle-static: #dfe4de;
+  --muscle-idle: #d0d6cf;
   --shadow: 0 -6px 30px rgba(27, 31, 29, 0.10);
   --chrome: #f4f5f3;
   --inset: #f4f5f3;
@@ -434,13 +438,17 @@ body.timer-on #set-editor { bottom: calc(var(--tabbar-h) + var(--timer-h) + var(
 
 /* Anatomy */
 svg.body { display: block; }
-.body .silhouette { fill: var(--body); }
-.body .muscle { stroke: var(--bg); stroke-width: 1.2; stroke-linejoin: round; transition: fill 0.25s; }
+.body-sprite { position: absolute; width: 0; height: 0; }
+.body .skin { fill: var(--body); }
+.body .contour { fill: none; stroke: var(--body-line); stroke-width: 0.9; stroke-linejoin: round; pointer-events: none; }
+.body .static { fill: var(--muscle-static); stroke: var(--body-line); stroke-width: 0.6; stroke-linejoin: round; }
+.body .muscle { stroke: var(--body-line); stroke-width: 0.9; stroke-linejoin: round; transition: fill 0.25s; }
 .body .muscle:not([fill]) { fill: var(--muscle-idle); }
-.body .body-details { fill: none; stroke: var(--bg); stroke-width: 1; opacity: 0.55; }
+.body .fibres { fill: none; stroke: var(--body-line); stroke-width: 0.45; stroke-linecap: round; opacity: 0.55; pointer-events: none; }
+.body .body-details { fill: none; stroke: var(--body-line); stroke-width: 0.7; stroke-linecap: round; pointer-events: none; }
 .body [data-action='muscle'] { cursor: pointer; }
 .body [data-action='muscle']:active { opacity: 0.7; }
-.body .muscle.selected { stroke: var(--text); stroke-width: 2; }
+.body .muscle.selected { stroke: var(--text); stroke-width: 1.6; }
 
 /* Technique modal */
 .tech-bodies { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
@@ -524,8 +532,8 @@ svg.body { display: block; }
 .heat-wrap { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .heat-wrap figure { margin: 0; text-align: center; }
 .heat-wrap figcaption { font-size: 12px; color: var(--muted); margin-top: 2px; }
-.heat-wrap svg { width: 100%; height: 300px; }
-.heat-legend { display: flex; justify-content: space-between; gap: 6px; margin: 8px 0 10px; font-size: 11px; color: var(--muted); }
+.heat-wrap svg { width: 100%; height: 350px; }
+.heat-legend { display: flex; justify-content: center; gap: 18px; margin: 8px 0 10px; font-size: 11px; color: var(--muted); }
 .heat-legend span { display: flex; align-items: center; gap: 4px; }
 .heat-legend i { width: 14px; height: 14px; border-radius: 4px; display: inline-block; }
 .hl-0 { background: #2a2f3a; } .hl-1 { background: rgba(255, 59, 48, 0.3); } .hl-2 { background: rgba(255, 59, 48, 0.65); } .hl-3 { background: #ff3b30; }
@@ -600,7 +608,7 @@ svg.body { display: block; }
 
 @media (min-width: 700px) {
   .grid-2 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .heat-wrap svg { height: 380px; }
+  .heat-wrap svg { height: 520px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1059,3 +1067,18 @@ h2 { font-size: 16px; font-weight: 600; letter-spacing: -0.1px; }
 .set-line.seg-line > .seg { flex: 1 1 auto; }
 :root[data-theme='dark'] .seg button.active { background: var(--card-3); } /* у темній темі вибране світліше за фон */
 @media (max-width: 359px) { .set-line .seg button { min-width: 38px; padding: 0 8px; } }
+
+/* 2.2.0: навантаження списком */
+.mload-fold { margin-top: 12px; border-top: 1px solid var(--line); }
+.mload-fold > summary { min-height: 44px; display: flex; align-items: center; justify-content: space-between; font-size: 14px; font-weight: 500; color: var(--accent-text); cursor: pointer; list-style: none; }
+.mload-fold > summary::-webkit-details-marker { display: none; }
+.mload-fold > summary::after { content: '›'; font-size: 19px; transition: transform 0.15s; }
+.mload-fold[open] > summary::after { transform: rotate(90deg); }
+.mload { display: grid; grid-template-columns: minmax(0, 1fr) 34% 34px; align-items: center; gap: 12px; width: 100%; min-height: 40px; padding: 0 8px; border: 0; border-radius: 10px; background: transparent; color: var(--text); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.mload.selected { background: var(--card-2); }
+.mload b { font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; }
+.mload-bar { height: 6px; border-radius: 3px; background: var(--muscle-static); overflow: hidden; }
+.mload-bar .hero-fill { display: block; }
+.mload-bar .hl-1 { background: rgba(255, 59, 48, 0.4); }
+.mload-bar .hl-2 { background: rgba(255, 59, 48, 0.7); }
+.mload-bar .hl-3 { background: #ff3b30; }

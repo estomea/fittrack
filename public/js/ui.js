@@ -6,7 +6,7 @@
 
 import {
   fmtNum, fmtWeight, fmtTonnage, toDisplay, unitLabel, dumbbellHint, weightInMode,
-  weightSteps, lastPerformance, workoutStats, weeklyStreak, dayStatus, monthGrid, muscleLoad, heatColor,
+  weightSteps, lastPerformance, workoutStats, weeklyStreak, dayStatus, monthGrid, muscleLoad, heatColor, heatLevel,
   personalRecords, exerciseSeries, calcPlates, parseDateKey, round, supersetInfo, fmtClock, gymStepKg,
   weekStrip, monthConsistency, nextPlannedDay, planForDate, fmtPace, fmtCardio, fmtPaceSpeed, cardioSeconds,
   cardioSummary, cardioSessions, fmtDuration, sleepMinutes, sleepSummary, supplementDay, supplementAdherence,
@@ -800,6 +800,12 @@ export function renderProgress(ctx) {
     return `<div class="muscle-info"><b>${esc(MUSCLES[progress.muscle])}</b>: ${fmtNum(l ? l.sets : 0, 1)} ефективних підходів за 7 днів${exList ? `<ul class="small">${exList}</ul>` : '<p class="muted small">Цей м’яз не тренувався останні 7 днів.</p>'}</div>`;
   })() : '<p class="muted small">Торкніться м’яза, щоб побачити підходи та вправи.</p>';
 
+  // Every muscle by name: small ones are hard to hit on the figure, the rows select them too.
+  const muscleRows = Object.keys(MUSCLES).map((id, i) => ({ id, i, sets: load[id] ? load[id].sets : 0 }))
+    .sort((a, b) => b.sets - a.sets || a.i - b.i)
+    .map(({ id, sets }) => `<button type="button" class="mload${progress.muscle === id ? ' selected' : ''}" data-action="muscle" data-muscle="${id}" aria-pressed="${progress.muscle === id}">
+        <span class="mload-name">${esc(MUSCLES[id])}</span><span class="mload-bar"><i class="hero-fill w${Math.min(100, Math.round((sets / 12) * 20) * 5)} hl-${heatLevel(sets)}"></i></span><b>${esc(fmtNum(sets, 1))}</b></button>`).join('');
+
   const withHistory = [...new Set(workouts.flatMap((w) => w.exercises.filter((e) => e.sets.some((s) => s.completed && s.type !== 'W')).map((e) => e.exerciseId)))]
     .map((id) => getEx(id)).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name, 'uk'));
   const strengthHistory = withHistory.filter((e) => e.measure !== 'cardio');
@@ -818,11 +824,15 @@ export function renderProgress(ctx) {
     <div class="card">
       <h2>Навантаження за 7 днів</h2>
       <div class="heat-wrap">
-        <figure>${renderBody({ view: 'front', fills, interactive: true, label: 'Мʼязи спереду' })}<figcaption>Спереду</figcaption></figure>
-        <figure>${renderBody({ view: 'back', fills, interactive: true, label: 'Мʼязи ззаду' })}<figcaption>Ззаду</figcaption></figure>
+        <figure>${renderBody({ view: 'front', fills, interactive: true, selected: progress.muscle, label: 'Мʼязи спереду' })}<figcaption>Спереду</figcaption></figure>
+        <figure>${renderBody({ view: 'back', fills, interactive: true, selected: progress.muscle, label: 'Мʼязи ззаду' })}<figcaption>Ззаду</figcaption></figure>
       </div>
       <div class="heat-legend"><span><i class="hl-0"></i>0</span><span><i class="hl-1"></i>1–5</span><span><i class="hl-2"></i>6–11</span><span><i class="hl-3"></i>12+</span></div>
       <div data-role="muscle-info">${info}</div>
+      <details class="mload-fold" data-fold="muscles"${ctx.folds && ctx.folds.has('muscles') ? ' open' : ''}>
+        <summary>Усі м’язи списком</summary>
+        <div class="mload-list">${muscleRows}</div>
+      </details>
       <p class="small cardio-note">Кардіо за 7 днів: <b>${cardio7.minutes} хв</b>${cardio7.km ? ` · <b>${esc(fmtNum(cardio7.km, 1))} км</b>` : ''} <span class="muted">(на карті — ноги: 1 підхід за кожні 10 хв)</span></p>
     </div>
     ${cardioRows ? `<div class="card flat">
@@ -1097,7 +1107,7 @@ function renderTodayCard(input) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '2.1.1';
+export const APP_VERSION = '2.2.0';
 
 // ------------------------------------------------------ Telegram bot (2.1.0)
 

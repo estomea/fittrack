@@ -10,55 +10,137 @@
 import { GROUPS } from './data.js';
 
 // ----------------------------------------------------------- body shapes
-// Coordinates describe the LEFT half of a 200×410 canvas (x ≤ 100); the right
-// half is produced by mirroring with translate(200 0) scale(-1 1).
+// Every shape is a list of points of the LEFT half of a 200×410 canvas (x ≤ 100);
+// the right half is a mirror image. A smooth curve is drawn through the points,
+// a point marked with «!» stays a sharp corner. A muscle may consist of several
+// parts (heads); they share one id, so they are coloured and tapped together.
 
-const OUTLINE = 'M100,52 L92,52 C92,58 90,62 86,64 C78,67 66,68 58,72 C48,76 43,86 43,98 C42,112 41,126 40,140 '
-  + 'C39,152 37,162 36,170 C33,186 31,204 32,222 C32,230 30,238 31,246 C33,254 40,254 42,246 C43,238 44,230 45,222 '
-  + 'C48,204 52,186 53,170 C55,160 56,150 57,140 C58,128 60,116 62,108 C64,128 66,150 68,170 C70,186 68,198 66,210 '
-  + 'C63,228 62,250 64,272 C66,292 68,306 70,320 C68,336 66,352 68,368 C69,378 70,386 70,392 C68,398 70,402 78,402 '
-  + 'L94,402 C95,396 92,390 92,384 C93,368 92,350 90,334 C90,326 92,320 93,314 C96,290 98,262 98,238 L100,232 Z';
+const OUTLINE = '100 50! 88 50 87 61 80 67 68 72 57 75.5 48 82 43.5 92 41.5 104 41.5 116 39 128 36.5 141 35.5 152 32 163 27.5 175 25.5 189 '
+  + '25 203 24.5 213 20.5 221 18.5 231 19 241 22 249 26 251.5 30 248 32 240 33 230 34.5 220 33.5 211 37 200 42.5 186 47 172 49 161 '
+  + '53 149 56.5 135 59.5 122 61 113! 61 119 63.5 133 67 147 69.5 159 69.5 169 66.5 181 63 193 60 208 57 226 56.5 245 58.5 264 62.5 281 65.5 294 65 305 '
+  + '61 318 59.5 333 62 350 66.5 367 69 381 67.5 391 61.5 399 59.5 404.5 65 407 77 406.5 83.5 403 84.5 394 82.5 384 84.5 369 90 351 93 334 92 318 '
+  + '89 305 89 293 93 275 97 253 99 230 100 210!';
+
+const HEAD = '100 5! 90 6.5 83 14 81.5 25 82.5 36 86 46 92 53 97 56 100 56.5!';
+const HEAD_BACK = '100 5! 90 6.5 83 14 81.5 25 82.5 35 86 43.5 92.5 48.5 100 50!';
+const EAR = '81.8 25 79 24.5 78.8 30 80.5 36 82.8 36.5';
 
 const FRONT = {
-  traps: 'M92,58 C86,64 76,68 66,71 L86,73 C90,69 92,64 92,58 Z',
-  deltSide: 'M60,71 C50,74 44,84 44,98 C45,104 47,108 50,110 C49,98 50,86 58,77 Z',
-  deltFront: 'M67,72 C58,74 52,80 50,90 C50,98 52,104 56,108 C58,98 62,90 69,84 C69,80 69,76 67,72 Z',
-  chestUpper: 'M98,75 L72,75 C68,80 66,86 66,94 C76,96 88,96 98,96 Z',
-  chestLower: 'M98,97 C88,97 76,97 66,95 C66,104 68,114 74,120 C82,126 92,126 98,124 Z',
-  biceps: 'M52,111 C47,121 45,134 46,150 C48,158 53,160 56,156 C59,142 60,126 59,112 C57,110 54,109 52,111 Z',
-  forearms: 'M44,164 C38,180 36,198 37,220 L46,222 C49,204 52,186 54,166 C51,162 47,161 44,164 Z',
-  obliques: 'M86,129 C78,131 72,140 70,156 C70,176 74,192 82,204 L88,200 C86,176 86,150 88,129 Z',
-  abs: 'M90,129 L99,129 L99,206 C95,206 91,202 89,196 C88,176 88,150 90,129 Z',
-  quads: 'M96,226 C88,218 76,214 68,222 C64,248 66,282 72,312 C80,318 88,318 94,312 C98,284 99,254 96,226 Z',
-  calves: 'M90,338 C84,336 78,338 74,346 C72,360 74,376 78,386 L86,386 C90,372 92,354 90,338 Z',
+  traps: ['87.5 57 86 63.5 78 68.5 66 73 75 75 86 75 93 73.5 90.5 66'],
+  deltSide: ['62 75! 53 78 46 85.5 43 96 42.5 107 45.5 116 51 122! 50.5 112 48 102 48.5 91.5 53 82.5'],
+  deltFront: ['69.5 76.5 61 77 54 83 50.5 92 50.3 102 53 111 57 117.5! 60.5 108 65 98 69.5 88 71 80'],
+  chestUpper: ['98.3 79! 88 76.5 74 77.5 71.5 83 68.5 90 64 97.5! 75 96 87 93 98.3 90!'],
+  chestLower: ['98.3 92! 87 95 75 98 63 99.5! 61.8 106 64 114 70 120 80 123 91 122 98.3 117!'],
+  biceps: ['52.5 118! 47.5 126 43.5 138 42.5 150 45 158.5! 47.5 153 49 142 51.5 130', '54.5 118! 57.5 121 56.5 133 53.5 146 47 160.5! 50 146 52.5 131'],
+  forearms: ['39.5 155! 33.5 166 29 180 27 196 27.8 209! 31.5 198 35 184 40 171 42.5 162', '44.3 162.5! 39.5 175 34.5 190 30 210! 34 207 38.5 194 44 180 47.8 166!'],
+  obliques: ['84.5 125! 77 128.5 71.5 134 69.5 145 71.5 157 71.5 168 69 179! 75 185 85 197 94 206! 87.5 190 84.5 174 83.5 157 83.8 140'],
+  abs: ['98.5 122! 98.5 133! 90 134 86.5 130 88 124', '98.5 135! 98.5 147! 89 148 85.7 142 87 136', '98.5 149! 98.5 161.5! 89 162.5 85.7 156 87 150', '98.5 163.5! 98.5 207! 95 203 90.5 190 87.5 177 86.8 165!'],
+  quads: ['72.5 202! 67.5 220 65.5 242 67 264 71 280 75 286! 78.5 272 80.5 252 79.5 230 76.5 212', '65 212! 60 230 58.8 248 61 267 65 283 69.5 290! 68 274 64.3 256 63.3 238 65.5 222', '83.5 234! 82.5 254 79.5 271 77.5 286 82 294 88 290.5 90.5 280 89 262 86.5 247'],
+  calves: ['88 308! 91 320 91.8 334 89 350 84.8 367! 84.3 354 86 338 86.3 322', '65.5 308! 61.8 320 60.8 334 63.3 350 67.5 366! 68 352 65.5 336 65.8 320'],
 };
 
 const BACK = {
-  traps: 'M100,50 L92,54 C88,62 78,68 64,74 C74,80 84,92 92,108 L100,128 Z',
-  deltSide: 'M58,71 C48,74 43,84 43,96 L46,100 C47,88 52,80 62,74 Z',
-  deltRear: 'M64,75 C54,75 47,82 45,94 C47,102 51,104 55,104 C58,94 64,86 70,80 Z',
-  rhomboids: 'M99,82 L91,86 C87,96 87,106 89,114 L99,118 Z',
-  lats: 'M88,112 C80,104 72,100 64,106 C63,128 67,150 78,170 L90,178 C88,156 88,134 88,112 Z',
-  lowerBack: 'M99,150 L92,152 C90,170 90,190 92,206 L99,208 Z',
-  triceps: 'M50,105 C45,117 43,132 44,150 C47,158 52,160 56,156 C59,140 60,122 58,107 C56,104 53,103 50,105 Z',
-  forearms: 'M44,164 C38,180 36,198 37,220 L46,222 C49,204 52,186 54,166 C51,162 47,161 44,164 Z',
-  glutes: 'M99,208 C88,205 74,207 68,217 C64,233 68,248 78,254 C88,258 96,254 99,248 Z',
-  hamstrings: 'M96,258 C86,256 74,256 68,262 C66,284 68,300 72,316 C80,320 88,320 94,314 C97,294 98,276 96,258 Z',
-  calves: 'M92,330 C84,326 74,328 70,342 C70,358 74,372 80,382 C86,380 92,372 93,358 C94,348 94,338 92,330 Z',
+  traps: ['99 51.5! 92.5 53.5 90 62 80 69 64 74.5! 74 78.5 83 82.5 90 96 95 112 99 133!'],
+  deltSide: ['62 75! 52 78.5 45 86.5 42.5 97 42.5 109 47 119! 45.8 104 47 92 53.5 81.5'],
+  deltRear: ['73 80.5! 62 78.5 54.5 82.5 49 92 47.8 104 50.5 117! 54.5 112 59 102 66 92.5'],
+  rhomboids: ['82 85.5! 78.5 96 80.5 107 88 116.5 95.5 125! 92.5 111 88.5 97'],
+  lats: ['60.5 119! 62.5 133 67 147.5 73.5 161 82 172.5 88.3 179! 88 160 90 140 91.5 125 81 113.5 72 118.5'],
+  lowerBack: ['98.7 137! 93.8 131.5 91.8 145 90 161 89.7 180 93.5 193 98.7 201!'],
+  obliques: ['70.8 160! 70.8 170 68.3 181! 78 184 88.5 183.5! 80.5 175.5 75 168'],
+  triceps: ['49.5 118! 43.5 127 39.5 140 40 151.5! 44.5 147 46.5 137 48.8 127', '52.3 118.5! 57 121.5 56.5 133 53.3 146 48.5 155! 46.3 149 48.5 138 51 128'],
+  forearms: ['42 158! 34.5 169 29.5 183 27 197 27.8 210! 32 199 36 185 41.5 171 44.5 162', '47 163! 47.3 172 43.5 184 38 197 32.5 210! 33 202 36.8 188 42.5 174'],
+  glutes: ['98.7 200! 91 189 79 189 69.5 196 63.5 209 62.3 222 67.5 232 80 236.5 92 235 98.7 229!', '87 186! 77 185.5 69 184 65.3 194 63.3 205! 70 194.5 78.5 187.5'],
+  hamstrings: ['66 236! 62.3 250 62.3 268 65 284 68.5 298! 72.5 287 74.5 270 75.5 252 75 239', '77.5 239! 77.8 254 76.8 272 78.5 288 85.5 299! 89 289 89.8 274 91 257 92 239'],
+  calves: ['75.5 304! 67.5 308 62.3 320 62 334 65.5 346 71.5 351! 75.5 340 76.5 322', '78.3 304! 78.3 322 78.3 341 83.5 355! 89.5 346 91.8 332 90 316 85.5 306', '64 348! 67 361 71.5 376 76 385! 81 374 86.8 354! 82.5 359.5 77 351 71 355'],
 };
 
-const DETAILS = {
-  front: 'M90,148 L99,148 M89,168 L99,168 M89,186 L99,186 M98,76 L98,124',
-  back: 'M100,52 L100,230',
+// Anatomy that is drawn but not tracked: neck, serratus, hip, knee, shin, scapula…
+const STATIC = {
+  front: ['88.5 51! 93.5 58 99.3 72! 95.5 71 91 63', '42.8 122.5! 39.8 133 37.5 146 38.5 154! 41.3 149 42 138 45.5 127', '64.5 118! 63.8 125 69.5 129! 73.5 124',
+    '65.5 130! 66 137 69 140! 71.5 132', '68 185! 63.5 197 61 210! 65 211 70.5 200', '98.7 212! 92 208 87.5 213 90.5 232 95.8 252! 98 232',
+    '72 189! 76.5 203 83 220 89 241 92.5 262 90.5 278! 89 260 85.5 243 79 224 73 206', '71.3 293 77.5 291.5 82.5 297 81.5 304 76.5 308.5 71 304.5',
+    '71.8 312! 68.3 326 69 344 72 362 75.3 380! 77.5 360 77.5 340 76.3 322', '80.8 311! 79.5 330 79.5 352 79 378! 82.8 360 84.8 335 84.8 318'],
+  back: ['80 86.5! 72.5 86 64 95 59 106! 69 107 78.5 104 76.8 95', '57.8 108.5! 68 109.5 78.5 107! 83 112 71 116.5 60.5 116.5', '97.8 234! 93.8 237 92.5 258 91.8 278! 95.5 259',
+    '61.3 226! 58 244 59 264 63 282! 60.8 264 61 246', '43.3 152.5 48.5 156.5 46.3 160.5 42 157'],
 };
 
-export const BODY_VIEWS = { front: FRONT, back: BACK };
+// Thin lines: collar bone, hands, feet, tendons.
+const LINES = {
+  front: 'M97.5,76.3 C90,73.5 82,76.4 72,75.6 M21.5,232 L23,247 M25,232 L26,250 M28.8,231 L29.2,248 M33.5,219 C30.5,223 31,230 30,236 M71,398 L68,406 M75,398 L73.5,406.5 M66.5,397.5 L63.5,404.5 M97.8,80 L97.8,119',
+  back: 'M21.5,232 L23,247 M25,232 L26,250 M28.8,231 L29.2,248 M74.3,384 L73.8,396 M79,382 L79.6,396 M72,299 C76,302 81,302 86,299 M68,400 C73,403 79,403 83,400',
+};
+
+const round1 = (n) => Math.round(n * 10) / 10;
+const parse = (text) => text.split(' ').reduce((out, v, i) => {
+  if (i % 2 === 0) out.push({ x: Number(v), y: 0, sharp: false });
+  else { const p = out[out.length - 1]; p.sharp = v.endsWith('!'); p.y = parseFloat(v); }
+  return out;
+}, []);
+
+/** Smooth path through points (Catmull–Rom → cubic Bézier); sharp points get no tangent. */
+function curve(pts, closed) {
+  const n = pts.length;
+  const at = (i) => (closed ? pts[(i + n) % n] : pts[Math.max(0, Math.min(n - 1, i))]);
+  let d = `M${round1(pts[0].x)},${round1(pts[0].y)}`;
+  for (let i = 0; i < (closed ? n : n - 1); i += 1) {
+    const [p0, p1, p2, p3] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+    const k1 = p1.sharp ? 0 : 1 / 6;
+    const k2 = p2.sharp ? 0 : 1 / 6;
+    d += `C${round1(p1.x + (p2.x - p0.x) * k1)},${round1(p1.y + (p2.y - p0.y) * k1)} ${round1(p2.x - (p3.x - p1.x) * k2)},${round1(p2.y - (p3.y - p1.y) * k2)} ${round1(p2.x)},${round1(p2.y)}`;
+  }
+  return closed ? `${d}Z` : d;
+}
+
+const shape = (text) => curve(parse(text), true);
+
+/** Points evenly spaced along a polyline. */
+function resample(line, count) {
+  const len = [0];
+  for (let i = 1; i < line.length; i += 1) len.push(len[i - 1] + Math.hypot(line[i].x - line[i - 1].x, line[i].y - line[i - 1].y));
+  const total = len[len.length - 1];
+  return Array.from({ length: count }, (_, k) => {
+    const t = (total * k) / (count - 1);
+    let i = 1;
+    while (i < line.length - 1 && len[i] < t) i += 1;
+    const f = (t - len[i - 1]) / ((len[i] - len[i - 1]) || 1);
+    return { x: line[i - 1].x + (line[i].x - line[i - 1].x) * f, y: line[i - 1].y + (line[i].y - line[i - 1].y) * f };
+  });
+}
+
+/** Muscle fibres: curves blended between the two long sides of a muscle part. */
+function fibres(text) {
+  const pts = parse(text);
+  let best = [0, 1, 0];
+  pts.forEach((p, i) => pts.forEach((q, j) => { const dist = Math.hypot(p.x - q.x, p.y - q.y); if (j > i && dist > best[2]) best = [i, j, dist]; }));
+  const [i, j, dist] = best;
+  const sideA = resample(pts.slice(i, j + 1), 9);
+  const sideB = resample(pts.slice(j).concat(pts.slice(0, i + 1)).reverse(), 9);
+  const width = Math.hypot(sideA[4].x - sideB[4].x, sideA[4].y - sideB[4].y);
+  const count = Math.max(1, Math.min(6, Math.round(width / 3.2) - 1));
+  if (dist < 14) return '';
+  let d = '';
+  for (let k = 1; k <= count; k += 1) {
+    const t = k / (count + 1);
+    const inset = k % 2 ? 1 : 2; // staggered ends look like real fibres
+    d += curve(sideA.map((p, m) => ({ x: p.x + (sideB[m].x - p.x) * t, y: p.y + (sideB[m].y - p.y) * t })).slice(inset, 9 - inset), false);
+  }
+  return d;
+}
+
+const build = (parts) => Object.freeze(Object.fromEntries(Object.entries(parts).map(([id, list]) => [id, list.map(shape).join('')])));
+export const BODY_VIEWS = Object.freeze({ front: build(FRONT), back: build(BACK) });
+const HEADS = { front: HEAD, back: HEAD_BACK };
+const perView = (fn) => ({ front: fn('front'), back: fn('back') });
+const BODY_PATH = perView((v) => shape(OUTLINE) + shape(HEADS[v]) + shape(EAR));
+// Open contour: no seam along the body's centre line.
+const CONTOUR = perView((v) => curve(parse(OUTLINE).slice(1), false) + curve(parse(HEADS[v]), false) + curve(parse(EAR), false));
+const STATIC_PATH = perView((v) => STATIC[v].map(shape).join(''));
+const FIBRE_PATH = Object.fromEntries([['front', FRONT], ['back', BACK]].map(([view, parts]) => [view,
+  Object.entries(parts).filter(([id]) => id !== 'abs').flatMap(([, list]) => list.map(fibres)).join('')]));
 
 /** Which view shows a muscle best (used for thumbnails and icons). */
 export function muscleView(muscle) {
-  if (FRONT[muscle] && !BACK[muscle]) return 'front';
-  if (BACK[muscle] && !FRONT[muscle]) return 'back';
-  return 'front';
+  return FRONT[muscle] || !BACK[muscle] ? 'front' : 'back';
 }
 
 const MIRROR = 'translate(200 0) scale(-1 1)';
@@ -68,28 +150,41 @@ function attrEscape(v) {
 }
 
 /**
+ * Shapes for the small figures (lists draw 200+ of them): the app adds this hidden sprite to the page
+ * once, and icons only reference it, so the markup stays light. See renderBody({ detailed: false }).
+ */
+export function bodySprite() {
+  const defs = ['front', 'back'].map((v) => [['skin', BODY_PATH[v]], ['static', STATIC_PATH[v]], ['contour', CONTOUR[v]], ...Object.entries(BODY_VIEWS[v])]
+    .map(([id, d]) => `<path id="fb-${v}-${id}" d="${d}"/>`).join('')).join('');
+  return `<svg class="body-sprite" width="0" height="0" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>${defs}</defs></svg>`;
+}
+
+/**
  * Render a full athlete silhouette.
  * @param {object} o
  * @param {'front'|'back'} o.view
  * @param {Record<string,string>} [o.fills] muscleId → colour
  * @param {boolean} [o.interactive] add data-action for tap handling
+ * @param {boolean} [o.detailed] muscle fibres and thin lines; false = small icon drawn from bodySprite()
+ * @param {string|null} [o.selected] muscleId with a highlighted contour
  * @param {string} [o.viewBox] crop
  * @param {string} [o.label] accessible label
  * @param {string} [o.cls] extra class
  */
-export function renderBody({ view = 'front', fills = {}, interactive = false, viewBox = '0 0 200 410', label = '', cls = '' } = {}) {
-  const shapes = view === 'back' ? BACK : FRONT;
-  const muscles = Object.entries(shapes).map(([id, d]) => {
+export function renderBody({ view = 'front', fills = {}, interactive = false, detailed = true, selected = null, viewBox = '0 0 200 410', label = '', cls = '' } = {}) {
+  const v = view === 'back' ? 'back' : 'front';
+  // Full drawing has its own paths, a small icon points at the shared sprite.
+  const draw = (cls2, id, d, attrs = '') => (detailed ? `<path class="${cls2}" d="${d}"${attrs}/>` : `<use class="${cls2}" href="#fb-${v}-${id}"${attrs}/>`);
+  const muscles = Object.entries(BODY_VIEWS[v]).map(([id, d]) => {
     const fill = fills[id] ? ` fill="${attrEscape(fills[id])}"` : '';
     const act = interactive ? ` data-action="muscle" data-muscle="${id}"` : '';
-    return `<path class="muscle" d="${d}"${fill}${act} data-m="${id}"/>`;
+    return draw(`muscle${selected === id ? ' selected' : ''}`, id, d, `${fill}${act} data-m="${id}"`);
   }).join('');
+  const half = draw('skin', 'skin', BODY_PATH[v]) + draw('static', 'static', STATIC_PATH[v]) + muscles + draw('contour', 'contour', CONTOUR[v])
+    + (detailed ? `<path class="fibres" d="${FIBRE_PATH[v]}"/><path class="body-details" d="${LINES[v]}"/>` : '');
   const aria = label ? ` role="img" aria-label="${attrEscape(label)}"` : ' aria-hidden="true"';
-  return `<svg class="body body-${view} ${attrEscape(cls)}" viewBox="${attrEscape(viewBox)}" xmlns="http://www.w3.org/2000/svg"${aria}>`
-    + `<g class="silhouette"><ellipse cx="100" cy="30" rx="15" ry="19"/><path d="${OUTLINE}"/><path d="${OUTLINE}" transform="${MIRROR}"/></g>`
-    + `<g class="muscles">${muscles}</g><g class="muscles" transform="${MIRROR}">${muscles}</g>`
-    + `<path class="body-details" d="${DETAILS[view]}"/><path class="body-details" d="${DETAILS[view]}" transform="${MIRROR}"/>`
-    + '</svg>';
+  return `<svg class="body body-${v} ${attrEscape(cls)}" viewBox="${attrEscape(viewBox)}" xmlns="http://www.w3.org/2000/svg"${aria}>`
+    + `<g>${half}</g><g transform="${MIRROR}">${half}</g></svg>`;
 }
 
 export const PRIMARY_FILL = '#ff3b30';
@@ -106,7 +201,7 @@ export function exerciseFills(ex) {
 export function exerciseThumb(ex) {
   const first = (ex.primary || [])[0];
   const view = first ? muscleView(first) : 'front';
-  return renderBody({ view, fills: exerciseFills(ex), cls: 'thumb' });
+  return renderBody({ view, fills: exerciseFills(ex), detailed: false, cls: 'thumb' });
 }
 
 /** Front + back pair, e.g. for the technique modal. */
@@ -116,15 +211,15 @@ export function exerciseBodies(ex) {
 }
 
 const GROUP_CROP = {
-  chest: { view: 'front', box: '44 50 112 90' },
-  back: { view: 'back', box: '40 44 120 170' },
-  shoulders: { view: 'front', box: '30 46 140 80' },
-  legs: { view: 'front', box: '40 200 120 200' },
-  biceps: { view: 'front', box: '22 84 156 150' },
-  triceps: { view: 'back', box: '22 84 156 110' },
-  forearms: { view: 'front', box: '24 146 152 90' },
-  core: { view: 'front', box: '52 110 96 110' },
-  cardio: { view: 'front', box: '40 200 120 200' },
+  chest: { view: 'front', box: '44 56 112 84' },
+  back: { view: 'back', box: '40 46 120 160' },
+  shoulders: { view: 'front', box: '34 50 132 84' },
+  legs: { view: 'front', box: '40 186 120 190' },
+  biceps: { view: 'front', box: '22 84 156 130' },
+  triceps: { view: 'back', box: '22 84 156 100' },
+  forearms: { view: 'front', box: '14 146 172 110' },
+  core: { view: 'front', box: '52 112 96 104' },
+  cardio: { view: 'front', box: '40 186 120 190' },
 };
 
 export function groupIcon(group) {
@@ -133,7 +228,7 @@ export function groupIcon(group) {
   if (!g || !crop) return '';
   const fills = {};
   for (const m of g.muscles) fills[m] = PRIMARY_FILL;
-  return renderBody({ view: crop.view, fills, viewBox: crop.box, cls: 'group-icon' });
+  return renderBody({ view: crop.view, fills, viewBox: crop.box, detailed: false, cls: 'group-icon' });
 }
 
 // -------------------------------------------------- movement phase figures
