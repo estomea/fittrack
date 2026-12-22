@@ -7,7 +7,8 @@
 // Colours are set with SVG presentation attributes or CSS classes, so the
 // output is compatible with a strict Content-Security-Policy (no inline styles).
 
-import { GROUPS } from './data.js';
+import { GROUPS, PARTS, PART_IDS } from './data.js';
+import { exerciseShares } from './calc.js';
 
 // ----------------------------------------------------------- body shapes
 // Every shape is a list of points of the LEFT half of a 200×410 canvas (x ≤ 100);
@@ -29,9 +30,13 @@ const FRONT = {
   traps: ['87.5 57 86 63.5 78 68.5 66 73 75 75 86 75 93 73.5 90.5 66'],
   deltSide: ['62 75! 53 78 46 85.5 43 96 42.5 107 45.5 116 51 122! 50.5 112 48 102 48.5 91.5 53 82.5'],
   deltFront: ['69.5 76.5 61 77 54 83 50.5 92 50.3 102 53 111 57 117.5! 60.5 108 65 98 69.5 88 71 80'],
-  chestUpper: ['98.3 79! 88 76.5 74 77.5 71.5 83 68.5 90 64 97.5! 75 96 87 93 98.3 90!'],
-  chestLower: ['98.3 92! 87 95 75 98 63 99.5! 61.8 106 64 114 70 120 80 123 91 122 98.3 117!'],
-  biceps: ['52.5 118! 47.5 126 43.5 138 42.5 150 45 158.5! 47.5 153 49 142 51.5 130', '54.5 118! 57.5 121 56.5 133 53.5 146 47 160.5! 50 146 52.5 131'],
+  'chest-up': ['98.3 79! 88 76.5 74 77.5 71.5 83 68.5 90 64 97.5! 75 96 87 93 98.3 90!'],
+  'chest-mid': ['89.5 94.3! 82 96.3 75 98 63 99.5! 61.7 105 62.8 110! 75 111 89.5 109!'],
+  'chest-low': ['89.5 110.8! 75 112.8 63.4 111.8! 65.8 116.5 70 120 80 123 89.5 122.3!'],
+  'chest-in': ['98.3 92! 91.2 93.8! 91.2 122! 98.3 117!'],
+  'bi-long': ['52.5 118! 47.5 126 43.5 138 42.5 150 45 158.5! 47.5 153 49 142 51.5 130'],
+  'bi-short': ['54.5 118! 57.5 121 56.5 133 53.5 146 47 160.5! 50 146 52.5 131'],
+  'bi-brach': ['42.8 122.5! 39.8 133 37.5 146 38.5 154! 41.3 149 42 138 45.5 127'],
   forearms: ['39.5 155! 33.5 166 29 180 27 196 27.8 209! 31.5 198 35 184 40 171 42.5 162', '44.3 162.5! 39.5 175 34.5 190 30 210! 34 207 38.5 194 44 180 47.8 166!'],
   obliques: ['84.5 125! 77 128.5 71.5 134 69.5 145 71.5 157 71.5 168 69 179! 75 185 85 197 94 206! 87.5 190 84.5 174 83.5 157 83.8 140'],
   abs: ['98.5 122! 98.5 133! 90 134 86.5 130 88 124', '98.5 135! 98.5 147! 89 148 85.7 142 87 136', '98.5 149! 98.5 161.5! 89 162.5 85.7 156 87 150', '98.5 163.5! 98.5 207! 95 203 90.5 190 87.5 177 86.8 165!'],
@@ -47,7 +52,9 @@ const BACK = {
   lats: ['60.5 119! 62.5 133 67 147.5 73.5 161 82 172.5 88.3 179! 88 160 90 140 91.5 125 81 113.5 72 118.5'],
   lowerBack: ['98.7 137! 93.8 131.5 91.8 145 90 161 89.7 180 93.5 193 98.7 201!'],
   obliques: ['70.8 160! 70.8 170 68.3 181! 78 184 88.5 183.5! 80.5 175.5 75 168'],
-  triceps: ['49.5 118! 43.5 127 39.5 140 40 151.5! 44.5 147 46.5 137 48.8 127', '52.3 118.5! 57 121.5 56.5 133 53.3 146 48.5 155! 46.3 149 48.5 138 51 128'],
+  'tri-lat': ['49.5 118! 43.5 127 39.5 140 40 151.5! 44.5 147 46.5 137 48.8 127'],
+  'tri-long': ['52.3 118.5! 57 121.5 56.8 130 54.6 139 49.8 149! 46.6 147 48.5 137 51 128'],
+  'tri-med': ['56.2 137! 54.4 147 50 157! 46.8 153.5 50.6 150 53.9 143'],
   forearms: ['42 158! 34.5 169 29.5 183 27 197 27.8 210! 32 199 36 185 41.5 171 44.5 162', '47 163! 47.3 172 43.5 184 38 197 32.5 210! 33 202 36.8 188 42.5 174'],
   glutes: ['98.7 200! 91 189 79 189 69.5 196 63.5 209 62.3 222 67.5 232 80 236.5 92 235 98.7 229!', '87 186! 77 185.5 69 184 65.3 194 63.3 205! 70 194.5 78.5 187.5'],
   hamstrings: ['66 236! 62.3 250 62.3 268 65 284 68.5 298! 72.5 287 74.5 270 75.5 252 75 239', '77.5 239! 77.8 254 76.8 272 78.5 288 85.5 299! 89 289 89.8 274 91 257 92 239'],
@@ -56,7 +63,7 @@ const BACK = {
 
 // Anatomy that is drawn but not tracked: neck, serratus, hip, knee, shin, scapula…
 const STATIC = {
-  front: ['88.5 51! 93.5 58 99.3 72! 95.5 71 91 63', '42.8 122.5! 39.8 133 37.5 146 38.5 154! 41.3 149 42 138 45.5 127', '64.5 118! 63.8 125 69.5 129! 73.5 124',
+  front: ['88.5 51! 93.5 58 99.3 72! 95.5 71 91 63', '64.5 118! 63.8 125 69.5 129! 73.5 124',
     '65.5 130! 66 137 69 140! 71.5 132', '68 185! 63.5 197 61 210! 65 211 70.5 200', '98.7 212! 92 208 87.5 213 90.5 232 95.8 252! 98 232',
     '72 189! 76.5 203 83 220 89 241 92.5 262 90.5 278! 89 260 85.5 243 79 224 73 206', '71.3 293 77.5 291.5 82.5 297 81.5 304 76.5 308.5 71 304.5',
     '71.8 312! 68.3 326 69 344 72 362 75.3 380! 77.5 360 77.5 340 76.3 322', '80.8 311! 79.5 330 79.5 352 79 378! 82.8 360 84.8 335 84.8 318'],
@@ -138,9 +145,13 @@ const STATIC_PATH = perView((v) => STATIC[v].map(shape).join(''));
 const FIBRE_PATH = Object.fromEntries([['front', FRONT], ['back', BACK]].map(([view, parts]) => [view,
   Object.entries(parts).filter(([id]) => id !== 'abs').flatMap(([, list]) => list.map(fibres)).join('')]));
 
-/** Which view shows a muscle best (used for thumbnails and icons). */
+/** Muscle a drawn region belongs to («bi-long» → «biceps»). */
+const muscleOf = (region) => (PARTS[region] ? PARTS[region].muscle : region);
+
+/** Which view shows a muscle or a part best (used for thumbnails and icons). */
 export function muscleView(muscle) {
-  return FRONT[muscle] || !BACK[muscle] ? 'front' : 'back';
+  const drawn = (shapes) => Object.keys(shapes).some((r) => r === muscle || muscleOf(r) === muscle);
+  return drawn(FRONT) || !drawn(BACK) ? 'front' : 'back';
 }
 
 const MIRROR = 'translate(200 0) scale(-1 1)';
@@ -163,10 +174,10 @@ export function bodySprite() {
  * Render a full athlete silhouette.
  * @param {object} o
  * @param {'front'|'back'} o.view
- * @param {Record<string,string>} [o.fills] muscleId → colour
+ * @param {Record<string,string>} [o.fills] muscle or part id → colour (a part wins over its muscle)
  * @param {boolean} [o.interactive] add data-action for tap handling
  * @param {boolean} [o.detailed] muscle fibres and thin lines; false = small icon drawn from bodySprite()
- * @param {string|null} [o.selected] muscleId with a highlighted contour
+ * @param {string|null} [o.selected] region id with a highlighted contour
  * @param {string} [o.viewBox] crop
  * @param {string} [o.label] accessible label
  * @param {string} [o.cls] extra class
@@ -176,7 +187,8 @@ export function renderBody({ view = 'front', fills = {}, interactive = false, de
   // Full drawing has its own paths, a small icon points at the shared sprite.
   const draw = (cls2, id, d, attrs = '') => (detailed ? `<path class="${cls2}" d="${d}"${attrs}/>` : `<use class="${cls2}" href="#fb-${v}-${id}"${attrs}/>`);
   const muscles = Object.entries(BODY_VIEWS[v]).map(([id, d]) => {
-    const fill = fills[id] ? ` fill="${attrEscape(fills[id])}"` : '';
+    const colour = fills[id] || fills[muscleOf(id)];
+    const fill = colour ? ` fill="${attrEscape(colour)}"` : '';
     const act = interactive ? ` data-action="muscle" data-muscle="${id}"` : '';
     return draw(`muscle${selected === id ? ' selected' : ''}`, id, d, `${fill}${act} data-m="${id}"`);
   }).join('');
@@ -190,10 +202,16 @@ export function renderBody({ view = 'front', fills = {}, interactive = false, de
 export const PRIMARY_FILL = '#ff3b30';
 export const SECONDARY_FILL = '#3b82f6'; // secondary movers in blue, primary in red (as in pro exercise apps)
 
+export const PARTIAL_FILL = 'rgba(255, 59, 48, 0.38)'; // works too, but is not the emphasised part
+
 export function exerciseFills(ex) {
   const fills = {};
   for (const m of ex.secondary || []) fills[m] = SECONDARY_FILL;
   for (const m of ex.primary || []) fills[m] = PRIMARY_FILL;
+  if ((ex.focus || []).length) {
+    const shares = exerciseShares(ex);
+    for (const p of PART_IDS) if ((ex.primary || []).includes(PARTS[p].muscle) && shares[p]) fills[p] = shares[p] < 1 ? PARTIAL_FILL : PRIMARY_FILL;
+  }
   return fills;
 }
 

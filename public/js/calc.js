@@ -2,6 +2,8 @@
 // Pure math: no DOM, no storage. Every function is deterministic and covered
 // by tests/app.test.js. Weights are always handled in kilograms internally.
 
+import { PARTS, PART_IDS } from './data.js';
+
 export const KG_PER_LB = 0.45359237;
 
 // ------------------------------------------------------------ number utils
@@ -310,6 +312,53 @@ export function muscleLoad(workouts, getEx, todayKey, days = 7) {
     }
   }
   return out;
+}
+
+/**
+ * Same as muscleLoad, but chest, biceps and triceps are split into parts (see PARTS): the emphasised part
+ * of a primary muscle gets the full value, its other parts half. Without an emphasis (custom exercises,
+ * secondary muscles) all parts of the muscle share the value equally.
+ */
+export function regionLoad(workouts, getEx, todayKey, days = 7) {
+  const startKey = addDays(todayKey, -(days - 1));
+  const out = {};
+  for (const w of workouts) {
+    if (w.deletedAt || w.date < startKey || w.date > todayKey) continue;
+    for (const e of w.exercises || []) {
+      const ex = getEx(e.exerciseId);
+      if (!ex) continue;
+      let value = 0;
+      for (const s of e.sets || []) {
+        if (!s.completed || !isWorkingSet(s)) continue;
+        value += ex.measure === 'cardio' ? Math.min(4, Math.max(1, cardioSeconds(s) / 600)) : 1;
+      }
+      if (!value) continue;
+      for (const [region, share] of Object.entries(exerciseShares(ex))) {
+        const r = out[region] || (out[region] = { sets: 0, exercises: {} });
+        r.sets += value * share;
+        r.exercises[e.exerciseId] = (r.exercises[e.exerciseId] || 0) + value * share;
+      }
+    }
+  }
+  return out;
+}
+
+/** How much of one set each region gets: { regionId: 1 | 0.5 | 0.25… }. */
+export function exerciseShares(ex) {
+  const focus = ex.focus || [];
+  const focusGroups = new Set(focus.map((p) => PARTS[p].group));
+  const shares = {};
+  const add = (muscle, value, primary) => {
+    const parts = PART_IDS.filter((p) => PARTS[p].muscle === muscle);
+    if (!parts.length) { shares[muscle] = Math.max(shares[muscle] || 0, value); return; }
+    for (const p of parts) {
+      const v = primary && focusGroups.has(PARTS[p].group) && !focus.includes(p) ? value / 2 : value;
+      shares[p] = Math.max(shares[p] || 0, v);
+    }
+  };
+  for (const m of ex.primary || []) add(m, 1, true);
+  for (const m of ex.secondary || []) add(m, 0.5, false);
+  return shares;
 }
 
 // --------------------------------------------------------- plate loading

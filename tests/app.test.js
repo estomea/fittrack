@@ -10,7 +10,7 @@ import path from 'node:path';
 import { createApp, resolveStatic, atomicWriteJSON, CSP } from '../server.js';
 import * as calc from '../public/js/calc.js';
 import * as schema from '../public/js/schema.js';
-import { EXERCISES, PROGRAM_TEMPLATES, MUSCLE_IDS, getBuiltinExercise } from '../public/js/data.js';
+import { EXERCISES, PROGRAM_TEMPLATES, MUSCLE_IDS, REGIONS, PARTS, PART_IDS, getBuiltinExercise } from '../public/js/data.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const PUBLIC = path.join(ROOT, 'public');
@@ -1836,7 +1836,7 @@ describe('Detailed anatomy (v2.2.0)', async () => {
 
   test('every tracked muscle is drawn, inside the canvas, with valid coordinates', () => {
     const drawn = new Set([...Object.keys(anatomy.BODY_VIEWS.front), ...Object.keys(anatomy.BODY_VIEWS.back)]);
-    assert.deepEqual([...drawn].sort(), [...MUSCLE_IDS].sort());
+    assert.deepEqual([...drawn].sort(), Object.keys(REGIONS).sort());
     for (const [view, parts] of Object.entries(anatomy.BODY_VIEWS)) {
       for (const [id, d] of Object.entries(parts)) {
         assert.doesNotMatch(d, /NaN|undefined|Infinity/, `${view} ${id}`);
@@ -1845,7 +1845,9 @@ describe('Detailed anatomy (v2.2.0)', async () => {
       }
       assert.ok(anatomy.BODY_VIEWS[anatomy.muscleView(Object.keys(parts)[0])]);
     }
-    for (const m of MUSCLE_IDS) assert.ok(anatomy.BODY_VIEWS[anatomy.muscleView(m)][m], m);
+    for (const m of Object.keys(REGIONS)) assert.ok(anatomy.BODY_VIEWS[anatomy.muscleView(m)][m], m);
+    assert.equal(anatomy.muscleView('triceps'), 'back');
+    assert.equal(anatomy.muscleView('biceps'), 'front');
   });
 
   test('small icons reference the shared sprite: every reference exists and the markup stays light', () => {
@@ -1864,15 +1866,86 @@ describe('Detailed anatomy (v2.2.0)', async () => {
     const w = makeWorkout('2026-12-21', [{ uid: 'a', exerciseId: 'db-bench-flat', sets: [makeSet(), makeSet(), makeSet()] }]);
     const html = ui.renderAnalytics({
       settings: schema.sanitizeSettings({}), getEx, allExercises: EXERCISES, workouts: [w], measurements: [], programs: PROGRAM_TEMPLATES, favorites: new Set(), notes: new Map(),
-      folds: new Set(['muscles']), calendar: { year: 2026, month: 11, selected: null }, progress: { exerciseId: null, muscle: 'chestLower', point: null }, today: '2026-12-22', analytics: 'overview',
+      folds: new Set(['muscles']), calendar: { year: 2026, month: 11, selected: null }, progress: { exerciseId: null, muscle: 'chest-mid', point: null }, today: '2026-12-22', analytics: 'overview',
     });
     assert.match(html, /class="fibres"/);
-    assert.match(html, /<path class="muscle selected"[^>]*data-muscle="chestLower"/);
+    assert.match(html, /<path class="muscle selected"[^>]*data-muscle="chest-mid"/);
     assert.match(html, /data-fold="muscles" open/);
-    const rows = [...html.matchAll(/class="mload[^"]*" data-action="muscle" data-muscle="(\w+)"[\s\S]*?<b>([\d,]+)<\/b>/g)].map((m) => [m[1], Number(m[2].replace(',', '.'))]);
-    assert.equal(rows.length, MUSCLE_IDS.length);
+    const rows = [...html.matchAll(/class="mload[^"]*" data-action="muscle" data-muscle="([\w-]+)"[\s\S]*?<b>([\d,]+)<\/b>/g)].map((m) => [m[1], Number(m[2].replace(',', '.'))]);
+    assert.equal(rows.length, Object.keys(REGIONS).length);
     assert.deepEqual(rows.map((r) => r[1]), rows.map((r) => r[1]).sort((a, b) => b - a));
     assert.equal(rows[0][1], 3);
     assert.doesNotMatch(html.replace(/"[^"]*"/g, '""'), /<[^>]*\sstyle=/);
+  });
+});
+
+describe('Muscle parts: chest, biceps, triceps (v2.3.0)', async () => {
+  const media = await import('../public/js/media.js');
+  const anatomy = await import('../public/js/svg-anatomy.js');
+  const ui = await import('../public/js/ui.js');
+  const libCtx = (library) => ({ settings: schema.sanitizeSettings({}), getEx, allExercises: EXERCISES, workouts: [], programs: PROGRAM_TEMPLATES, favorites: new Set(), notes: new Map(), library: { sub: 'exercises', equip: 'dumbbells', group: 'all', part: null, query: '', ...library } });
+
+  test('every part has dumbbell exercises; focus always belongs to a primary muscle', () => {
+    for (const p of PART_IDS) {
+      const list = EXERCISES.filter((e) => e.focus.includes(p));
+      assert.ok(list.filter((e) => e.equipment === 'dumbbells').length >= 5, `${p}: ${list.length}`);
+    }
+    for (const e of EXERCISES) {
+      for (const p of e.focus) {
+        const family = Object.values(PARTS).filter((x) => x.group === PARTS[p].group).map((x) => x.muscle);
+        assert.ok(e.primary.some((m) => family.includes(m)), `${e.id}: ${p}`);
+        assert.ok(e.primary.includes(PARTS[p].muscle), `${e.id}: ${p} is not in a primary muscle`);
+      }
+      if (['chest', 'biceps', 'triceps'].includes(e.group)) assert.ok(e.focus.length, `${e.id} has no focus`);
+    }
+  });
+
+  test('39 new exercises: technique, alternatives and a unique animation', () => {
+    assert.equal(EXERCISES.length, 252);
+    assert.equal(new Set(EXERCISES.map((e) => e.id)).size, 252);
+    for (const g of ['chest', 'biceps', 'triceps']) {
+      const list = EXERCISES.filter((e) => e.group === g);
+      for (const e of list) {
+        assert.equal(e.steps.length, 4, e.id);
+        for (const a of e.alternatives) assert.ok(getEx(a), `${e.id} → ${a}`);
+        assert.equal(media.exerciseMedia(e.id)?.kind, 'gif', e.id);
+      }
+    }
+  });
+
+  test('load by parts: the emphasised part gets full sets, the others half; totals for whole muscles are unchanged', () => {
+    const w = makeWorkout('2026-12-21', [
+      { uid: 'a', exerciseId: 'db-bench-30', sets: [makeSet(), makeSet()] },
+      { uid: 'b', exerciseId: 'db-svend', sets: [makeSet(), makeSet()] },
+      { uid: 'c', exerciseId: 'db-hammer', sets: [makeSet(), makeSet(), makeSet()] },
+    ]);
+    const r = calc.regionLoad([w], getEx, '2026-12-22', 7);
+    assert.equal(r['chest-up'].sets, 2 + 1);
+    assert.equal(r['chest-in'].sets, 2);
+    assert.equal(r['chest-mid'].sets, 1);
+    assert.equal(r['bi-brach'].sets, 3);
+    assert.equal(r['bi-long'].sets, 1.5);
+    assert.equal(r['tri-long'].sets, 1 + 1, 'secondary muscle: half a set for every part');
+    assert.equal(calc.muscleLoad([w], getEx, '2026-12-22', 7).biceps.sets, 3);
+    // a custom exercise knows only the whole muscle
+    const cx = { id: 'cx', primary: ['biceps'], secondary: [] };
+    assert.deepEqual(calc.exerciseShares(cx), { 'bi-long': 1, 'bi-short': 1, 'bi-brach': 1 });
+  });
+
+  test('drawing: emphasised part is bright, the rest of the muscle is pale', () => {
+    const f = anatomy.exerciseFills(getEx('db-press-squeeze'));
+    assert.equal(f['chest-in'], anatomy.PRIMARY_FILL);
+    assert.equal(f['chest-mid'], anatomy.PARTIAL_FILL);
+    assert.match(ui.modalTechnique(libCtx({}), getEx('db-press-squeeze')), /Акцент:<\/b> Внутрішня частина грудей/);
+  });
+
+  test('library: part chips only for chest, biceps and triceps; filter and search by part', () => {
+    assert.doesNotMatch(ui.renderLibrary(libCtx({ group: 'back' })), /data-action="lib-part"/);
+    const html = ui.renderLibrary(libCtx({ group: 'chest', part: 'chest-in' }));
+    assert.equal([...html.matchAll(/data-action="lib-part"/g)].length, 5);
+    const list = ui.filterExercises(libCtx({ group: 'chest', part: 'chest-in' }));
+    assert.ok(list.length >= 6 && list.every((e) => e.focus.includes('chest-in')));
+    assert.equal(ui.filterExercises(libCtx({ group: 'back', part: 'chest-in' })).length, ui.filterExercises(libCtx({ group: 'back' })).length, 'a stale part never hides other groups');
+    assert.ok(ui.filterExercises(libCtx({ query: 'довга головка' })).length >= 10);
   });
 });

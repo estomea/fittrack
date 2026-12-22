@@ -3,7 +3,7 @@
 // (Web Audio API + vibration), Screen Wake Lock and Service Worker registration.
 
 import * as calc from './calc.js';
-import { EXERCISES, PROGRAM_TEMPLATES, MUSCLES } from './data.js';
+import { EXERCISES, PROGRAM_TEMPLATES, REGIONS } from './data.js';
 import { uid, nowISO, countLive, sanitizeYoutubeUrl, isValidYoutubeInput, cleanTime, supplementLogId } from './schema.js';
 import * as storage from './storage.js';
 import * as ui from './ui.js';
@@ -61,7 +61,7 @@ const state = {
   editing: null,
   prSet: new Set(),
   flash: null, // разова анімація відміченого підходу
-  library: { sub: 'exercises', equip: 'dumbbells', group: 'all', query: '' },
+  library: { sub: 'exercises', equip: 'dumbbells', group: 'all', part: null, query: '' },
   builder: null,
   calendar: { year: 2026, month: 0, selected: null },
   progress: { exerciseId: null, muscle: null, point: null },
@@ -1665,7 +1665,8 @@ async function onClick(e) {
     // ----- library
     case 'lib-sub': state.library.sub = d.value; state.builder = null; renderView('library'); break;
     case 'lib-equip': state.library.equip = d.value; renderView('library'); break;
-    case 'lib-group': state.library.group = d.value; renderView('library'); break;
+    case 'lib-group': state.library.group = d.value; state.library.part = null; renderView('library'); break;
+    case 'lib-part': state.library.part = d.value || null; renderView('library'); break;
     case 'custom-new':
       state.cx = { id: null, name: '', equipment: 'dumbbells', group: 'chest', primary: [], dumbbellMode: 'pair', compound: false, perSide: false, time: false, steps: '', youtubeUrl: '' };
       openModal(ui.modalCustomExercise(ctx()), 'cx');
@@ -1736,7 +1737,7 @@ async function onClick(e) {
     case 'muscle':
       state.progress.muscle = state.progress.muscle === d.muscle ? null : d.muscle;
       renderView('progress');
-      if (state.progress.muscle) toast(MUSCLES[state.progress.muscle], 1200);
+      if (state.progress.muscle) toast(REGIONS[state.progress.muscle], 1200);
       break;
     case 'chart-point': state.progress.point = Number(d.idx); renderView('progress'); break;
     case 'meas-save': await saveMeasurement(); break;

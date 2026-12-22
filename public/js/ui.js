@@ -6,12 +6,12 @@
 
 import {
   fmtNum, fmtWeight, fmtTonnage, toDisplay, unitLabel, dumbbellHint, weightInMode,
-  weightSteps, lastPerformance, workoutStats, weeklyStreak, dayStatus, monthGrid, muscleLoad, heatColor, heatLevel,
+  weightSteps, lastPerformance, workoutStats, weeklyStreak, dayStatus, monthGrid, regionLoad, heatColor, heatLevel,
   personalRecords, exerciseSeries, calcPlates, parseDateKey, round, supersetInfo, fmtClock, gymStepKg,
   weekStrip, monthConsistency, nextPlannedDay, planForDate, fmtPace, fmtCardio, fmtPaceSpeed, cardioSeconds,
   cardioSummary, cardioSessions, fmtDuration, sleepMinutes, sleepSummary, supplementDay, supplementAdherence,
 } from './calc.js';
-import { EQUIPMENT, GROUPS, MUSCLES, SET_TYPES } from './data.js';
+import { EQUIPMENT, GROUPS, MUSCLES, PARTS, REGIONS, SET_TYPES } from './data.js';
 import { renderBody, exerciseThumb, exerciseBodies, groupIcon, phaseSVG, plateSVG, exerciseLoad } from './svg-anatomy.js';
 import { PLATE_SIZES, youtubeLink, isValidYoutubeInput } from './schema.js';
 import { exerciseMedia, MEDIA_ATTRIBUTION, MEDIA_ATTRIBUTION_URL } from './media.js';
@@ -671,7 +671,8 @@ export function filterExercises(ctx) {
     if (library.equip !== 'all' && ex.equipment !== library.equip) return false;
     if (library.group === 'fav' && !favorites.has(ex.id)) return false;
     if (library.group !== 'all' && library.group !== 'fav' && ex.group !== library.group) return false;
-    if (q && !ex.name.toLowerCase().includes(q) && !(MUSCLES[ex.primary[0]] || '').toLowerCase().includes(q)) return false;
+    if (library.part && PARTS[library.part] && PARTS[library.part].group === library.group && !(ex.focus || []).includes(library.part)) return false;
+    if (q && !ex.name.toLowerCase().includes(q) && ![MUSCLES[ex.primary[0]], ...(ex.focus || []).map((p) => PARTS[p].name)].some((n) => (n || '').toLowerCase().includes(q))) return false;
     return true;
   });
 }
@@ -691,11 +692,18 @@ export function renderLibrary(ctx) {
     .concat(Object.entries(GROUPS).map(([id, g]) => `<button type="button" class="group-btn${library.group === id ? ' active' : ''}" data-action="lib-group" data-value="${id}">${groupIcon(id)}${esc(g.name)}</button>`))
     .concat(`<button type="button" class="group-btn${library.group === 'fav' ? ' active' : ''}" data-action="lib-group" data-value="fav"><span class="star">★</span>Обране</button>`)
     .join('');
+  // Chest, biceps and triceps can be narrowed down to a part of the muscle.
+  const partList = Object.entries(PARTS).filter(([, p]) => p.group === library.group);
+  const partChips = partList.length ? `<div class="hscroll part-row" aria-label="Частина м’яза">${[[null, { short: 'Усі частини' }], ...partList].map(([id, p]) => {
+    const n = filterExercises({ ...ctx, library: { ...library, part: id, query: '' } }).length;
+    return `<button type="button" class="chip${(library.part || null) === id ? ' active' : ''}" data-action="lib-part" data-value="${id || ''}" aria-pressed="${(library.part || null) === id}">${esc(p.short)} <span class="badge">${n}</span></button>`;
+  }).join('')}</div>` : '';
   return `
-    <div class="screen-head"><div><h1>Вправи</h1><p class="screen-date">${ctx.allExercises.length} вправ з технікою та відео</p></div></div>
+    <div class="screen-head"><div><h1>Вправи</h1><p class="screen-date">${ctx.allExercises.length} ${plural(ctx.allExercises.length, 'вправа', 'вправи', 'вправ')} з технікою та відео</p></div></div>
     <div class="subtabs">${sub}</div>
     <div class="hscroll" role="tablist" aria-label="Інвентар">${equipTabs}</div>
     <div class="hscroll" aria-label="Групи м’язів">${groups}</div>
+    ${partChips}
     <div class="search-row">
       <input class="input" type="search" placeholder="Пошук вправи або м’яза…" data-input="lib-search" value="${esc(library.query)}" aria-label="Пошук" autocomplete="off">
       <button type="button" class="icon-btn" data-action="custom-new" aria-label="Створити власну вправу">${icon('plus')}</button>
@@ -790,21 +798,21 @@ export function renderBuilder(ctx) {
 export function renderProgress(ctx) {
   const { workouts, getEx, today, progress } = ctx;
   const units = ctx.settings.units;
-  const load = muscleLoad(workouts, getEx, today, 7);
+  const load = regionLoad(workouts, getEx, today, 7);
   const fills = {};
   // Untrained muscles keep the theme's idle colour (CSS --muscle-idle), so the map suits light and dark themes.
-  for (const m of Object.keys(MUSCLES)) if (load[m] && load[m].sets > 0) fills[m] = heatColor(load[m].sets);
+  for (const m of Object.keys(REGIONS)) if (load[m] && load[m].sets > 0) fills[m] = heatColor(load[m].sets);
   const info = progress.muscle ? (() => {
     const l = load[progress.muscle];
     const exList = l ? Object.entries(l.exercises).sort((a, b) => b[1] - a[1]).map(([id, n]) => `<li>${esc((getEx(id) || { name: id }).name)} — ${fmtNum(n, 1)}</li>`).join('') : '';
-    return `<div class="muscle-info"><b>${esc(MUSCLES[progress.muscle])}</b>: ${fmtNum(l ? l.sets : 0, 1)} ефективних підходів за 7 днів${exList ? `<ul class="small">${exList}</ul>` : '<p class="muted small">Цей м’яз не тренувався останні 7 днів.</p>'}</div>`;
+    return `<div class="muscle-info"><b>${esc(REGIONS[progress.muscle] || '')}</b>: ${fmtNum(l ? l.sets : 0, 1)} ефективних підходів за 7 днів${exList ? `<ul class="small">${exList}</ul>` : '<p class="muted small">Цей м’яз не тренувався останні 7 днів.</p>'}</div>`;
   })() : '<p class="muted small">Торкніться м’яза, щоб побачити підходи та вправи.</p>';
 
   // Every muscle by name: small ones are hard to hit on the figure, the rows select them too.
-  const muscleRows = Object.keys(MUSCLES).map((id, i) => ({ id, i, sets: load[id] ? load[id].sets : 0 }))
+  const muscleRows = Object.keys(REGIONS).map((id, i) => ({ id, i, sets: load[id] ? load[id].sets : 0 }))
     .sort((a, b) => b.sets - a.sets || a.i - b.i)
     .map(({ id, sets }) => `<button type="button" class="mload${progress.muscle === id ? ' selected' : ''}" data-action="muscle" data-muscle="${id}" aria-pressed="${progress.muscle === id}">
-        <span class="mload-name">${esc(MUSCLES[id])}</span><span class="mload-bar"><i class="hero-fill w${Math.min(100, Math.round((sets / 12) * 20) * 5)} hl-${heatLevel(sets)}"></i></span><b>${esc(fmtNum(sets, 1))}</b></button>`).join('');
+        <span class="mload-name">${esc(REGIONS[id])}</span><span class="mload-bar"><i class="hero-fill w${Math.min(100, Math.round((sets / 12) * 20) * 5)} hl-${heatLevel(sets)}"></i></span><b>${esc(fmtNum(sets, 1))}</b></button>`).join('');
 
   const withHistory = [...new Set(workouts.flatMap((w) => w.exercises.filter((e) => e.sets.some((s) => s.completed && s.type !== 'W')).map((e) => e.exerciseId)))]
     .map((id) => getEx(id)).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name, 'uk'));
@@ -1107,7 +1115,7 @@ function renderTodayCard(input) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '2.2.0';
+export const APP_VERSION = '2.3.0';
 
 // ------------------------------------------------------ Telegram bot (2.1.0)
 
@@ -1304,7 +1312,7 @@ export function modalTechnique(ctx, ex) {
     <div>
       <h3>Цільові мʼязи</h3>
       <div class="tech-bodies">${exerciseBodies(ex)}</div>
-      <p class="small muscle-legend"><span><i class="mdot primary"></i><b>Основні:</b> ${muscles(ex.primary)}</span>${ex.secondary.length ? `<span><i class="mdot secondary"></i><b>Допоміжні:</b> ${muscles(ex.secondary)}</span>` : ''}</p>
+      <p class="small muscle-legend"><span><i class="mdot primary"></i><b>Основні:</b> ${muscles(ex.primary)}</span>${(ex.focus || []).length ? `<span><i class="mdot focus"></i><b>Акцент:</b> ${ex.focus.map((p) => esc(PARTS[p].name)).join(', ')}</span>` : ''}${ex.secondary.length ? `<span><i class="mdot secondary"></i><b>Допоміжні:</b> ${muscles(ex.secondary)}</span>` : ''}</p>
     </div>
     ${alts.length ? `<div><h3>Чим замінити</h3><div class="pick-list">${alts.map((a) => `<button type="button" class="pick-item" data-action="tech" data-ex="${esc(a.id)}">${thumbVisual(a)}<span>${esc(a.name)}<small>${esc(EQUIPMENT[a.equipment])}</small></span></button>`).join('')}</div></div>` : ''}`;
   const foot = `
