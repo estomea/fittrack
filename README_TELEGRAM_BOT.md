@@ -256,7 +256,9 @@ npx wrangler tail
 
 Каждый запуск Cron пишет строку `cron: due=… sent=… skipped=…`. Ещё есть дашборд: Cloudflare → Workers & Pages → `fittrack-bot` → Logs / Metrics. Токен бота и секреты устройств в логи не попадают.
 
-**Обновить бота после изменений в коде:**
+**Обновление само (с 22.12.2026).** Cloudflare подключён к репозиторию `estomea/fittrack` (Workers & Pages → `fittrack-bot` → Settings → Builds): каждый push в `main` выкладывает папку `worker/`. Новые миграции D1 нужно применять отдельно, до push: командой ниже или в D1 → `fittrack-db` → Console.
+
+**Обновить бота вручную:**
 
 ```powershell
 cd $HOME\fittrack
