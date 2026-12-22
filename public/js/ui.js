@@ -6,7 +6,7 @@
 
 import {
   fmtNum, fmtWeight, fmtTonnage, toDisplay, unitLabel, dumbbellHint, weightInMode,
-  weightSteps, lastPerformance, matchPrevSet, progressionAdvice, workoutStats, weeklyStreak, dayStatus, monthGrid, regionLoad, heatColor, heatLevel,
+  weightSteps, exerciseDone, lastPerformance, matchPrevSet, progressionAdvice, workoutStats, weeklyStreak, dayStatus, monthGrid, regionLoad, heatColor, heatLevel,
   personalRecords, exerciseSeries, calcPlates, parseDateKey, round, supersetInfo, fmtClock, gymStepKg,
   weekStrip, monthConsistency, nextPlannedDay, planForDate, fmtPace, fmtCardio, fmtPaceSpeed, cardioSeconds,
   cardioSummary, cardioSessions, fmtDuration, sleepMinutes, sleepSummary, supplementDay, supplementAdherence,
@@ -311,7 +311,7 @@ function renderActiveWorkout(ctx) {
   return `
     <div class="wk-topbar"><button type="button" class="back-btn" data-action="workout-home">${icon('chevL')} Тренування</button></div>
     <div class="card wk-header">
-      <div class="row-between"><div class="grow"><div class="ex-title">${esc(head.title)}</div>${head.program ? `<div class="muted small">${esc(head.program)}</div>` : ''}<div class="muted small">${esc(fmtDateLong(draft.date))}</div></div>
+      <div class="row-between"><div class="grow"><div class="ex-title">${esc(head.title)}</div>${head.program ? `<div class="muted small">${esc(head.program)}</div>` : ''}<div class="muted small">${draft.exercises.length ? `Виконано ${draft.exercises.filter(exerciseDone).length} з ${draft.exercises.length} вправ` : esc(fmtDateLong(draft.date))}</div></div>
       <span class="rt-time" data-role="elapsed">0:00</span></div>
       <div class="divider"></div>
       <div class="wk-stats">
@@ -429,6 +429,35 @@ function renderGoal(ctx, we, ex, prev) {
   return `<div class="ex-goal${tip && tip.kind === 'up' ? ' up' : ''}"><b>Ціль: ${t.sets} × ${range}${ex.measure === 'time' ? ' с' : ''}</b>${ex.perSide ? ' на кожну сторону' : ''}${tip ? `<span>${adviceText(tip, t, ex, ctx.settings.units)}</span>` : ''}</div>`;
 }
 
+/** «22,5 кг × 10, 9, 8» — working sets of a finished exercise in one line. */
+function setsSummary(we, ex, ctx) {
+  const work = we.sets.filter((s) => s.type !== 'W');
+  const list = work.length ? work : we.sets;
+  const mode = ctx.settings.dumbbellInputMode;
+  const weights = list.map((s) => weightInMode(s, ex.dumbbellMode === 'pair' ? mode : s.inputMode));
+  if (ex.measure === 'reps' && weights.every((w) => w === weights[0])) {
+    const reps = list.map((s) => s.reps || 0).join(', ');
+    return weights[0] > 0 ? `${fmtWeight(weights[0], ctx.settings.units)} × ${reps}` : `${reps} повт.`;
+  }
+  return list.map((s) => prevCompact(s, ex, ctx)).join(' · ');
+}
+
+/** Finished exercise: one compact line, a tap opens it again. */
+function renderDoneCard(ctx, we, ex, info, letters) {
+  const ss = info && info.inSuperset;
+  const ssClass = ss ? ` ss ${info.position === 0 ? 'ss-first' : info.isLast ? 'ss-last' : 'ss-mid'}` : '';
+  const tag = ss ? `<span class="done-ss">${letters.get(we.ss) || 'A'}${info.position + 1}</span>` : '';
+  const pr = we.sets.some((s) => ctx.prSet.has(s.id)) ? '<span class="pr-badge">🏆 Рекорд</span>' : '';
+  return `
+    <div class="card ex-card ex-done${ssClass}">
+      <button type="button" class="done-row" data-action="ex-toggle" data-uid="${esc(we.uid)}" aria-expanded="false" aria-label="${esc(ex.name)}: виконано. Розгорнути">
+        <span class="done-mark" aria-hidden="true">✓</span>
+        <span class="done-text"><b>${tag}${esc(ex.name)}</b><span>${esc(setsSummary(we, ex, ctx))}${pr}</span></span>
+        ${icon('chevR')}
+      </button>
+    </div>`;
+}
+
 function renderExerciseCard(ctx, we, letters) {
   const ex = ctx.getEx(we.exerciseId);
   if (!ex) {
@@ -437,6 +466,8 @@ function renderExerciseCard(ctx, we, letters) {
   const units = ctx.settings.units;
   const prev = lastPerformance(ctx.workouts, ex.id, ctx.draft.id);
   const info = supersetInfo(ctx.draft.exercises, we.uid);
+  const done = exerciseDone(we);
+  if (done && !(ctx.openDone && ctx.openDone.has(we.uid))) return renderDoneCard(ctx, we, ex, info, letters);
   let working = 0;
   const rows = we.sets.map((s, i) => {
     if (s.type === 'N') working += 1;
@@ -483,6 +514,7 @@ function renderExerciseCard(ctx, we, letters) {
       <div class="set-head${bw || cardio ? ' bw' : ''}"><span>#</span>${head}<span>✓</span></div>
       <div class="set-list">${rows}</div>
       <button type="button" class="add-set-row" data-action="set-add" data-uid="${esc(we.uid)}">${cardio ? '+ Відрізок' : '+ Підхід'}</button>
+      ${done ? `<button type="button" class="btn btn-block done-fold" data-action="ex-toggle" data-uid="${esc(we.uid)}">Згорнути</button>` : ''}
     </div>`;
 }
 
@@ -1139,7 +1171,7 @@ function renderTodayCard(input) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '2.4.0';
+export const APP_VERSION = '2.5.0';
 
 // ------------------------------------------------------ Telegram bot (2.1.0)
 

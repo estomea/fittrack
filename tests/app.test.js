@@ -2033,3 +2033,52 @@ describe('Progression (v2.4.0)', async () => {
     assert.ok(needs.every((e) => e === 'dumbbells'), 'home equipment only');
   });
 });
+
+describe('Finished exercises collapse (v2.5.0)', async () => {
+  const ui = await import('../public/js/ui.js');
+  const entry = (uid, exerciseId, done, ss = null) => ({ uid, exerciseId, ss, sets: done.map((completed, i) => makeSet({ id: `${uid}${i}`, completed, reps: 10 - i, weight: 22.5, dumbbellMode: 'pair' })) });
+  const ctx = (exercises, over = {}) => ({
+    settings: schema.sanitizeSettings({}), getEx, allExercises: EXERCISES, workouts: [], measurements: [], programs: PROGRAM_TEMPLATES, favorites: new Set(), notes: new Map(), noteEdit: null, noteDraft: '',
+    hold: null, draft: makeWorkout('2026-12-22', exercises, { finishedAt: null }), workoutScreen: 'active', editing: null, prSet: new Set(), folds: new Set(), openDone: new Set(), today: '2026-12-22', ...over,
+  });
+
+  test('next step: same exercise → superset partner → next exercise → skipped one → finished', () => {
+    const ex = [entry('a', 'db-goblet', [true, false]), entry('b', 'db-hammer', [true, false], 's'), entry('c', 'db-kickback', [false, false], 's'), entry('d', 'db-calf-raise', [false])];
+    assert.deepEqual(calc.nextStep(ex, 'a', 0), { uid: 'a', setId: 'a1' });
+    assert.deepEqual(calc.nextStep(ex, 'b', 0), { uid: 'c', setId: 'c0' });
+    for (const s of [...ex[1].sets, ...ex[2].sets]) s.completed = true;
+    assert.deepEqual(calc.nextStep(ex, 'c', 1), { uid: 'd', setId: 'd0' });
+    ex[3].sets[0].completed = true;
+    assert.deepEqual(calc.nextStep(ex, 'd', 0), { uid: 'a', setId: 'a1' }, 'goes back to a skipped set');
+    ex[0].sets[1].completed = true;
+    assert.equal(calc.nextStep(ex, 'a', 1), null);
+    assert.equal(calc.exerciseDone({ sets: [] }), false);
+  });
+
+  test('a finished exercise is one line with its result; it opens by tap; unfinished ones stay open', () => {
+    const list = [entry('a', 'db-bench-flat', [true, true, true]), entry('b', 'db-goblet', [true, false])];
+    const html = ui.renderWorkout(ctx(list));
+    assert.equal((html.match(/ex-card ex-done/g) || []).length, 1);
+    assert.match(html, /22,5 кг × 10, 9, 8/);
+    assert.match(html, /data-action="ex-toggle" data-uid="a" aria-expanded="false"/);
+    assert.doesNotMatch(html, /data-set="a0"/);
+    assert.match(html, /data-set="b0"/);
+    assert.match(html, /Виконано 1 з 2 вправ/);
+    const open = ui.renderWorkout(ctx(list, { openDone: new Set(['a']) }));
+    assert.match(open, /data-set="a0"/);
+    assert.match(open, />Згорнути</);
+  });
+
+  test('the summary handles different weights, bodyweight, supersets and records', () => {
+    const mixed = entry('a', 'db-bench-flat', [true, true]);
+    mixed.sets[1].weight = 20;
+    const push = { uid: 'p', exerciseId: 'bw-pushup', ss: null, sets: [makeSet({ weight: 0, reps: 20 }), makeSet({ weight: 0, reps: 18 })] };
+    const html = ui.renderWorkout(ctx([mixed, push, entry('b', 'db-hammer', [true], 's'), entry('c', 'db-kickback', [true], 's')], { prSet: new Set(['a0']) }));
+    assert.match(html, /22,5×10 · 20×9/);
+    assert.match(html, /20, 18 повт\./);
+    assert.match(html, /class="done-ss">A1</);
+    assert.match(html, /ex-done ss ss-last/);
+    assert.match(html, /🏆 Рекорд/);
+    assert.doesNotMatch(html.replace(/"[^"]*"/g, '""'), /<[^>]*\sstyle=/);
+  });
+});

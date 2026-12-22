@@ -80,6 +80,7 @@ const state = {
   serverAvailable: false,
   lastExport: null,
   folds: new Set(),
+  openDone: new Set(), // finished exercises the user opened again (they are collapsed by default)
   cardioRun: null, // { uid, setId, startedAt, base, tick } while the cardio stopwatch runs
   bot: null, // Telegram-bot client (2.1.0); its device secret never leaves bot.js
 };
@@ -140,6 +141,7 @@ function ctx() {
     editing: state.editing,
     prSet: state.prSet,
     folds: state.folds,
+    openDone: state.openDone,
     workoutScreen: state.workoutScreen,
     analytics: state.analytics,
     library: state.library,
@@ -415,6 +417,7 @@ function makeDraft(name, exercises, programId = null, dayId = null) {
 }
 
 function beginDraft(draft) {
+  state.openDone.clear();
   state.draft = draft;
   state.editing = null;
   persistDraft();
@@ -542,6 +545,8 @@ function completeSet(we, set) {
   if (state.cardioRun && state.cardioRun.setId === set.id) stopCardioRun();
   if (ex && ex.measure === 'cardio') {
     // No rest timer after cardio.
+  } else if (!calc.nextStep(state.draft.exercises, we.uid, we.sets.indexOf(set))) {
+    stopRest(); // the last set of the workout: nothing to rest for
   } else if (calc.shouldStartRest(state.draft.exercises, we.uid)) {
     startRest(calc.restSeconds(ex, state.settings));
   } else {
@@ -560,6 +565,30 @@ function completeSet(we, set) {
 }
 
 /** Програє анімацію «підхід виконано» / «рекорд» один раз (класи, без inline-стилів — CSP). */
+/**
+ * After a finished set bring the next one into view: nothing moves inside one exercise, but a superset
+ * partner, the next exercise or (when everything is done) the «finish» button is scrolled to.
+ */
+function moveToNext(we, set) {
+  if (!state.draft || state.tab !== 'workout') return;
+  const next = calc.nextStep(state.draft.exercises, we.uid, we.sets.indexOf(set));
+  if (next && next.uid === we.uid) return;
+  const view = byId(VIEW_IDS.workout);
+  const row = next ? qs(`.check-btn[data-set="${CSS.escape(next.setId)}"]`, view) : null;
+  const target = next ? row && row.closest('.ex-card') : qs('[data-action="finish-workout"]', view);
+  if (!target) return;
+  const header = qs('.wk-header', view);
+  const top = header ? header.offsetHeight + (parseFloat(getComputedStyle(header).top) || 0) + 12 : 12;
+  const bottom = window.innerHeight - 170; // tab bar and rest timer
+  const start = target.getBoundingClientRect().top;
+  let delta = start - top;
+  // A long card: its next set matters more than its title.
+  if (row) delta = Math.max(delta, row.getBoundingClientRect().bottom + 16 - bottom);
+  if (!next) delta = target.getBoundingClientRect().bottom + 16 - bottom;
+  const calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  window.scrollTo({ top: Math.max(0, window.scrollY + delta), behavior: calm ? 'auto' : 'smooth' });
+}
+
 function playSetFlash() {
   const f = state.flash;
   state.flash = null;
@@ -650,7 +679,9 @@ function commitEditing() {
   state.editing = ex && ex.measure === 'time'
     ? calc.nextSetTarget(state.draft.exercises, we.uid, we.sets.indexOf(set))
     : null;
+  state.openDone.delete(we.uid);
   afterDraftChange();
+  moveToNext(we, set);
 }
 
 async function finishWorkout() {
@@ -1521,9 +1552,11 @@ async function onClick(e) {
     case 'set-done': {
       const { we, set } = findSet(d.uid, d.set);
       if (!set) break;
-      if (set.completed) { set.completed = false; persistDraft(); } else completeSet(we, set);
+      const finished = !set.completed;
+      if (finished) { completeSet(we, set); state.openDone.delete(we.uid); } else { set.completed = false; persistDraft(); }
       afterDraftChange();
       playSetFlash();
+      if (finished) moveToNext(we, set);
       break;
     }
     case 'set-copy': {
@@ -1544,6 +1577,10 @@ async function onClick(e) {
       }
       break;
     }
+    case 'ex-toggle':
+      if (state.openDone.has(d.uid)) state.openDone.delete(d.uid); else state.openDone.add(d.uid);
+      renderView('workout');
+      break;
     case 'set-add': {
       const entry = state.draft.exercises.find((x) => x.uid === d.uid);
       if (!entry) break;

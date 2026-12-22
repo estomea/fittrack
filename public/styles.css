@@ -1095,3 +1095,14 @@ h2 { font-size: 16px; font-weight: 600; letter-spacing: -0.1px; }
 .ex-goal > span b { color: var(--text); font-weight: 600; }
 .ex-goal.up { background: var(--accent-soft); }
 .ex-goal.up > span, .ex-goal.up > span b { color: var(--accent-text); }
+
+/* 2.5.0: виконані вправи згорнуті */
+.ex-card.ex-done { padding: 0; }
+.done-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 10px 12px; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.done-row > .ic { flex: 0 0 auto; width: 18px; height: 18px; color: var(--muted); transform: rotate(90deg); }
+.done-mark { flex: 0 0 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; background: var(--done); color: var(--done-ink); font-size: 14px; font-weight: 700; }
+.done-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.done-text > b { font-weight: 500; font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.done-text > span { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.done-ss { margin-right: 6px; color: var(--accent-text); font-size: 12px; }
+.done-fold { margin-top: 8px; }

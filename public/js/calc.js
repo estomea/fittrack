@@ -745,6 +745,23 @@ export function nextSetTarget(exercises, uidValue, setIndex) {
   return open ? { uid: uidValue, setId: open.id } : null;
 }
 
+/** An exercise is finished when it has sets and all of them are done. */
+export function exerciseDone(entry) {
+  return entry.sets.length > 0 && entry.sets.every((s) => s.completed);
+}
+
+/**
+ * Where to go after a set is done: the next set of this exercise or superset, otherwise the next
+ * unfinished exercise below, otherwise one skipped above. null = the whole workout is finished.
+ */
+export function nextStep(exercises, uidValue, setIndex) {
+  const near = nextSetTarget(exercises, uidValue, setIndex);
+  if (near) return near;
+  const i = exercises.findIndex((e) => e.uid === uidValue);
+  const e = [...exercises.slice(i + 1), ...exercises.slice(0, Math.max(0, i))].find((x) => x.sets.some((s) => !s.completed));
+  return e ? { uid: e.uid, setId: e.sets.find((s) => !s.completed).id } : null;
+}
+
 // ---------------------------------------------------------------- cardio
 
 /** Pace in min/km, e.g. «5:30 /км»; '' when time or distance is missing. */
