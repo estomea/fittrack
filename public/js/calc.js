@@ -192,7 +192,14 @@ function bestFrom(workouts, getEx) {
 export function detectPRs(workout, history, getEx) {
   const key = workoutSortKey(workout);
   const prior = history.filter((h) => !h.deletedAt && h.id !== workout.id && workoutSortKey(h) < key);
-  const best = bestFrom(prior, getEx);
+  return takeRecords(workout, bestFrom(prior, getEx), getEx);
+}
+
+/**
+ * Ids of the sets that beat `best` (the results before this workout). `best` is brought up to date, so a list
+ * in order of time is checked in one pass instead of starting from the first workout every time.
+ */
+function takeRecords(workout, best, getEx) {
   const prs = new Set();
   const EPS = 1e-9;
   for (const e of workout.exercises || []) {
@@ -243,16 +250,17 @@ export function personalRecords(history, getEx) {
 
 /** The most recent earlier performance of an exercise (for "Минулий раз"). */
 export function lastPerformance(history, exerciseId, excludeWorkoutId) {
-  const sorted = history
-    .filter((w) => !w.deletedAt && w.id !== excludeWorkoutId)
-    .sort((a, b) => (workoutSortKey(a) < workoutSortKey(b) ? 1 : -1));
-  for (const w of sorted) {
+  let last = null;
+  let lastKey = '';
+  for (const w of history) {
+    if (w.deletedAt || w.id === excludeWorkoutId || (last && w.date < last.date)) continue;
     const e = (w.exercises || []).find((x) => x.exerciseId === exerciseId);
-    if (!e) continue;
-    const sets = (e.sets || []).filter((s) => s.completed);
-    if (sets.length) return { date: w.date, workoutId: w.id, sets };
+    const sets = e ? (e.sets || []).filter((s) => s.completed) : [];
+    if (!sets.length) continue;
+    const key = workoutSortKey(w);
+    if (!last || key > lastKey) { last = { date: w.date, workoutId: w.id, sets }; lastKey = key; }
   }
-  return null;
+  return last;
 }
 
 /** Progress series for charts: one point per workout. */
@@ -656,8 +664,9 @@ export function monthSummary(workouts, getEx, month, todayKey) {
   const records = new Set();
   const groups = new Map();
   const results = new Map(); // exercise → best result of every session of the month
+  const best = bestFrom(live.filter((w) => w.date < `${month}-01`), getEx);
   for (const w of list) {
-    const prs = detectPRs(w, live, getEx);
+    const prs = takeRecords(w, best, getEx);
     for (const e of w.exercises || []) {
       const ex = getEx(e.exerciseId);
       if (!ex) continue;
@@ -824,12 +833,13 @@ export function yearSummary(workouts, getEx, year, todayKey) {
   const dows = new Array(7).fill(0);
   const groups = new Map();
   const results = new Map();
+  const best = bestFrom(live.filter((w) => w.date < `${year}-01-01`), getEx);
   for (const w of list) {
     const s = workoutStats(w, getEx);
     out.sets += s.sets; out.reps += s.reps; out.tonnage += s.tonnage; out.minutes += s.minutes; out.km += s.km;
     months[Number(w.date.slice(5, 7)) - 1] += 1;
     dows[parseDateKey(w.date).getDay()] += 1;
-    const prs = detectPRs(w, live, getEx);
+    const prs = takeRecords(w, best, getEx);
     const seen = new Set();
     for (const e of w.exercises || []) {
       const ex = getEx(e.exerciseId);
@@ -847,10 +857,10 @@ export function yearSummary(workouts, getEx, year, todayKey) {
   for (const [exerciseId, sessions] of results) {
     if (sessions.length < 3) continue;
     const key = sessions[0].e1rm > 0 ? 'e1rm' : 'volume';
-    const best = topResult(sessions.slice(1), key);
+    const top = topResult(sessions.slice(1), key);
     if (!(sessions[0][key] > 0)) continue;
-    const pct = Math.round(((best[key] - sessions[0][key]) / sessions[0][key]) * 100);
-    if (pct >= 1) growth.push({ exerciseId, pct, from: sessions[0].set, to: best.set });
+    const pct = Math.round(((top[key] - sessions[0][key]) / sessions[0][key]) * 100);
+    if (pct >= 1) growth.push({ exerciseId, pct, from: sessions[0].set, to: top.set });
   }
   const weekSet = [...new Set(list.map((w) => weekStart(w.date)))].sort();
   let weeks = 0;

@@ -2874,3 +2874,70 @@ describe('Second audit (v2.15.2)', async () => {
     assert.match(sw, /caches\.open\(VERSION\)\s*\.then\(\(cache\) => cache\.match/);
   });
 });
+
+describe('Speed (v2.16.0)', async () => {
+  const ui = await import('../public/js/ui.js');
+  const ctx = (o = {}) => ({ settings: schema.sanitizeSettings({}), getEx, allExercises: EXERCISES, favorites: new Set(), notes: new Map(), library: { sub: 'exercises', equip: 'all', group: 'all', part: null, query: '' }, ...o });
+
+  test('long lists come in portions and nothing is lost or repeated', () => {
+    for (const equip of ['all', 'dumbbells', 'kettlebells']) {
+      const c = ctx({ library: { sub: 'exercises', equip, group: 'all', part: null, query: '' }, picker: { purpose: 'add', equip, query: '' } });
+      const total = EXERCISES.filter((e) => equip === 'all' || e.equipment === equip).map((e) => e.id);
+      for (const [name, html, re] of [['library', ui.renderLibraryResults(c), /tile-open" data-action="tech" data-ex="([^"]+)"/g], ['picker', ui.renderPickResults(c), /data-action="pick" data-ex="([^"]+)"/g]]) {
+        const ids = (h) => [...h.matchAll(re)].map((m) => m[1]);
+        const got = ids(html);
+        assert.equal(got.length, Math.min(ui.LIST_STEP, total.length));
+        for (let i = 0; i < 40; i += 1) { const more = ui.nextPortion(c, name, got.length); if (!more) break; got.push(...ids(more)); }
+        assert.deepEqual(got, total, `${name} ${equip}`);
+      }
+      assert.equal([...ui.renderLibraryResults(c).matchAll(/class="ex-tile"/g)].length, total.length, 'a redraw keeps what was already shown');
+      c.library.query = 'жим';
+      assert.ok([...ui.renderLibraryResults(c).matchAll(/class="ex-tile"/g)].length <= ui.LIST_STEP, 'another filter starts again');
+    }
+  });
+
+  test('the heavy fallback figure is not in the list until it is needed', () => {
+    const html = ui.renderLibraryResults(ctx());
+    assert.doesNotMatch(html, /<svg[^>]*class="[^"]*thumb/);
+    assert.match(html, /class="media-fallback" data-thumb="db-bench-flat" hidden><\/span>/);
+    assert.match(ui.fallbackThumb(getEx('db-bench-flat')), /<svg/);
+  });
+
+  test('records of a month and a year are the same as counted one workout at a time', () => {
+    let seed = 5;
+    const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * n); };
+    const ids = ['db-bench-flat', 'db-row-one', 'bw-pushup', 'bw-plank', 'c-walk'];
+    const list = [];
+    for (let i = 0; i < 90; i += 1) {
+      const date = calc.addDays('2025-11-01', i * 4 + rnd(3));
+      const w = makeWorkout(date, Array.from({ length: 1 + rnd(3) }, (_, k) => ({ uid: `${i}-${k}`, exerciseId: ids[rnd(ids.length)], sets: Array.from({ length: 1 + rnd(4) }, () => makeSet({ type: rnd(6) ? 'N' : 'W', weight: rnd(12) * 2.5, reps: rnd(15), completed: rnd(9) > 0 })) })));
+      list.push({ ...w, id: `r-${i}`, finishedAt: w.finishedAt || `${date}T12:00:00.000Z` });
+    }
+    const slow = (from) => list.filter((w) => w.date.startsWith(from)).reduce((n, w) => {
+      const prs = calc.detectPRs(w, list, getEx);
+      return n + new Set(w.exercises.filter((e) => e.sets.some((s) => prs.has(s.id))).map((e) => e.exerciseId)).size;
+    }, 0);
+    assert.equal(calc.yearSummary(list, getEx, '2026', '2026-12-31').records, slow('2026-'));
+    for (const m of ['2026-01', '2026-05', '2026-09']) {
+      const names = new Set(list.filter((w) => w.date.startsWith(m)).flatMap((w) => { const prs = calc.detectPRs(w, list, getEx); return w.exercises.filter((e) => e.sets.some((s) => prs.has(s.id))).map((e) => e.exerciseId); }));
+      assert.deepEqual(calc.monthSummary(list, getEx, m, '2026-12-31').records.sort(), [...names].sort());
+    }
+    for (const id of ids) {
+      const newest = [...list].sort((a, b) => (a.date < b.date ? 1 : -1)).find((w) => w.exercises.some((e) => e.exerciseId === id && e.sets.some((s) => s.completed) && w.exercises.find((x) => x.exerciseId === id) === e));
+      assert.equal(calc.lastPerformance([...list].reverse(), id, null).workoutId, newest.id, id);
+      assert.equal(calc.lastPerformance(list, id, null).workoutId, newest.id, 'any order');
+    }
+  });
+
+  test('one card can be redrawn alone', () => {
+    const c = ctx({ workouts: [{ ...makeWorkout('2026-12-20', [{ uid: 'a', exerciseId: 'db-bench-flat', sets: [makeSet()] }]) }], today: '2026-12-23', progress: { muscle: null }, folds: new Set(), measurements: [] });
+    const page = ui.renderProgress(c);
+    assert.ok(page.includes(ui.renderLoadCard(c)) && page.includes(ui.renderChartCard(c)) && page.includes(ui.renderMonth(c).trim()));
+    for (const id of ['load-card', 'chart-card', 'month']) assert.equal(page.split(`id="${id}"`).length, 2);
+  });
+
+  test('every module is preloaded', () => {
+    const html = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8');
+    for (const f of fs.readdirSync(path.join(PUBLIC, 'js'))) assert.ok(html.includes(`"js/${f}"`), f);
+  });
+});

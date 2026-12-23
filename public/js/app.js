@@ -351,6 +351,25 @@ async function savePhotoForm() {
   toast('Фото збережено на цьому пристрої');
 }
 
+/** Redraw one card of the open screen instead of the whole screen. */
+function renderPart(id, renderer) {
+  const el = byId(id);
+  if (el) el.outerHTML = renderer(ctx());
+  else renderView();
+}
+
+/** Long lists: add the next portion before the user reaches the end. */
+function growLists() {
+  for (const box of qsa('[data-more]')) {
+    if (!box.getClientRects().length) continue;
+    while (box.getBoundingClientRect().bottom < window.innerHeight + 1200) {
+      const html = ui.nextPortion(ctx(), box.dataset.more, box.childElementCount);
+      if (!html) break;
+      box.insertAdjacentHTML('beforeend', html);
+    }
+  }
+}
+
 function switchTab(tab) {
   if (!VIEW_IDS[tab]) return;
   state.tab = tab;
@@ -2074,7 +2093,7 @@ async function onClick(e) {
     case 'edit-workout': startEdit(d.id); break;
     case 'edit-save': await saveEdit(); break;
     case 'edit-cancel': cancelEdit(); break;
-    case 'month-go': state.progress.month = d.month; renderView('progress'); break;
+    case 'month-go': state.progress.month = d.month; renderPart('month', ui.renderMonth); break;
     case 'month-open':
       state.progress.month = d.month;
       state.analytics = 'overview';
@@ -2336,10 +2355,10 @@ async function onClick(e) {
     // ----- progress
     case 'muscle':
       state.progress.muscle = state.progress.muscle === d.muscle ? null : d.muscle;
-      renderView('progress');
+      renderPart('load-card', ui.renderLoadCard);
       if (state.progress.muscle) toast(REGIONS[state.progress.muscle], 1200);
       break;
-    case 'chart-point': state.progress.point = Number(d.idx); renderView('progress'); break;
+    case 'chart-point': state.progress.point = Number(d.idx); renderPart('chart-card', ui.renderChartCard); break;
     case 'meas-save': await saveMeasurement(); break;
     case 'profile-sub': state.profileSub = d.value; renderView('profile'); break;
     case 'profile-open':
@@ -2581,7 +2600,7 @@ function onChange(e) {
     case 'photo-before': state.photos.before = el.value; renderView('profile'); break;
     case 'photo-after': state.photos.after = el.value; renderView('profile'); break;
     case 'token': saveSettings({ serverToken: el.value }); break;
-    case 'progress-ex': state.progress.exerciseId = el.value; state.progress.point = null; renderView('progress'); break;
+    case 'progress-ex': state.progress.exerciseId = el.value; state.progress.point = null; renderPart('chart-card', ui.renderChartCard); break;
     case 'cx-group': state.cx.group = el.value; break;
     case 'push-value':
       if (!state.push || state.push.screen !== 'start') break;
@@ -2712,6 +2731,13 @@ async function boot() {
   document.addEventListener('input', onInput);
   document.addEventListener('change', onChange);
   document.addEventListener('keydown', onKeyDown);
+  let growing = false;
+  // Capture: also hears the list inside a sheet, scroll events do not bubble.
+  document.addEventListener('scroll', () => {
+    if (growing) return;
+    growing = true;
+    requestAnimationFrame(() => { growing = false; growLists(); });
+  }, { capture: true, passive: true });
   initSheetDrag();
   // Select the whole number on focus so a new value can be typed straight away.
   document.addEventListener('focusin', (e) => {
@@ -2724,7 +2750,10 @@ async function boot() {
     const box = img.closest('.media-box') || img.parentElement;
     const fallback = box && box.querySelector('.media-fallback');
     img.hidden = true;
-    if (fallback) fallback.hidden = false;
+    if (fallback) {
+      if (fallback.dataset.thumb && !fallback.firstChild) fallback.innerHTML = ui.fallbackThumb(getEx(fallback.dataset.thumb));
+      fallback.hidden = false;
+    }
     const credit = box && box.querySelector('.media-credit');
     if (credit) credit.hidden = true;
   }, true);

@@ -138,8 +138,11 @@ function prevCompact(prevSet, ex, ctx) {
 function thumbVisual(ex) {
   const media = exerciseMedia(ex.id);
   if (!media) return exerciseThumb(ex);
-  return `<span class="media-thumb"><img class="thumb-img" src="${esc(media.jpg)}" alt="" width="180" height="180" loading="lazy" decoding="async" data-media-fallback><span class="media-fallback" hidden>${exerciseThumb(ex)}</span></span>`;
+  return `<span class="media-thumb"><img class="thumb-img" src="${esc(media.jpg)}" alt="" width="180" height="180" loading="lazy" decoding="async" data-media-fallback><span class="media-fallback" data-thumb="${esc(ex.id)}" hidden></span></span>`;
 }
+
+/** The drawn figure for a picture that did not load; put in only then, it is ten times heavier than the tile. */
+export const fallbackThumb = (ex) => (ex ? exerciseThumb(ex) : '');
 
 function equipmentNote(ex) {
   const parts = [EQUIPMENT[ex.equipment] || ''];
@@ -1107,7 +1110,26 @@ export function renderLibrary(ctx) {
 export function renderLibraryResults(ctx) {
   const list = filterExercises(ctx);
   if (!list.length) return '<div class="card empty"><p>Нічого не знайдено. Спробуйте інший фільтр або створіть власну вправу кнопкою «+».</p></div>';
-  return `<p class="muted small">${list.length} ${plural(list.length, 'вправа', 'вправи', 'вправ')}</p><div class="grid-2">${list.map((ex) => {
+  const n = shownCount(ctx.library);
+  return `<p class="muted small">${list.length} ${plural(list.length, 'вправа', 'вправи', 'вправ')}</p><div class="grid-2" data-more="library">${libraryTiles(ctx, list.slice(0, n))}</div>`;
+}
+
+// Long lists are drawn in portions: the next one is added when the end comes near (app.js, growLists).
+export const LIST_STEP = 36;
+const listKey = (l) => [l.equip, l.group, l.part, l.query].join('|');
+const shownCount = (l) => (l.more && l.more.key === listKey(l) ? l.more.n : LIST_STEP);
+
+/** The next portion of a list: `from` items are already on the screen. '' when there is nothing more. */
+export function nextPortion(ctx, name, from) {
+  const l = name === 'library' ? ctx.library : ctx.picker;
+  const list = name === 'library' ? filterExercises(ctx) : pickList(ctx);
+  const part = list.slice(from, from + LIST_STEP);
+  l.more = { key: listKey(l), n: from + part.length };
+  return name === 'library' ? libraryTiles(ctx, part) : part.map(pickItem).join('');
+}
+
+function libraryTiles(ctx, list) {
+  return list.map((ex) => {
     const fav = ctx.favorites.has(ex.id);
     return `
       <div class="ex-tile">
@@ -1121,7 +1143,7 @@ export function renderLibraryResults(ctx) {
           <button type="button" class="icon-btn" data-action="tech" data-ex="${esc(ex.id)}" aria-label="Техніка виконання">?</button>
         </div>
       </div>`;
-  }).join('')}</div>`;
+  }).join('');
 }
 
 function reviewLine(ctx, program) {
@@ -1287,9 +1309,9 @@ function renderMonthCard(ctx) {
       <button type="button" class="btn btn-block" data-action="month-open" data-month="${month}">Подивитися</button></section>`;
 }
 
-export function renderProgress(ctx) {
+/** «Навантаження за 7 днів»; redrawn alone when a muscle is tapped. */
+export function renderLoadCard(ctx) {
   const { workouts, getEx, today, progress } = ctx;
-  const units = ctx.settings.units;
   const load = regionLoad(workouts, getEx, today, 7);
   const fills = {};
   // Untrained muscles keep the theme's idle colour (CSS --muscle-idle), so the map suits light and dark themes.
@@ -1305,23 +1327,8 @@ export function renderProgress(ctx) {
     .sort((a, b) => b.sets - a.sets || a.i - b.i)
     .map(({ id, sets }) => `<button type="button" class="mload${progress.muscle === id ? ' selected' : ''}" data-action="muscle" data-muscle="${id}" aria-pressed="${progress.muscle === id}">
         <span class="mload-name">${esc(REGIONS[id])}</span><span class="mload-bar"><i class="hero-fill w${Math.min(100, Math.round((sets / 12) * 20) * 5)} hl-${heatLevel(sets)}"></i></span><b>${esc(fmtNum(sets, 1))}</b></button>`).join('');
-
-  const withHistory = [...new Set(workouts.flatMap((w) => w.exercises.filter((e) => e.sets.some((s) => s.completed && s.type !== 'W')).map((e) => e.exerciseId)))]
-    .map((id) => getEx(id)).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name, 'uk'));
-  const strengthHistory = withHistory.filter((e) => e.measure !== 'cardio');
   const cardio7 = cardioSummary(workouts, getEx, today, 7);
-  const cardio30 = cardioSummary(workouts, getEx, today, 30);
-  const cardioRows = cardioSessions(workouts, getEx, 8).map((c) => {
-    const e = getEx(c.exerciseId);
-    const pace = fmtPace(c.seconds / 60, c.km);
-    return `<div class="list-item"><div class="grow"><b class="small">${esc(e ? e.name : c.exerciseId)}</b><div class="muted tiny">${esc(fmtDateShort(c.date))} · ${Math.round(c.seconds / 60)} хв${c.km ? ` · ${esc(fmtNum(c.km, 2))} км` : ''}${pace ? ` · ${esc(pace)}` : ''}</div></div></div>`;
-  }).join('');
-  const selected = strengthHistory.find((e) => e.id === progress.exerciseId) || strengthHistory[0];
-  const series = selected ? exerciseSeries(workouts, selected.id, getEx) : [];
-  const prs = personalRecords(workouts, getEx).filter((r) => { const e = getEx(r.exerciseId); return !(e && e.measure === 'cardio' && !(r.volume > 0)); }).slice(0, 20);
-
-  return `
-    <div class="card">
+  return `<div class="card" id="load-card">
       <h2>Навантаження за 7 днів</h2>
       <div class="heat-wrap">
         <figure>${renderBody({ view: 'front', fills, interactive: true, selected: progress.muscle, label: 'Мʼязи спереду' })}<figcaption>Спереду</figcaption></figure>
@@ -1334,7 +1341,44 @@ export function renderProgress(ctx) {
         <div class="mload-list">${muscleRows}</div>
       </details>
       <p class="small cardio-note">Кардіо за 7 днів: <b>${cardio7.minutes} хв</b>${cardio7.km ? ` · <b>${esc(fmtNum(cardio7.km, 1))} км</b>` : ''} <span class="muted">(на карті — ноги: 1 підхід за кожні 10 хв)</span></p>
-    </div>
+    </div>`;
+}
+
+const doneExercises = (workouts, getEx) => [...new Set(workouts.flatMap((w) => w.exercises.filter((e) => e.sets.some((s) => s.completed && s.type !== 'W')).map((e) => e.exerciseId)))]
+  .map((id) => getEx(id)).filter((e) => e && e.measure !== 'cardio').sort((a, b) => a.name.localeCompare(b.name, 'uk'));
+
+/** «Робоча вага та 1ПМ»; redrawn alone when a point or another exercise is chosen. */
+export function renderChartCard(ctx) {
+  const { workouts, getEx, progress } = ctx;
+  const units = ctx.settings.units;
+  const strengthHistory = doneExercises(workouts, getEx);
+  const selected = strengthHistory.find((e) => e.id === progress.exerciseId) || strengthHistory[0];
+  const series = selected ? exerciseSeries(workouts, selected.id, getEx) : [];
+  return `<div class="card" id="chart-card">
+      <h2>Робоча вага та 1ПМ</h2>
+      ${strengthHistory.length ? `
+        <select class="input" data-change="progress-ex" aria-label="Вправа">${strengthHistory.map((e) => `<option value="${esc(e.id)}"${selected && e.id === selected.id ? ' selected' : ''}>${esc(e.name)}</option>`).join('')}</select>
+        ${renderChart(series, units, progress.point)}
+        <div class="chart-legend"><span><i class="lg-w"></i>Макс. вага</span><span><i class="lg-e"></i>Розрахунковий 1ПМ</span></div>
+        <div class="chart-info" data-role="chart-info">${series[progress.point] ? `${esc(fmtDateLong(series[progress.point].date))}: <b>${esc(fmtWeight(series[progress.point].maxWeight, units))}</b>, 1ПМ ≈ <b>${esc(fmtWeight(series[progress.point].e1rm, units))}</b>` : '<span class="muted">Торкніться точки на графіку</span>'}</div>`
+        : '<p class="muted">Завершіть перше тренування, щоб побачити графік.</p>'}
+    </div>`;
+}
+
+export function renderProgress(ctx) {
+  const { workouts, getEx, today } = ctx;
+  const units = ctx.settings.units;
+  const cardio7 = cardioSummary(workouts, getEx, today, 7);
+  const cardio30 = cardioSummary(workouts, getEx, today, 30);
+  const cardioRows = cardioSessions(workouts, getEx, 8).map((c) => {
+    const e = getEx(c.exerciseId);
+    const pace = fmtPace(c.seconds / 60, c.km);
+    return `<div class="list-item"><div class="grow"><b class="small">${esc(e ? e.name : c.exerciseId)}</b><div class="muted tiny">${esc(fmtDateShort(c.date))} · ${Math.round(c.seconds / 60)} хв${c.km ? ` · ${esc(fmtNum(c.km, 2))} км` : ''}${pace ? ` · ${esc(pace)}` : ''}</div></div></div>`;
+  }).join('');
+  const prs = personalRecords(workouts, getEx).filter((r) => { const e = getEx(r.exerciseId); return !(e && e.measure === 'cardio' && !(r.volume > 0)); }).slice(0, 20);
+
+  return `
+    ${renderLoadCard(ctx)}
     ${renderMonth(ctx)}
     ${renderLadder(ctx)}
     ${workouts.some((w) => w.finishedAt) ? '<button type="button" class="btn btn-block" data-action="table-open">Таблиця для Excel</button>' : ''}
@@ -1346,15 +1390,7 @@ export function renderProgress(ctx) {
       </div></div>
       ${cardioRows}
     </div>` : ''}
-    <div class="card">
-      <h2>Робоча вага та 1ПМ</h2>
-      ${strengthHistory.length ? `
-        <select class="input" data-change="progress-ex" aria-label="Вправа">${strengthHistory.map((e) => `<option value="${esc(e.id)}"${selected && e.id === selected.id ? ' selected' : ''}>${esc(e.name)}</option>`).join('')}</select>
-        ${renderChart(series, units, progress.point)}
-        <div class="chart-legend"><span><i class="lg-w"></i>Макс. вага</span><span><i class="lg-e"></i>Розрахунковий 1ПМ</span></div>
-        <div class="chart-info" data-role="chart-info">${series[progress.point] ? `${esc(fmtDateLong(series[progress.point].date))}: <b>${esc(fmtWeight(series[progress.point].maxWeight, units))}</b>, 1ПМ ≈ <b>${esc(fmtWeight(series[progress.point].e1rm, units))}</b>` : '<span class="muted">Торкніться точки на графіку</span>'}</div>`
-        : '<p class="muted">Завершіть перше тренування, щоб побачити графік.</p>'}
-    </div>
+    ${renderChartCard(ctx)}
     <div class="card flat">
       <div class="list-item"><h2>Зала рекордів</h2></div>
       ${prs.length ? prs.map((r) => {
@@ -1610,7 +1646,7 @@ function renderTodayCard(input) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '2.15.2';
+export const APP_VERSION = '2.16.0';
 
 // ------------------------------------------------------ Telegram bot (2.1.0)
 
@@ -1865,6 +1901,12 @@ function pickItem(ex) {
   return `<button type="button" class="pick-item" data-action="pick" data-ex="${esc(ex.id)}">${thumbVisual(ex)}<span>${esc(ex.name)}<small>${esc(equipmentNote(ex))}</small></span></button>`;
 }
 
+function pickList(ctx) {
+  const p = ctx.picker;
+  const q = p.query.trim().toLowerCase();
+  return ctx.allExercises.filter((ex) => (p.equip === 'all' || ex.equipment === p.equip) && (!q || ex.name.toLowerCase().includes(q)));
+}
+
 export function renderPickResults(ctx) {
   const p = ctx.picker;
   const q = p.query.trim().toLowerCase();
@@ -1872,8 +1914,8 @@ export function renderPickResults(ctx) {
   if (p.purpose === 'replace' && p.suggestions && p.suggestions.length && !q) {
     suggested = `<h3>Рекомендовані аналоги</h3><div class="pick-list">${p.suggestions.map(pickItem).join('')}</div><h3>Усі вправи</h3>`;
   }
-  const list = ctx.allExercises.filter((ex) => (p.equip === 'all' || ex.equipment === p.equip) && (!q || ex.name.toLowerCase().includes(q))).slice(0, 120);
-  return `${suggested}<div class="pick-list">${list.length ? list.map(pickItem).join('') : '<p class="muted">Нічого не знайдено.</p>'}</div>`;
+  const list = pickList(ctx).slice(0, shownCount(p));
+  return `${suggested}<div class="pick-list" data-more="picker">${list.length ? list.map(pickItem).join('') : '<p class="muted">Нічого не знайдено.</p>'}</div>`;
 }
 
 export function modalPlates(ctx, targetKg) {
