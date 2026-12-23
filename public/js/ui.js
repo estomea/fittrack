@@ -7,7 +7,8 @@
 import {
   fmtNum, fmtWeight, fmtTonnage, toDisplay, unitLabel, dumbbellHint, weightInMode,
   weightSteps, addMonths, monthSummary, moveTargets, missedWorkout, programReview, replacementsFor, REVIEW_WEEKS, addDays, workoutSortKey, shortenDay, dayMinutes, exerciseShares, backupReminder, exerciseDone, lastPerformance, matchPrevSet, progressionAdvice, workoutStats, weeklyStreak, dayStatus, monthGrid, regionLoad, heatColor, heatLevel,
-  personalRecords, exerciseSeries, calcPlates, parseDateKey, round, supersetInfo, fmtClock, gymStepKg,
+  usesDbPlates, dumbbellPlates, plateChange, nextGymWeight, openExercises,
+  personalRecords, exerciseSeries, calcPlates, parseDateKey, dateKey, round, supersetInfo, fmtClock, gymStepKg,
   weekStrip, monthConsistency, nextPlannedDay, planForDate, fmtPace, fmtCardio, fmtPaceSpeed, cardioSeconds,
   cardioSummary, cardioSessions, fmtDuration, sleepMinutes, sleepSummary, supplementDay, supplementAdherence,
 } from './calc.js';
@@ -15,8 +16,8 @@ import { POSES, PHOTO_EVERY_DAYS, comparePair } from './photos.js';
 import { CARD_STYLES, YEAR_MIN_WORKOUTS } from './share.js';
 import { pushState, defaultGoal, factor as pushFactor, liftedLadder, PUSH_GOALS } from './pushups.js';
 import { EQUIPMENT, GROUPS, MUSCLES, PARTS, REGIONS, SET_TYPES } from './data.js';
-import { renderBody, muscleView, exerciseThumb, exerciseBodies, groupIcon, phaseSVG, plateSVG, exerciseLoad } from './svg-anatomy.js';
-import { PLATE_SIZES, youtubeLink, isValidYoutubeInput } from './schema.js';
+import { renderBody, muscleView, exerciseThumb, exerciseBodies, groupIcon, phaseSVG, plateSVG, dumbbellSVG, exerciseLoad } from './svg-anatomy.js';
+import { PLATE_SIZES, DB_PLATE_SIZES, youtubeLink, isValidYoutubeInput } from './schema.js';
 import { exerciseMedia, MEDIA_ATTRIBUTION, MEDIA_ATTRIBUTION_URL } from './media.js';
 import { NOTIF_TYPES, NOTIF_LABELS } from './bot.js';
 
@@ -348,7 +349,7 @@ function renderHome(ctx) {
 
   return `
     <div class="hm-bar"><p>${esc(fmtDayTitle(today))}</p>
-      <button type="button" class="hm-gear" data-action="tab" data-tab="profile" data-anchor="settings" aria-label="Налаштування">${icon('gear')}</button></div>
+      <button type="button" class="hm-gear" data-action="settings-open" aria-label="Налаштування">${icon('gear')}</button></div>
     <section class="hm-hero${hero.free ? ' free' : ''}" aria-label="${esc(hero.when)}">
       <div class="hm-copy"><p class="hm-when">${esc(hero.when)}</p><h1 class="hm-title${size}">${esc(hero.title)}</h1>${hero.body}</div>
       ${heroFigure(hero.load, hero.title)}
@@ -520,7 +521,8 @@ export function renderPhotos(ctx) {
   if (!list.length) {
     return `<div class="card stack" id="photos"><h2>Фото прогресу</h2>
       <p class="muted small">Робіть фото раз на 3 тижні при тому самому світлі й у тій самій позі, і тут буде видно «було — стало».</p>
-      ${add}<p class="muted tiny">Фото зберігаються лише на цьому пристрої: їх немає ні на сервері, ні в копіях.</p></div>`;
+      ${add}<button type="button" class="btn btn-block" data-action="photos-import">Відновити фото з файлу</button>
+      <p class="muted tiny">Фото зберігаються лише на цьому пристрої: їх немає ні на сервері, ні в копіях тренувань.</p></div>`;
   }
   const pose = list.some((p) => p.pose === ph.pose) ? ph.pose : list[0].pose;
   const pair = comparePair(list, pose, ph.before, ph.after);
@@ -535,6 +537,7 @@ export function renderPhotos(ctx) {
   const gap = pair.after ? Math.round((parseDateKey(pair.after.date) - parseDateKey(pair.before.date)) / 86400000) : 0;
   const since = Math.round((parseDateKey(ctx.today) - parseDateKey(list[0].date)) / 86400000);
   const left = PHOTO_EVERY_DAYS - since;
+  const unsaved = list.filter((p) => !ctx.photosExport || !(p.createdAt <= ctx.photosExport)).length;
   const poses = POSES.filter(([id]) => list.some((p) => p.pose === id));
   const strip = list.map((p) => `<button type="button" class="ph-thumb" data-action="photo-open" data-id="${esc(p.id)}" aria-label="${esc(poseName(p.pose))}, ${esc(fmtDateLong(p.date))}"><img src="${esc(p.url)}" alt="" loading="lazy"><span>${esc(fmtDateShort(p.date))}</span></button>`).join('');
   return `<div class="card stack" id="photos">
@@ -543,7 +546,11 @@ export function renderPhotos(ctx) {
       <div class="ph-pair">${side(pair.before, 'Було', 'before')}${side(pair.after, 'Стало', 'after')}</div>
       ${list.length > 2 ? `<div class="ph-strip">${strip}</div>` : ''}
       ${add}
-      <p class="muted tiny">${left > 0 ? `Наступне фото — через ${left} ${plural(left, 'день', 'дні', 'днів')}.` : 'Час зробити нове фото.'} Фото зберігаються лише на цьому пристрої: їх немає ні на сервері, ні в копіях.</p>
+      <p class="muted tiny">${left > 0 ? `Наступне фото — через ${left} ${plural(left, 'день', 'дні', 'днів')}.` : 'Час зробити нове фото.'}</p>
+      <div class="ph-copy">
+        <p class="small">${unsaved ? `<b>${unsaved === list.length ? 'Копії фото ще немає' : `${unsaved} фото ще не в копії`}.</b> ` : `Остання копія фото: ${esc(fmtDayMonth(dateKey(new Date(ctx.photosExport))))}. `}<span class="muted">Фото є лише на цьому пристрої, на сервер вони не потрапляють.</span></p>
+        <div class="row"><button type="button" class="btn grow" data-action="photos-file">Зберегти копію</button><button type="button" class="btn grow" data-action="photos-import">Відновити</button></div>
+      </div>
     </div>`;
 }
 
@@ -621,7 +628,8 @@ function renderActiveWorkout(ctx) {
   const stats = workoutStats(draft, getEx);
   const letters = supersetLetters(draft.exercises);
   if (draft.edit) return renderEditWorkout(ctx, stats, letters);
-  const cards = draft.exercises.map((we) => renderExerciseCard(ctx, we, letters)).join('');
+  const open = openExercises(draft.exercises, new Set([...(ctx.openDone || []), ctx.noteEdit, ctx.editing && ctx.editing.uid, ctx.cardioRun && ctx.cardioRun.uid].filter(Boolean)));
+  const cards = draft.exercises.map((we) => renderExerciseCard(ctx, we, letters, open)).join('');
   const head = workoutTitle(draft, ctx.programs);
   return `
     <div class="wk-topbar"><button type="button" class="back-btn" data-action="workout-home">${icon('chevL')} Тренування</button></div>
@@ -671,6 +679,13 @@ function rowStep(ex, set, ctx) {
   return gymStepKg(ex, set, ctx.settings);
 }
 
+/** What −/+ adds to the weight: with plate-loaded dumbbells it goes to the next weight that can be put together. */
+function weightDelta(set, ex, sign, step, ctx) {
+  if (ctx.settings.units !== 'kg' || !usesDbPlates(ex, ctx.settings)) return sign * step;
+  const w = Number(set.weight) || 0;
+  return round((nextGymWeight(w, sign, ex, set, ctx.settings) || 0) - w, 2);
+}
+
 function renderSetRow(ctx, we, ex, s, working, prevSet) {
   const units = ctx.settings.units;
   const ids = `data-uid="${esc(we.uid)}" data-set="${esc(s.id)}"`;
@@ -679,7 +694,7 @@ function renderSetRow(ctx, we, ex, s, working, prevSet) {
   const isTime = ex.measure === 'time';
   const bw = ex.equipment === 'bodyweight';
   const step = rowStep(ex, s, ctx);
-  const stepBtn = (field, sign) => `<button type="button" class="sf-btn" data-action="row-step" data-field="${field}" data-delta="${sign * step}" ${ids} aria-label="${sign < 0 ? 'Менше' : 'Більше'}">${sign < 0 ? '−' : '+'}</button>`;
+  const stepBtn = (field, sign) => `<button type="button" class="sf-btn" data-action="row-step" data-field="${field}" data-delta="${field === 'weight' ? weightDelta(s, ex, sign, step, ctx) : sign * step}" ${ids} aria-label="${sign < 0 ? 'Менше' : 'Більше'}">${sign < 0 ? '−' : '+'}</button>`;
   const weightInput = `<input class="sf-input" type="text" inputmode="decimal" autocomplete="off" maxlength="7" data-input="row-weight" ${ids} value="${esc(weightField(s, units))}" placeholder="0" aria-label="Вага, ${unitLabel(units)}">`;
   const repsInput = `<input class="sf-input" type="text" inputmode="numeric" autocomplete="off" maxlength="4" data-input="row-reps" ${ids} value="${esc(s.reps || '')}" placeholder="0" aria-label="${isTime ? 'Секунди' : 'Повтори'}">`;
 
@@ -793,7 +808,60 @@ function renderDoneCard(ctx, we, ex, info, letters) {
     </div>`;
 }
 
-function renderExerciseCard(ctx, we, letters) {
+/** «3 × 8–12» from the program, otherwise the number of sets left. */
+function planText(we, ex) {
+  const n = we.sets.filter((s) => s.type !== 'W').length || we.sets.length;
+  if (ex.measure === 'cardio') { const min = we.sets.reduce((a, s) => a + (Number(s.reps) || 0), 0); return min ? `${min} хв` : 'Кардіо'; }
+  const t = we.target;
+  if (!t) return `${n} ${plural(n, 'підхід', 'підходи', 'підходів')}`;
+  return `${n} × ${t.min === t.max ? t.min : `${t.min}–${t.max}`}${ex.measure === 'time' ? ' с' : ''}`;
+}
+
+/** An exercise that is still ahead: one line, a tap opens it. */
+function renderNextCard(ctx, we, ex, info, letters) {
+  const ss = info && info.inSuperset;
+  const ssClass = ss ? ` ss ${info.position === 0 ? 'ss-first' : info.isLast ? 'ss-last' : 'ss-mid'}` : '';
+  const tag = ss ? `<span class="done-ss">${letters.get(we.ss) || 'A'}${info.position + 1}</span>` : '';
+  const top = Math.max(0, ...we.sets.map((s) => weightInMode(s, ex.dumbbellMode === 'pair' ? ctx.settings.dumbbellInputMode : s.inputMode)));
+  return `
+    <div class="card ex-card ex-done ex-next${ssClass}">
+      <button type="button" class="done-row" data-action="ex-toggle" data-uid="${esc(we.uid)}" aria-expanded="false" aria-label="${esc(ex.name)}. Розгорнути">
+        <span class="done-mark" aria-hidden="true">${ctx.draft.exercises.indexOf(we) + 1}</span>
+        <span class="done-text"><b>${tag}${esc(ex.name)}</b><span>${esc(planText(we, ex))}${top > 0 && ex.measure !== 'cardio' ? ` · ${esc(fmtWeight(top, ctx.settings.units))}` : ''}</span></span>
+        ${icon('chevR')}
+      </button>
+    </div>`;
+}
+
+const sideText = (perSide) => perSide.map((p) => fmtNum(p, 2)).join(' + ');
+
+/** Plates for the next set of plate-loaded dumbbells and what to change from the ones that are on now. */
+function renderPlateLine(ctx, we, ex) {
+  if (ctx.draft.edit || !usesDbPlates(ex, ctx.settings)) return '';
+  const set = we.sets.find((s) => !s.completed);
+  const kg = set ? weightInMode(set, 'single') : 0;
+  if (!(kg > 0)) return '';
+  const r = dumbbellPlates(kg, ex, ctx.settings, ctx.loaded || []);
+  const units = ctx.settings.units;
+  let text;
+  let cls = '';
+  if (!r.exact) {
+    const near = [r.below, r.above].filter(Boolean).map((w) => esc(fmtWeight(w, units)));
+    text = `<b>${esc(fmtWeight(kg, units))} не зібрати з ваших блинів</b><span>${near.length ? `Найближче: ${near.join(' або ')}` : 'Перевірте вагу грифа та блини'}</span>`;
+  } else {
+    const total = r.perSide.length ? `З кожного боку: ${sideText(r.perSide)}` : 'Лише гриф, без блинів';
+    const ch = ctx.loaded ? plateChange(ctx.loaded, r.perSide) : null;
+    if (ch && (ch.add.length || ch.remove.length)) {
+      cls = ' change';
+      const parts = [ch.remove.length ? `зняти ${sideText(ch.remove)}` : '', ch.add.length ? `додати ${sideText(ch.add)}` : ''].filter(Boolean).join(', ');
+      text = `<b>${parts.charAt(0).toUpperCase()}${parts.slice(1)} з кожного боку</b><span>${r.perSide.length ? `Разом на боці: ${sideText(r.perSide)}` : 'Залишиться лише гриф'}</span>`;
+    } else if (ch && !we.sets.some((s) => s.completed)) text = `<b>Блини не міняйте</b><span>${total}</span>`;
+    else text = `<span>${total}</span>`;
+  }
+  return `<button type="button" class="plate-line${cls}" data-action="plates" data-uid="${esc(we.uid)}">${icon('plates')}<span class="pl-text">${text}</span></button>`;
+}
+
+function renderExerciseCard(ctx, we, letters, open = null) {
   const ex = ctx.getEx(we.exerciseId);
   if (!ex) {
     return `<div class="card ex-card"><div class="row-between"><span class="muted">Вправу видалено</span><button type="button" class="icon-btn" data-action="ex-remove" data-uid="${esc(we.uid)}" aria-label="Прибрати">${icon('close')}</button></div></div>`;
@@ -803,6 +871,7 @@ function renderExerciseCard(ctx, we, letters) {
   const info = supersetInfo(ctx.draft.exercises, we.uid);
   const done = exerciseDone(we);
   if (done && !(ctx.openDone && ctx.openDone.has(we.uid))) return renderDoneCard(ctx, we, ex, info, letters);
+  if (open && !open.has(we.uid)) return renderNextCard(ctx, we, ex, info, letters);
   let working = 0;
   const rows = we.sets.map((s, i) => {
     if (s.type === 'N') working += 1;
@@ -845,6 +914,7 @@ function renderExerciseCard(ctx, we, letters) {
         <button type="button" class="icon-btn plain" data-action="ex-menu" data-uid="${esc(we.uid)}" aria-label="Дії з вправою">•••</button>
       </div>
       ${renderGoal(ctx, we, ex, prev)}
+      ${renderPlateLine(ctx, we, ex)}
       ${noteHtml}
       <div class="set-head${bw || cardio ? ' bw' : ''}"><span>#</span>${head}<span>✓</span></div>
       <div class="set-list">${rows}</div>
@@ -873,6 +943,7 @@ export function modalExerciseMenu(ctx, uidValue) {
       ? item('ss-unlink', 'link', 'Розʼєднати суперсет')
       : next ? item('ss-link', 'link', 'Суперсет', `з наступною: ${ctx.getEx(next.exerciseId) ? ctx.getEx(next.exerciseId).name : ''}`) : '',
     barbell ? item('plates', 'plates', 'Калькулятор блинів') : '',
+    ex.equipment === 'dumbbells' && ex.measure !== 'cardio' ? item('plates', 'plates', 'Блини на гантель', 'Для розбірних гантелей') : '',
     idx > 0 ? item('ex-up', 'up', 'Перемістити вище') : '',
     idx < exercises.length - 1 ? item('ex-down', 'down', 'Перемістити нижче') : '',
     item('ex-remove', 'trash', 'Видалити', 'Прибрати вправу з тренування'),
@@ -890,7 +961,16 @@ export function renderSetEditor(ctx) {
   if (!we || !set) return '';
   const ex = ctx.getEx(we.exerciseId) || { name: '', equipment: 'dumbbells', measure: 'reps' };
   const units = ctx.settings.units;
-  const [small, big] = weightSteps(ex, units);
+  const own = units === 'kg' && usesDbPlates(ex, ctx.settings);
+  const steps = weightSteps(ex, units);
+  const weightBtn = (sign, i) => {
+    let d = sign * steps[i];
+    if (own) {
+      const one = weightDelta(set, ex, sign, 0, ctx);
+      d = i ? round(one + weightDelta({ ...set, weight: (Number(set.weight) || 0) + one }, ex, sign, 0, ctx), 2) : one;
+    }
+    return `<button type="button" class="st-btn" data-action="step" data-field="weight" data-delta="${d}">${sign < 0 ? '−' : '+'}${fmtNum(Math.abs(d))}</button>`;
+  };
   const idx = we.sets.indexOf(set);
   const prev = lastPerformance(ctx.workouts, we.exerciseId, ctx.draft.id);
   const prevSet = prev ? matchPrevSet(we.sets, idx, prev.sets) : null;
@@ -908,11 +988,9 @@ export function renderSetEditor(ctx) {
     <div class="se-row">
       <span class="se-label">${weightLabel}<br><span class="tiny">${unitLabel(units)}</span></span>
       <div class="stepper">
-        <button type="button" class="st-btn" data-action="step" data-field="weight" data-delta="${-big}">−${fmtNum(big)}</button>
-        <button type="button" class="st-btn" data-action="step" data-field="weight" data-delta="${-small}">−${fmtNum(small)}</button>
+        ${weightBtn(-1, 1)}${weightBtn(-1, 0)}
         <input class="st-val" type="number" inputmode="decimal" step="any" min="0" max="2000" data-input="weight" value="${esc(weightVal)}" aria-label="Вага">
-        <button type="button" class="st-btn" data-action="step" data-field="weight" data-delta="${small}">+${fmtNum(small)}</button>
-        <button type="button" class="st-btn" data-action="step" data-field="weight" data-delta="${big}">+${fmtNum(big)}</button>
+        ${weightBtn(1, 0)}${weightBtn(1, 1)}
       </div>
       <span class="se-hint" data-role="se-hint">${esc(dumbbellHint(set, ex, units))}</span>
     </div>` : '';
@@ -1466,11 +1544,12 @@ export function bmiInfo(heightCm, weightKg) {
 
 function renderMeasurements(ctx) {
   const list = ctx.measurements;
-  const form = MEAS_FIELDS.map(([key, label, unit]) => {
+  const field = ([key, label, unit]) => {
     const last = lastKnown(list, key);
     const keep = key === 'height' && last != null; // height is kept from the last record unless changed
     return `<label class="field"><span>${esc(label)}, ${unit}</span><input class="input" type="number" inputmode="decimal" step="${key === 'height' ? '1' : '0.1'}" min="0" data-meas="${key}"${keep ? ` value="${esc(String(last))}"` : ''} placeholder="${last != null ? esc(fmtNum(last, 1)) : '—'}"></label>`;
-  }).join('');
+  };
+  const weight = MEAS_FIELDS.find(([k]) => k === 'bodyweight');
   const bmi = bmiInfo(lastKnown(list, 'height'), lastKnown(list, 'bodyweight'));
   const rows = list.slice(0, 30).map((m) => `
     <div class="list-item"><div class="grow"><b class="small">${esc(fmtDateLong(m.date))}</b>
@@ -1480,9 +1559,15 @@ function renderMeasurements(ctx) {
     <div class="card stack">
       <h2>Заміри тіла</h2>
       ${bmi ? `<p class="small">Індекс маси тіла: <b>${esc(fmtNum(bmi.bmi, 1))}</b> <span class="muted">— ${esc(bmi.label)} (здорова норма: 18,5–25)</span></p>` : ''}
-      <label class="field"><span>Дата</span><input class="input" type="date" data-meas="date" value="${esc(ctx.today)}" max="${esc(ctx.today)}"></label>
-      <div class="fields-2">${form}</div>
-      <button type="button" class="btn btn-primary btn-block" data-action="meas-save">Зберегти замір</button>
+      <div class="meas-main">${field(weight)}<button type="button" class="btn btn-primary" data-action="meas-save">Зберегти</button></div>
+      <details class="mload-fold meas-more" data-fold="meas"${ctx.folds && ctx.folds.has('meas') ? ' open' : ''}>
+        <summary>Інші заміри та дата</summary>
+        <div class="stack">
+          <label class="field"><span>Дата</span><input class="input" type="date" data-meas="date" value="${esc(ctx.today)}" max="${esc(ctx.today)}"></label>
+          <div class="fields-2">${MEAS_FIELDS.filter((f) => f !== weight).map(field).join('')}</div>
+          <button type="button" class="btn btn-primary btn-block" data-action="meas-save">Зберегти заміри</button>
+        </div>
+      </details>
     </div>
     ${renderPhotos(ctx)}
     ${rows ? `<div class="card flat">${rows}</div>` : ''}`;
@@ -1646,7 +1731,7 @@ function renderTodayCard(input) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '2.16.0';
+export const APP_VERSION = '2.17.0';
 
 // ------------------------------------------------------ Telegram bot (2.1.0)
 
@@ -1746,6 +1831,27 @@ function fold(ctx, id, title, summary, body) {
 
 export function renderProfile(input) {
   const ctx = daily(input);
+  return `
+    <div class="screen-head"><div><h1>Заміри</h1><p class="screen-date">Тіло, сон і добавки</p></div>
+      <button type="button" class="hm-gear" data-action="settings-open" aria-label="Налаштування">${icon('gear')}</button></div>
+    <div class="subtabs">${seg([['body', 'Тіло'], ['sleep', 'Сон'], ['supps', 'Добавки']], ctx.profileSub, 'profile-sub')}</div>
+    ${ctx.profileSub === 'sleep' ? renderSleep(ctx) : ctx.profileSub === 'supps' ? renderSupplements(ctx) : renderMeasurements(ctx)}`;
+}
+
+/** Handle and plates of the user's own dumbbells: in the settings and right in the plate sheet. */
+function dbSetup(s) {
+  const cells = DB_PLATE_SIZES.map((p) => `
+    <div class="plate-cell"><b>${esc(fmtNum(Number(p), 2))} кг</b><span class="muted tiny">штук:</span>
+      <div class="mini-stepper"><button type="button" data-action="db-plate" data-plate="${p}" data-delta="-2" aria-label="Менше блинів по ${esc(fmtNum(Number(p), 2))} кг">−</button><span>${s.dbPlates[p]}</span><button type="button" data-action="db-plate" data-plate="${p}" data-delta="2" aria-label="Більше блинів по ${esc(fmtNum(Number(p), 2))} кг">+</button></div></div>`).join('');
+  return `
+      <div class="set-line"><div class="lbl">Гриф із гайками, кг<small>Якщо пишете лише вагу блинів, поставте 0</small></div><div class="mini-stepper wide"><button type="button" data-action="db-handle" data-delta="-0.5" aria-label="Легший гриф">−</button><span class="small">${esc(fmtNum(s.dbHandleKg, 1))}</span><button type="button" data-action="db-handle" data-delta="0.5" aria-label="Важчий гриф">+</button></div></div>
+      <p class="muted small">Скільки всього блинів для гантелей. На пару гантелей потрібно по 4 однакових.</p>
+      <div class="plates-grid">${cells}</div>`;
+}
+
+/** Everything that is set once: opens with the gear on the home screen and on «Заміри». */
+export function renderSettings(input) {
+  const ctx = daily(input);
   const s = ctx.settings;
   const plates = PLATE_SIZES.map((p) => `
     <div class="plate-cell"><b>${esc(fmtNum(Number(p), 2))} кг</b><span class="muted tiny">пар: </span>
@@ -1754,10 +1860,8 @@ export function renderProfile(input) {
   const sw = (key, label, hint) => `<div class="set-line"><div class="lbl">${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ''}</div><label class="switch"><input type="checkbox" data-change="set-bool" data-key="${key}"${s[key] ? ' checked' : ''} aria-label="${esc(label)}"><span></span></label></div>`;
   const restLine = (key, label) => `<div class="set-line"><div class="lbl">${esc(label)}</div><div class="mini-stepper wide"><button type="button" data-action="set-step" data-key="${key}" data-delta="-15" aria-label="Менше">−</button><span class="small">${s[key]} с</span><button type="button" data-action="set-step" data-key="${key}" data-delta="15" aria-label="Більше">+</button></div></div>`;
   return `
-    <div class="screen-head"><div><h1>Заміри</h1><p class="screen-date">Тіло, сон, добавки й налаштування</p></div></div>
-    <div class="subtabs">${seg([['body', 'Тіло'], ['sleep', 'Сон'], ['supps', 'Добавки']], ctx.profileSub, 'profile-sub')}</div>
-    ${ctx.profileSub === 'sleep' ? renderSleep(ctx) : ctx.profileSub === 'supps' ? renderSupplements(ctx) : renderMeasurements(ctx)}
-    <h3 class="fold-title" id="settings">Налаштування</h3>
+    <div class="wk-topbar"><button type="button" class="back-btn" data-action="settings-back">${icon('chevL')} Назад</button></div>
+    <div class="screen-head"><div><h1>Налаштування</h1></div></div>
     ${renderTelegram(ctx.tg)}
     <div class="card">
       <h2>Вигляд та одиниці</h2>
@@ -1768,8 +1872,10 @@ export function renderProfile(input) {
       <h2>Гантелі</h2>
       <p class="muted small">Як вводити вагу у вправах із двома гантелями. «За 1 гантелю» — пишіть число з гантелі (наприклад 15), застосунок сам порахує 30 кг для тоннажу та 1ПМ.</p>
       <div class="set-line seg-line">${seg([['single', 'За 1 гантелю'], ['total', 'Сума двох']], s.dumbbellInputMode, 'set', 'dumbbellInputMode')}</div>
-      <div class="set-line"><div class="lbl">Крок гантелей, кг<small>Кнопки − / + і підказка ваги</small></div>${seg([[1, '1'], [2, '2'], [2.5, '2,5'], [5, '5']], s.dumbbellStepKg, 'set', 'dumbbellStepKg')}</div>
-      <p class="muted tiny">Розбірні гантелі: крок — це два найменші млинці, по одному з кожного боку. Млинці по 1,25 кг дають крок 2,5 кг, по 2,5 кг — крок 5 кг. Для штанги крок рахується з блинів, для тренажерів — 2,5 кг.</p>
+      ${sw('dbAdjustable', 'Розбірні гантелі', 'Підкаже, які блини поставити й що перекрутити')}
+      ${s.dbAdjustable ? `${dbSetup(s)}
+      <p class="muted small">Кнопки − / + і підказки ваги враховують лише те, що можна зібрати з цих блинів.</p>` : `
+      <div class="set-line"><div class="lbl">Крок гантелей, кг<small>Кнопки − / + і підказка ваги</small></div>${seg([[1, '1'], [2, '2'], [2.5, '2,5'], [5, '5']], s.dumbbellStepKg, 'set', 'dumbbellStepKg')}</div>`}
     </div>
     <div class="card">
       <h2>Таймер відпочинку та звук</h2>
@@ -1799,6 +1905,7 @@ export function renderProfile(input) {
         <button type="button" class="btn btn-primary grow" data-action="export">Експорт .json</button>
         <button type="button" class="btn grow" data-action="import">Імпорт .json</button>
       </div>
+      <p class="muted small">Фото прогресу мають окрему копію: «Заміри» → «Фото прогресу».</p>
       ${ctx.lastExport ? `<p class="muted tiny">Останній експорт: ${esc(new Date(ctx.lastExport).toLocaleString('uk-UA'))}</p>` : ''}`)}
     ${fold(ctx, 'table', 'Таблиця для Excel', 'Файл .xlsx', `
       <p class="muted small">Файл .xlsx для Excel або Google Таблиць: тренування, кожен підхід і рекорди. Щоб перенести дані на інший телефон, потрібна резервна копія, а не таблиця.</p>
@@ -1946,7 +2053,7 @@ function plateResult(ctx, r, list) {
     <div class="plate-legend">${list}</div>
     <p class="small">Гриф ${esc(fmtWeight(ctx.settings.barbellKg, units))} · разом <b>${esc(fmtWeight(r.achievedKg, units))}</b></p>
     ${r.exact ? '' : `<p class="small accent">Точно зібрати не вдається з наявних блинів: бракує ${esc(fmtWeight(r.remainderKg, units))}.</p>`}
-    <p class="muted tiny">Блини вказані в кілограмах (налаштування в Профілі).</p>`;
+    <p class="muted tiny">Блини вказані в кілограмах (змінити: «Налаштування» → «Штанга та блини»).</p>`;
 }
 
 export function renderPlateResult(ctx, targetKg) {
@@ -1955,6 +2062,42 @@ export function renderPlateResult(ctx, targetKg) {
     ? r.perSide.map((p) => `<span class="plate-chip"><i class="p${String(p).replace('.', '-')}"></i>${esc(fmtNum(p, 2))}</span>`).join('')
     : '<span class="muted">Лише гриф</span>';
   return plateResult(ctx, r, list);
+}
+
+/** Plates for a plate-loaded dumbbell; p: { kg } — the weight of one dumbbell. */
+export function modalDbPlates(ctx, p, ex) {
+  const s = ctx.settings;
+  if (!s.dbAdjustable) {
+    return modalShell('Блини на гантель', `
+      <p>Якщо ваші гантелі розбірні, FitTrack покаже, які блини поставити з кожного боку та що перекрутити до наступної вправи.</p>
+      ${dbSetup(s)}`, '<button type="button" class="btn btn-primary" data-action="db-on">Увімкнути підказки</button>');
+  }
+  const r = dumbbellPlates(p.kg, ex, s, ctx.loaded || []);
+  const one = ex.dumbbellMode === 'pair' ? 'Одна гантель' : 'Гантель';
+  const near = [r.below, r.above].filter(Boolean).map((w) => `<button type="button" class="btn grow" data-action="db-near" data-value="${w}">${esc(fmtWeight(w, s.units))}</button>`).join('');
+  const ch = r.exact && ctx.loaded ? plateChange(ctx.loaded, r.perSide) : null;
+  const result = r.exact ? `
+    ${dumbbellSVG(r.perSide, `Гантель, з кожного боку: ${sideText(r.perSide) || 'без блинів'}`)}
+    <p><b>З кожного боку${ex.dumbbellMode === 'pair' ? ' обох гантелей' : ''}:</b></p>
+    <div class="plate-legend">${r.perSide.length ? r.perSide.map((w) => `<span class="plate-chip">${esc(fmtNum(w, 2))} кг</span>`).join('') : '<span class="muted">Лише гриф</span>'}</div>
+    ${ch && (ch.add.length || ch.remove.length) ? `<p class="small">Зараз на гантелі інше: ${[ch.remove.length ? `зніміть ${esc(sideText(ch.remove))}` : '', ch.add.length ? `додайте ${esc(sideText(ch.add))}` : ''].filter(Boolean).join(', ')}.</p>` : ''}`
+    : `<p><b>${esc(fmtWeight(p.kg, s.units))} з ваших блинів не зібрати.</b>${near ? ' Найближче:' : ' Перевірте вагу грифа та кількість блинів нижче.'}</p>${near ? `<div class="row">${near}</div>` : ''}`;
+  return modalShell('Блини на гантель', `
+    <div class="db-step"><button type="button" class="st-btn" data-action="db-step" data-delta="-1" aria-label="Легше">−</button>
+      <div class="db-kg"><b>${esc(fmtWeight(p.kg, s.units))}</b><span>${one}, разом із грифом</span></div>
+      <button type="button" class="st-btn" data-action="db-step" data-delta="1" aria-label="Важче">+</button></div>
+    <div class="stack">${result}</div>
+    <details class="mload-fold" data-fold="dbsetup"${ctx.folds && ctx.folds.has('dbsetup') ? ' open' : ''}><summary>Мій гриф і блини</summary>${dbSetup(s)}</details>`,
+  `<button type="button" class="btn btn-primary" data-action="plates-apply"${r.exact ? '' : ' disabled'}>Записати ${esc(fmtWeight(p.kg, s.units))}</button>`);
+}
+
+/** Copy of the progress photos as one .zip file. */
+export function modalPhotosFile(share) {
+  return modalShell('Копія фото', `
+    <p>${share.url ? `Готово: ${share.count} фото в одному файлі, ${esc(fmtNum(Math.max(0.1, share.size / 1e6), 1))} МБ.` : 'Готуємо файл…'}</p>
+    <p class="muted small">Це архів .zip зі звичайними фото, його можна відкрити й на комп’ютері. На новому телефоні: «Заміри» → «Фото прогресу» → «Відновити».</p>
+    <p class="muted small">Архів без пароля, тому зберігайте його там, де його бачите лише ви.</p>`,
+  share.url ? `<a class="btn${share.canShare ? '' : ' btn-primary'}" href="${esc(share.url)}" download="${esc(share.name)}" data-action="photos-saved">Зберегти</a>${share.canShare ? `<button type="button" class="btn btn-primary" data-action="share-send">${icon('share')} Надіслати</button>` : ''}` : '');
 }
 
 export function modalConfirm({ title, text, confirmLabel = 'Так', danger = false }) {

@@ -698,7 +698,7 @@ describe('UI rendering', async () => {
       ui.renderWorkout(c), ui.renderWorkout(withDraft), ui.renderSetEditor(withDraft), ui.renderCalendar(c),
       ui.renderLibrary(c), ui.renderLibrary(ctx({ library: { sub: 'programs', equip: 'all', group: 'all', query: '' } })),
       ui.renderLibrary(ctx({ builder: { id: 'p-1', name: evil, description: evil, days: [{ id: 'd', name: evil, exercises: [{ exerciseId: 'cx-evil', sets: 3, repsMin: 8, repsMax: 12 }] }] } })),
-      ui.renderProgress(c), ui.renderProfile(c), ui.modalTechnique(c, custom), ui.modalTechnique(c, getEx('db-row-one')),
+      ui.renderProgress(c), ui.renderProfile(c), ui.renderSettings(c), ui.modalTechnique(c, custom), ui.modalTechnique(c, getEx('db-row-one')),
       ui.modalPicker(c), ui.modalPlates(c, 100), ui.modalConfirm({ title: evil, text: evil }), ui.modalCustomExercise(c),
       ui.modalImport({ stats: { added: 1, updated: 0, unchanged: 0, deleted: 0 }, counts: { workouts: 1, measurements: 0, customExercises: 0, programs: 0, favorites: 0 }, exportedAt: '2026-11-30T10:00:00Z', source: evil }),
       ui.modalFinish(c, past, [evil]),
@@ -879,8 +879,8 @@ describe('Gym UX rendering', async () => {
     assert.match(html, /Суперсет A1/);
     assert.match(html, /A2/);
     assert.match(html, /class="ex-note"/);
-    assert.equal((html.match(/data-action="tech"/g) || []).length, 3);
-    assert.equal((html.match(/data-action="ex-menu"/g) || []).length, 3);
+    assert.equal((html.match(/data-action="tech"/g) || []).length, 2, 'the pair is open, the plank is one line');
+    assert.equal((html.match(/data-action="ex-menu"/g) || []).length, 2, 'the pair is open, the plank is one line');
   });
 
   test('note editor and exercise menu render', () => {
@@ -1036,7 +1036,7 @@ describe('Minimal workout UI (v1.2)', async () => {
   });
 
   test('bodyweight rows step reps; timed rows open the countdown', () => {
-    const html = ui.renderWorkout(base);
+    const html = ui.renderWorkout({ ...base, openDone: new Set(['b', 'c']) });
     const push = cardOf(html, 'data-uid="b"');
     assert.doesNotMatch(push, /data-input="row-weight"/);
     assert.match(push, /data-action="row-step" data-field="reps"/);
@@ -1064,13 +1064,13 @@ describe('Minimal workout UI (v1.2)', async () => {
   });
 
   test('profile groups secondary settings into collapsible sections', () => {
-    const closed = ui.renderProfile(base);
+    const closed = ui.renderSettings(base);
     for (const id of ['plates', 'backup']) assert.match(closed, new RegExp(`<details class="card fold" data-fold="${id}">`));
     // server sync exists only when the app is opened from its own server (npm start)
-    assert.doesNotMatch(ui.renderProfile({ ...base, serverAvailable: false }), /data-fold="sync"/);
-    assert.match(ui.renderProfile({ ...base, serverAvailable: true }), /data-fold="sync"/);
+    assert.doesNotMatch(ui.renderSettings({ ...base, serverAvailable: false }), /data-fold="sync"/);
+    assert.match(ui.renderSettings({ ...base, serverAvailable: true }), /data-fold="sync"/);
     assert.match(closed, /<summary>/);
-    const open = ui.renderProfile({ ...base, folds: new Set(['backup']) });
+    const open = ui.renderSettings({ ...base, folds: new Set(['backup']) });
     assert.match(open, /data-fold="backup" open>/);
   });
 
@@ -1231,7 +1231,7 @@ describe('Weekly plan, stability and home dashboard', async () => {
     const html = ui.renderWorkout(ctx());
     clean(html);
     assert.match(html, /<p>Вівторок, 1 грудня<\/p>/);
-    assert.match(html, /data-tab="profile" data-anchor="settings" aria-label="Налаштування"/);
+    assert.match(html, /data-action="settings-open" aria-label="Налаштування"/);
     assert.match(html, /<b>0<i>тиж\.<\/i><\/b><span>без пропусків/);
     assert.equal((html.match(/data-action="day-plan"/g) || []).length, 7);
     assert.match(html, /class="hm-day rest today"/);
@@ -1283,9 +1283,14 @@ describe('Weekly plan, stability and home dashboard', async () => {
     clean(profile);
     assert.match(profile, /<h1>Заміри<\/h1>/);
     assert.match(profile, /Заміри тіла/);
-    assert.match(profile, /id="settings"/);
-    assert.doesNotMatch(profile, /data-change="theme-dark" checked/, 'light theme is on by default');
-    assert.match(ui.renderProfile(ctx({ settings: settings({ theme: 'dark', themeChosen: true }) })), /data-change="theme-dark" checked/);
+    assert.match(profile, /data-action="settings-open"/);
+    assert.doesNotMatch(profile, /data-change="theme-dark"/, 'the settings have their own screen');
+    const set = ui.renderSettings(ctx());
+    clean(set);
+    assert.match(set, /<h1>Налаштування<\/h1>/);
+    assert.match(set, /data-action="settings-back"/);
+    assert.doesNotMatch(set, /data-change="theme-dark" checked/, 'light theme is on by default');
+    assert.match(ui.renderSettings(ctx({ settings: settings({ theme: 'dark', themeChosen: true }) })), /data-change="theme-dark" checked/);
   });
 });
 
@@ -2095,7 +2100,7 @@ describe('Superset rest (v2.5.1)', async () => {
     assert.equal(schema.sanitizeSettings({ restIsolation: 90 }).restSuperset, 60);
     assert.equal(schema.sanitizeSettings({ restSuperset: 45 }).restSuperset, 45);
     assert.equal(schema.sanitizeSettings({ restSuperset: 5 }).restSuperset, schema.sanitizeSettings({ restIsolation: 5 }).restIsolation === 15 ? 15 : 60);
-    const html = ui.renderProfile({ settings: schema.sanitizeSettings({}), getEx, allExercises: EXERCISES, workouts: [], measurements: [], programs: PROGRAM_TEMPLATES, favorites: new Set(), notes: new Map(), folds: new Set(), today: '2026-12-22' });
+    const html = ui.renderSettings({ settings: schema.sanitizeSettings({}), getEx, allExercises: EXERCISES, workouts: [], measurements: [], programs: PROGRAM_TEMPLATES, favorites: new Set(), notes: new Map(), folds: new Set(), today: '2026-12-22' });
     assert.match(html, /Суперсети \(після пари\)/);
     assert.match(html, /data-key="restSuperset" data-delta="-15"/);
   });
@@ -2939,5 +2944,137 @@ describe('Speed (v2.16.0)', async () => {
   test('every module is preloaded', () => {
     const html = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8');
     for (const f of fs.readdirSync(path.join(PUBLIC, 'js'))) assert.ok(html.includes(`"js/${f}"`), f);
+  });
+});
+
+describe('Plates for dumbbells, short workout screen, settings screen, photo copy (v2.17.0)', async () => {
+  const ui = await import('../public/js/ui.js');
+  const photos = await import('../public/js/photos.js');
+  const { zip, unzip } = await import('../public/js/table.js');
+  const own = (o = {}) => schema.sanitizeSettings({ dbAdjustable: true, dbHandleKg: 2, dbPlates: { 5: 4, 2.5: 20 }, ...o });
+  const pair = getEx('db-bench-flat');
+  const single = EXERCISES.find((e) => e.equipment === 'dumbbells' && e.dumbbellMode !== 'pair');
+  const sum = (a) => a.reduce((x, y) => x + y, 0);
+
+  test('every weight that is offered can really be put together, and the plates are enough for the pair', () => {
+    for (const settings of [own(), own({ dbHandleKg: 0 }), own({ dbHandleKg: 1.5, dbPlates: { 10: 2, 5: 4, 2.5: 6, 2: 4, 1.25: 4, 1: 0, 0.5: 8 } })]) {
+      for (const ex of [pair, single]) {
+        const loads = calc.dumbbellLoads(ex, settings);
+        assert.ok(loads.length > 3);
+        for (const kg of loads) {
+          const r = calc.dumbbellPlates(kg, ex, settings, [2.5]);
+          assert.ok(r.exact, `${kg}`);
+          assert.ok(Math.abs(settings.dbHandleKg + 2 * sum(r.perSide) - kg) < 1e-9);
+          for (const size of new Set(r.perSide)) {
+            const need = r.perSide.filter((p) => p === size).length * 2 * (ex.dumbbellMode === 'pair' ? 2 : 1);
+            assert.ok(need <= settings.dbPlates[size], `${size}: ${need}`);
+          }
+        }
+        for (let kg = 0.5; kg < 40; kg += 0.5) assert.equal(calc.dumbbellPlates(kg, ex, settings).exact, loads.includes(kg) , `${kg}`);
+      }
+    }
+    assert.deepEqual(calc.dumbbellLoads(pair, own()), [2, 7, 12, 17, 22, 27, 32, 37]);
+  });
+
+  test('as little as possible is changed between two weights', () => {
+    const s = own();
+    assert.deepEqual(calc.dumbbellPlates(12, pair, s).perSide, [5]);
+    assert.deepEqual(calc.dumbbellPlates(12, pair, s, [2.5]).perSide, [2.5, 2.5], 'one more plate instead of a swap');
+    assert.deepEqual(calc.plateChange([5, 2.5], [5, 2.5, 2.5]), { remove: [], add: [2.5] });
+    assert.deepEqual(calc.plateChange([5, 2.5], [2.5]), { remove: [5], add: [] });
+    assert.deepEqual(calc.dumbbellPlates(15, pair, s), { perSide: [], exact: false, below: 12, above: 17 });
+    assert.deepEqual(calc.dumbbellPlates(99, pair, s), { perSide: [], exact: false, below: 37, above: null });
+    const t = performance.now();
+    calc.dumbbellPlates(99.5, pair, own({ dbPlates: { 10: 40, 5: 40, 2.5: 40, 2: 40, 1.25: 40, 1: 40, 0.5: 40 } }));
+    calc.dumbbellPlates(77.1, single, own({ dbPlates: { 10: 40, 5: 40, 2.5: 40, 2: 40, 1.25: 40, 1: 40, 0.5: 40 } }));
+    assert.ok(performance.now() - t < 500);
+  });
+
+  test('progression and warm-up use only weights that exist; without own plates nothing changes', () => {
+    const target = { sets: 3, min: 8, max: 12 };
+    const done = (weight, reps) => [1, 2, 3].map(() => makeSet({ weight, reps, dumbbellMode: 'pair' }));
+    const up = calc.progressionAdvice(pair, target, done(17, 20), own());
+    assert.equal(up.next, 22);
+    assert.equal(calc.progressionAdvice(pair, target, done(17, 5), own()).next, 12);
+    assert.equal(calc.progressionAdvice(pair, target, done(15, 20), own()).next, 17, 'from a weight that does not exist to one that does');
+    assert.equal(calc.progressionAdvice(pair, target, done(17.5, 12), schema.sanitizeSettings({})).next, 20);
+    const total = calc.progressionAdvice(pair, target, done(17, 20), own({ dumbbellInputMode: 'total' }));
+    assert.deepEqual([total.weight, total.next], [34, 44]);
+    const loads = calc.gymLoads(pair, { dumbbellMode: 'pair', inputMode: 'single' }, own());
+    for (const w of calc.warmupSets(27, 5, 0, loads)) assert.ok(loads.includes(w.weight) && w.weight < 27);
+    assert.equal(calc.gymLoads(pair, {}, schema.sanitizeSettings({})), null);
+    assert.equal(calc.nextGymWeight(2.5, -1, pair, {}, schema.sanitizeSettings({})), null);
+  });
+
+  test('settings are validated and survive a backup', () => {
+    const d = schema.sanitizeSettings({});
+    assert.equal(d.dbAdjustable, false);
+    const s = schema.sanitizeSettings({ dbAdjustable: 'yes', dbHandleKg: 99, dbPlates: { 5: 1000, 2.5: 'x', 7: 4 } });
+    assert.equal(s.dbAdjustable, false);
+    assert.ok(s.dbHandleKg <= 10);
+    assert.ok(s.dbPlates['5'] <= 40 && !('7' in s.dbPlates));
+    assert.deepEqual(schema.sanitizeSettings(JSON.parse(JSON.stringify(own()))), own());
+  });
+
+  const entry = (uidValue, id, n, done, over = {}) => ({ uid: uidValue, exerciseId: id, ss: null, sets: Array.from({ length: n }, (_, i) => makeSet({ id: `${uidValue}${i}`, weight: 17, dumbbellMode: 'pair', completed: i < done })), ...over });
+  test('only the exercise in work is open', () => {
+    const open = (list, opened) => [...calc.openExercises(list, new Set(opened))].sort().join('');
+    const list = (a, b, c) => [entry('a', 'db-bench-flat', 3, a), entry('b', 'db-hammer', 3, b), entry('c', 'db-row-one', 3, c)];
+    assert.equal(open(list(0, 0, 0)), 'a');
+    assert.equal(open(list(3, 0, 0)), 'b');
+    assert.equal(open(list(3, 0, 1)), 'c', 'a started one instead of the first one');
+    assert.equal(open(list(0, 0, 0), ['c']), 'c');
+    assert.equal(open(list(3, 0, 0), ['a']), 'ab');
+    assert.equal(open(list(3, 3, 3)), '');
+    const ss = [entry('a', 'db-bench-flat', 3, 1, { ss: 's' }), entry('b', 'db-hammer', 3, 0, { ss: 's' }), entry('c', 'db-row-one', 3, 0)];
+    assert.equal(open(ss), 'ab', 'a superset opens as a whole');
+  });
+
+  const ctx = (o = {}) => ({
+    settings: own(), getEx, allExercises: EXERCISES, workouts: [], measurements: [], programs: PROGRAM_TEMPLATES, favorites: new Set(), notes: new Map(), noteEdit: null, noteDraft: '',
+    editing: null, prSet: new Set(), folds: new Set(), openDone: new Set(), loaded: null, workoutScreen: 'active', today: '2026-12-23', photos: { list: [] }, ...o,
+  });
+  test('coming exercises take one line, the open one says what to put on the dumbbell', () => {
+    const list = [entry('a', 'db-bench-flat', 3, 0), entry('b', 'db-hammer', 3, 0, { target: { sets: 3, min: 8, max: 12 } })];
+    const draft = makeWorkout('2026-12-23', list, { finishedAt: null });
+    const html = ui.renderWorkout(ctx({ draft }));
+    assert.equal((html.match(/ex-next/g) || []).length, 1);
+    assert.match(html, /3 × 8–12 · 17 кг/);
+    assert.match(html, /З кожного боку: 5 \+ 2,5</);
+    assert.match(ui.renderWorkout(ctx({ draft, loaded: [2.5] })), /<b>Додати 5 з кожного боку<\/b><span>Разом на боці: 5 \+ 2,5/);
+    assert.match(ui.renderWorkout(ctx({ draft, loaded: [5, 2.5] })), /Блини не міняйте/);
+    assert.doesNotMatch(ui.renderWorkout(ctx({ draft, settings: schema.sanitizeSettings({}) })), /plate-line/);
+    const odd = makeWorkout('2026-12-23', [entry('a', 'db-bench-flat', 1, 0)], { finishedAt: null });
+    odd.exercises[0].sets[0].weight = 15;
+    assert.match(ui.renderWorkout(ctx({ draft: odd })), /15 кг не зібрати з ваших блинів<\/b><span>Найближче: 12 кг або 17 кг/);
+    assert.match(html, /data-field="weight" data-delta="5"/);
+    assert.match(ui.modalDbPlates(ctx({ draft }), { kg: 17 }, pair), /Записати 17 кг/);
+    assert.match(ui.modalDbPlates(ctx({ draft }), { kg: 15 }, pair), /data-action="db-near" data-value="12"/);
+    assert.match(ui.modalDbPlates(ctx({ draft, settings: schema.sanitizeSettings({}) }), { kg: 15 }, pair), /data-action="db-on"/);
+  });
+
+  test('body weight is first, the rest of the measurements is folded', () => {
+    const html = ui.renderProfile(ctx());
+    assert.ok(html.indexOf('data-meas="bodyweight"') < html.indexOf('<details'));
+    assert.ok(html.indexOf('data-meas="date"') > html.indexOf('<details'));
+    for (const k of ['height', 'bodyweight', 'waist', 'chest', 'arm', 'thigh', 'hips', 'bodyFat', 'date']) assert.equal(html.split(`data-meas="${k}"`).length, 2, k);
+  });
+
+  test('photo archive: pictures go in and come out byte for byte, names keep the date and the pose', async () => {
+    const bytes = (n) => Uint8Array.from({ length: 5000 }, (_, i) => (i * n) % 251);
+    const names = photos.photoFileNames([{ date: '2026-12-01', pose: 'front' }, { date: '2026-12-01', pose: 'front' }, { date: '2026-12-01', pose: 'side' }]);
+    assert.deepEqual(names, ['2026-12-01_front.jpg', '2026-12-01_front_2.jpg', '2026-12-01_side.jpg']);
+    const parts = await zip([[names[0], bytes(3)], [names[1], bytes(7)], ['нотатка.txt', 'текст '.repeat(200)]]);
+    const file = new Uint8Array(await new Blob(parts).arrayBuffer());
+    const back = await unzip(file);
+    assert.deepEqual(back.map((f) => f[0]), [names[0], names[1], 'нотатка.txt']);
+    assert.deepEqual(back[1][1], bytes(7));
+    assert.equal(new TextDecoder().decode(back[2][1]), 'текст '.repeat(200));
+    file[60] ^= 255;
+    assert.equal((await unzip(file)).length, 2, 'a damaged picture is skipped');
+    await assert.rejects(unzip(bytes(3)), /не архів/);
+    await assert.rejects(unzip(new Uint8Array(4)), /не архів/);
+    assert.deepEqual(photos.parsePhotoName('Архів/2026-12-01_back_2.JPG'), { date: '2026-12-01', pose: 'back' });
+    for (const bad of ['2026-13-41_front.jpg', '__MACOSX/._2026-12-01_front.jpg', 'photo.jpg', '2026-12-01_top.jpg']) assert.equal(photos.parsePhotoName(bad), null, bad);
   });
 });

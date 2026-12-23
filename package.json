@@ -1,6 +1,6 @@
 {
   "name": "fittrack",
-  "version": "2.16.0",
+  "version": "2.17.0",
   "description": "FitTrack — PWA-щоденник силових тренувань з акцентом на гантелі",
   "type": "module",
   "private": true,

@@ -288,13 +288,13 @@ describe('Telegram card (UI)', () => {
     }
   });
 
-  test('profile screen shows the card under «Налаштування»', () => {
+  test('settings screen shows the card', () => {
     const exMap = new Map();
-    const html = ui.renderProfile({
+    const html = ui.renderSettings({
       settings: schema.sanitizeSettings({}), getEx: () => null, allExercises: [], workouts: [], measurements: [], programs: PROGRAM_TEMPLATES,
       favorites: new Set(), notes: new Map(exMap), folds: new Set(), today: '2026-12-14', tg: { ...base, phase: 'idle' },
     });
-    assert.ok(html.indexOf('id="telegram"') > html.indexOf('id="settings"'));
+    assert.ok(html.indexOf('id="telegram"') > html.indexOf('<h1>Налаштування</h1>'));
     assert.match(html, new RegExp(`FitTrack ${ui.APP_VERSION.replaceAll('.', '\\.')}`));
   });
 });

@@ -429,6 +429,82 @@ export function calcPlates(targetKg, barKg, inventory) {
   return { perSide, achievedKg, remainderKg: round(target - achievedKg, 2), exact: best.sum === perSideTarget && Math.abs(target - achievedKg) < 1e-9 };
 }
 
+// ------------------------------------------------- plate-loaded dumbbells
+
+/** Is this a dumbbell exercise done with the user's own plate-loaded dumbbells? */
+export const usesDbPlates = (ex, settings) => Boolean(settings.dbAdjustable && ex && ex.equipment === 'dumbbells');
+
+/** Two dumbbells share the plates; an exercise with one dumbbell may take all of them. */
+const dbCount = (ex) => (ex && ex.dumbbellMode === 'pair' ? 2 : 1);
+
+/** Plates that fit on ONE side of a dumbbell: [[size, how many], …], big ones first. */
+function sidePlates(ex, settings) {
+  return Object.entries(settings.dbPlates || {})
+    .map(([size, n]) => [Number(size), Math.floor((Number(n) || 0) / (2 * dbCount(ex)))])
+    .filter(([size, n]) => size > 0 && n > 0)
+    .sort((a, b) => b[0] - a[0]);
+}
+
+/** Every weight of one dumbbell that can be put together, the bare handle included; sorted. */
+export function dumbbellLoads(ex, settings) {
+  let sums = new Set([0]);
+  for (const [size, n] of sidePlates(ex, settings)) {
+    const next = new Set();
+    for (const s of sums) for (let k = 0; k <= n; k += 1) next.add(round(s + k * size, 2));
+    sums = next;
+  }
+  const handle = Number(settings.dbHandleKg) || 0;
+  return [...sums].map((s) => round(handle + s * 2, 2)).filter((w) => w > 0).sort((a, b) => a - b);
+}
+
+/** The same weights the way the user writes them («за 1 гантелю» or «сума двох»); null for other equipment. */
+export function gymLoads(ex, set, settings) {
+  if (!usesDbPlates(ex, settings)) return null;
+  const k = set && set.dumbbellMode === 'pair' && set.inputMode === 'total' ? 2 : 1;
+  return dumbbellLoads(ex, settings).map((w) => round(w * k, 2));
+}
+
+/** What to take off and what to add to get from one side to another. */
+export function plateChange(from, to) {
+  const add = [...to];
+  const remove = [];
+  for (const p of from) {
+    const i = add.indexOf(p);
+    if (i >= 0) add.splice(i, 1); else remove.push(p);
+  }
+  return { remove, add };
+}
+
+/**
+ * Plates for one side of a dumbbell that weighs `kg` in total.
+ * Of all exact ways it takes the one with the fewest changes from `from` (what is on now), then the fewest plates.
+ * → { perSide, exact: true } or, when the weight cannot be put together, { exact: false, below, above }.
+ */
+export function dumbbellPlates(kg, ex, settings, from = []) {
+  const target = Math.round(((Number(kg) || 0) - (Number(settings.dbHandleKg) || 0)) * 50); // one side, 0.01 kg
+  const sizes = sidePlates(ex, settings).map(([size, n]) => [size, Math.round(size * 100), n]);
+  const rest = sizes.map((_, i) => sizes.slice(i).reduce((s, [, w, n]) => s + w * n, 0));
+  let best = null;
+  let steps = 0;
+  const go = (i, left, plates) => {
+    steps += 1;
+    if (left === 0) {
+      const { remove, add } = plateChange(from, plates);
+      const cost = (remove.length + add.length) * 100 + plates.length;
+      if (!best || cost < best.cost) best = { cost, perSide: [...plates] };
+      return;
+    }
+    if (i >= sizes.length || left > rest[i] || steps > 20000) return;
+    const [size, w, n] = sizes[i];
+    for (let k = Math.min(n, Math.floor(left / w)); k >= 0; k -= 1) go(i + 1, left - k * w, plates.concat(Array(k).fill(size)));
+  };
+  if (target >= 0) go(0, target, []);
+  if (best) return { perSide: best.perSide, exact: true };
+  const loads = dumbbellLoads(ex, settings);
+  const above = loads.find((w) => w > kg);
+  return { perSide: [], exact: false, below: loads.filter((w) => w < kg).pop() || null, above: above || null };
+}
+
 // ------------------------------------------------------- dates & streaks
 
 export function dateKey(d = new Date()) {
@@ -1000,7 +1076,8 @@ export function backupReminder(lastExport, workouts, todayKey, snoozeUntil = nul
 export function gymStepKg(ex, set, settings) {
   if (!ex) return 2.5;
   if (ex.equipment === 'dumbbells') {
-    const step = settings.dumbbellStepKg || 2.5;
+    const own = usesDbPlates(ex, settings) ? sidePlates(ex, settings).pop() : null;
+    const step = own ? own[0] * 2 : settings.dumbbellStepKg || 2.5;
     return set && set.dumbbellMode === 'pair' && set.inputMode === 'total' ? step * 2 : step;
   }
   if (ex.equipment === 'barbell') {
@@ -1008,6 +1085,15 @@ export function gymStepKg(ex, set, settings) {
     return (avail.length ? Math.min(...avail) : 1.25) * 2;
   }
   return 2.5;
+}
+
+/** The next heavier (dir 1) or lighter (−1) weight the gym really has; null when there is none lighter. */
+export function nextGymWeight(weight, dir, ex, set, settings) {
+  const loads = gymLoads(ex, set, settings);
+  const found = loads && (dir > 0 ? loads.find((w) => w > weight + 1e-6) : loads.filter((w) => w < weight - 1e-6).pop());
+  if (found) return found;
+  const next = round(weight + dir * gymStepKg(ex, set, settings), 2);
+  return next > 0 && (dir > 0 || !loads) ? next : null;
 }
 
 export function roundToStep(weight, step) {
@@ -1022,12 +1108,17 @@ export const WARMUP_SCHEME = Object.freeze([[0.5, 10], [0.7, 6], [0.85, 3]]);
  * Warm-up sets at 50 / 70 / 85 % of the working weight, rounded to the gym
  * step, never below `minWeight` (e.g. the empty bar) and never reaching the
  * working weight. Duplicate weights after rounding are dropped (→ 1–3 sets).
+ * `loads` — the weights that exist (gymLoads), if they are known.
  */
-export function warmupSets(workingWeight, step, minWeight = 0) {
+export function warmupSets(workingWeight, step, minWeight = 0, loads = null) {
   const out = [];
   const floor = Math.max(minWeight, step);
   for (const [pct, reps] of WARMUP_SCHEME) {
-    const w = Math.max(floor, roundToStep(workingWeight * pct, step));
+    const goal = workingWeight * pct;
+    // Plate-loaded dumbbells: the closest weight that can be put together, otherwise a multiple of the step.
+    const w = loads && loads.length
+      ? loads.reduce((a, b) => (Math.abs(b - goal) < Math.abs(a - goal) ? b : a))
+      : Math.max(floor, roundToStep(goal, step));
     if (w >= workingWeight) continue;
     if (out.length && out[out.length - 1].weight === w) continue;
     out.push({ weight: w, reps });
@@ -1089,8 +1180,9 @@ export function progressionAdvice(ex, target, prevSets, settings) {
     return { kind: top && feel !== 'hard' ? 'harder' : 'reps', weight, reps: null, ...mark };
   }
   if (!(weight > 0)) return { kind: 'first' };
-  const step = gymStepKg(ex, { dumbbellMode: ex.dumbbellMode, inputMode: mode }, settings);
-  const next = round(weight + step, 2);
+  const sample = { dumbbellMode: ex.dumbbellMode, inputMode: mode };
+  const next = nextGymWeight(weight, 1, ex, sample, settings);
+  const lower = nextGymWeight(weight, -1, ex, sample, settings);
   // Reps at the usual effort (1–2 left): an easy set had about two more in it, a set to failure one less.
   const shift = feel === 'easy' ? 2 : feel === 'hard' ? -1 : 0;
   if (reached(target.max - shift)) {
@@ -1105,7 +1197,7 @@ export function progressionAdvice(ex, target, prevSets, settings) {
     return { kind: 'more', weight, next, reps: need, ...mark };
   }
   if (top) return { kind: 'hold', weight, next, reps: target.max + 1, ...mark }; // all reps are there, but to failure
-  if (feel !== 'easy' && inMode(work[0]) === weight && work[0].reps < target.min && weight - step > 0) return { kind: 'down', weight, next: round(weight - step, 2), reps: target.min, ...mark };
+  if (feel !== 'easy' && inMode(work[0]) === weight && work[0].reps < target.min && lower) return { kind: 'down', weight, next: lower, reps: target.min, ...mark };
   return { kind: 'reps', weight, reps: null, ...mark };
 }
 
@@ -1253,6 +1345,19 @@ export function nextSetTarget(exercises, uidValue, setIndex) {
 }
 
 /** An exercise is finished when it has sets and all of them are done. */
+/**
+ * Which exercises of a workout are shown in full: started ones, those the user opened and, if there is
+ * nothing of the kind, the first one that is not done. A superset opens as a whole.
+ */
+export function openExercises(exercises, opened = new Set()) {
+  const todo = exercises.filter((e) => !exerciseDone(e));
+  const open = new Set(todo.filter((e) => opened.has(e.uid) || e.sets.some((s) => s.completed)).map((e) => e.uid));
+  if (!open.size && todo.length) open.add(todo[0].uid);
+  for (const part of dayParts(exercises)) if (part.some((e) => open.has(e.uid))) part.forEach((e) => open.add(e.uid));
+  for (const e of exercises) if (exerciseDone(e)) { if (opened.has(e.uid)) open.add(e.uid); else open.delete(e.uid); }
+  return open;
+}
+
 export function exerciseDone(entry) {
   return entry.sets.length > 0 && entry.sets.every((s) => s.completed);
 }

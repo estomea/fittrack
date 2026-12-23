@@ -1290,3 +1290,26 @@ p.muted + .grid-2 { margin-top: 10px; }
   .cal-day.today::after { bottom: 3px; width: 4px; height: 4px; margin-left: -2px; }
 }
 @media (max-width: 340px) { #rest-timer .rt-label { display: none; } }
+/* 2.17.0: наступні вправи одним рядком, блини для гантелей, короткі заміри */
+.ex-next .done-mark { background: transparent; border: 1.5px solid var(--line); color: var(--muted); font-weight: 500; }
+.ex-next .done-text > b { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.plate-line { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; margin: 6px 0 2px; padding: 8px 12px; border: 0; border-radius: 10px; background: var(--card-2); color: var(--text); font: inherit; font-size: 13.5px; line-height: 1.35; text-align: left; }
+.plate-line .ic { flex: 0 0 auto; width: 20px; height: 20px; color: var(--muted); }
+.plate-line.change { background: var(--accent-soft); }
+.plate-line.change .ic, .plate-line.change b { color: var(--accent-text); }
+.pl-text { display: flex; flex-direction: column; min-width: 0; }
+.pl-text b { font-weight: 600; }
+.pl-text b + span { color: var(--muted); }
+.set-line + p.muted { margin: 4px 0 8px; }
+.plates-grid + p.muted { margin-top: 10px; }
+.db-disc { fill: var(--accent); }
+.db-step { display: grid; grid-template-columns: 56px minmax(0, 1fr) 56px; align-items: center; gap: 10px; }
+.db-step .st-btn { font-size: 22px; }
+.db-kg { display: flex; flex-direction: column; align-items: center; }
+.db-kg b { font-size: 28px; font-weight: 400; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.db-kg span { font-size: 12px; color: var(--muted); }
+.meas-main { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: end; }
+.meas-main .btn { min-height: 48px; }
+.meas-more .stack { padding-top: 4px; }
+.ph-copy { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
+.ph-copy p { margin: 0; }

@@ -184,7 +184,7 @@ async function deflate(bytes) {
   } catch { return null; }
 }
 
-/** ZIP archive of [[path, text]] as an array of byte chunks. */
+/** ZIP archive of [[path, text or bytes]] as an array of byte chunks; bytes (photos) are stored as they are. */
 export async function zip(files, now = new Date()) {
   const encoder = new TextEncoder();
   const time = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
@@ -194,8 +194,9 @@ export async function zip(files, now = new Date()) {
   let offset = 0;
   for (const [path, content] of files) {
     const name = encoder.encode(path);
-    const raw = encoder.encode(content);
-    const packed = await deflate(raw);
+    const text = typeof content === 'string';
+    const raw = text ? encoder.encode(content) : content;
+    const packed = text ? await deflate(raw) : null;
     const body = packed && packed.length < raw.length ? packed : raw;
     // Common part of both headers: version, flags, method, time, date, crc, sizes, name length, extra length.
     const common = new DataView(new ArrayBuffer(26));
@@ -220,6 +221,34 @@ export async function zip(files, now = new Date()) {
   end.setUint32(12, size, true);
   end.setUint32(16, offset, true);
   return [...chunks, ...central, new Uint8Array(end.buffer)];
+}
+
+/** Files of a ZIP archive: [[path, bytes]]. Damaged entries are skipped, a wrong file throws. */
+export async function unzip(bytes, { maxFiles = 2000, maxSize = 30e6 } = {}) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let end = bytes.length - 22;
+  while (end >= 0 && view.getUint32(end, true) !== 0x06054B50) end -= 1;
+  if (end < 0) throw new Error('Це не архів .zip або файл пошкоджено');
+  const out = [];
+  const count = Math.min(maxFiles, view.getUint16(end + 10, true));
+  let at = view.getUint32(end + 16, true);
+  for (let i = 0; i < count; i += 1) {
+    if (at + 46 > bytes.length || view.getUint32(at, true) !== 0x02014B50) break;
+    const [method, crc, packedSize, size] = [view.getUint16(at + 10, true), view.getUint32(at + 16, true), view.getUint32(at + 20, true), view.getUint32(at + 24, true)];
+    const [nameLength, extra, comment, start] = [view.getUint16(at + 28, true), view.getUint16(at + 30, true), view.getUint16(at + 32, true), view.getUint32(at + 42, true)];
+    const path = new TextDecoder().decode(bytes.subarray(at + 46, at + 46 + nameLength));
+    at += 46 + nameLength + extra + comment;
+    if (path.endsWith('/') || size > maxSize || start + 30 > bytes.length) continue;
+    const from = start + 30 + view.getUint16(start + 26, true) + view.getUint16(start + 28, true);
+    let body = bytes.subarray(from, from + packedSize);
+    if (method === 8) {
+      try {
+        body = new Uint8Array(await new Response(new Blob([body]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+      } catch { continue; }
+    } else if (method !== 0) continue;
+    if (body.length === size && crc32(body) === crc) out.push([path, body]);
+  }
+  return out;
 }
 
 export async function makeTable(sheets, name) {

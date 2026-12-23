@@ -21,6 +21,7 @@ export const VIEW_IDS = {
   library: 'view-library',
   progress: 'view-progress',
   profile: 'view-profile',
+  settings: 'view-settings',
 };
 
 const byId = (id) => document.getElementById(id);
@@ -36,6 +37,7 @@ const RENDERERS = {
   library: ui.renderLibrary,
   progress: ui.renderAnalytics,
   profile: ui.renderProfile,
+  settings: ui.renderSettings,
 };
 
 const state = {
@@ -95,7 +97,10 @@ const state = {
   photoForm: null, // { blob, w, h, url, pose, date }
   backupSnooze: null, // 'YYYY-MM-DD': do not show the backup reminder before this day
   folds: new Set(),
-  openDone: new Set(), // finished exercises the user opened again (they are collapsed by default)
+  openDone: new Set(), // exercises the user opened (finished and coming ones are collapsed by default)
+  loaded: null, // plates on one side of the dumbbells after the last finished set; null — not known yet
+  settingsFrom: 'workout', // the tab to go back to from the settings
+  photosExport: null, // when the progress photos were last saved to a file
   cardioRun: null, // { uid, setId, startedAt, base, tick } while the cardio stopwatch runs
   bot: null, // Telegram-bot client (2.1.0); its device secret never leaves bot.js
 };
@@ -157,6 +162,8 @@ function ctx() {
     prSet: state.prSet,
     folds: state.folds,
     openDone: state.openDone,
+    loaded: state.loaded,
+    photosExport: state.photosExport,
     workoutScreen: state.workoutScreen,
     analytics: state.analytics,
     library: state.library,
@@ -201,7 +208,7 @@ function render() {
   for (const [tab, id] of Object.entries(VIEW_IDS)) {
     setHidden(byId(id), tab !== state.tab);
   }
-  for (const btn of qsa('#tabbar [data-tab]')) btn.setAttribute('aria-selected', String(btn.dataset.tab === state.tab));
+  for (const btn of qsa('#tabbar [data-tab]')) btn.setAttribute('aria-selected', String(btn.dataset.tab === (state.tab === 'settings' ? state.settingsFrom : state.tab)));
   renderView();
   renderEditor();
   tickElapsed();
@@ -310,6 +317,39 @@ async function openTable(full) {
   openModal(ui.modalTable(share), 'share');
 }
 
+/** All progress photos as one .zip file. */
+async function openPhotosFile() {
+  dropShare();
+  const share = { kind: 'photos', name: `fittrack-photos-${todayKey()}.zip`, count: 0, size: 0, madeAt: nowISO(), file: null, url: '', canShare: false };
+  state.share = share;
+  openModal(ui.modalPhotosFile(share), 'share');
+  let made;
+  try { made = await photos.photosArchive(share.name); } catch (err) { if (state.share === share) closeModal(); toast(`Не вдалося зібрати файл: ${err.message}`, 5000); return; }
+  if (state.share !== share) return;
+  share.file = made.file;
+  share.count = made.count;
+  share.size = made.file.size;
+  share.url = URL.createObjectURL(made.file);
+  share.canShare = Boolean(navigator.canShare && navigator.canShare({ files: [made.file] }));
+  openModal(ui.modalPhotosFile(share), 'share');
+}
+
+async function photosSaved() {
+  if (!state.share || state.share.kind !== 'photos') return;
+  state.photosExport = state.share.madeAt;
+  await storage.setMeta('photosExport', state.photosExport);
+  renderView('profile');
+}
+
+async function onPhotosArchive(file) {
+  if (!file) return;
+  toast('Відновлюємо фото…', 20000);
+  const { added, same, found } = await photos.restorePhotos(file);
+  await loadPhotos();
+  if (added) toast(`Відновлено ${added} фото${same ? `, ще ${same} уже були тут` : ''}`, 4000);
+  else toast(same ? 'Усі фото з цього файлу вже є тут' : found ? 'Не вдалося прочитати фото з цього файлу' : 'У цьому файлі немає фото прогресу FitTrack', 5000);
+}
+
 function shareTarget() {
   const { kind, id, year, page } = state.share;
   return { kind, id, year, page };
@@ -320,6 +360,7 @@ async function sendShare() {
   if (!file) return;
   try {
     await navigator.share({ files: [file] });
+    await photosSaved();
   } catch (err) {
     if (err.name !== 'AbortError') toast('Не вдалося поділитися. Збережіть файл і надішліть його вручну.', 5000);
   }
@@ -738,6 +779,7 @@ function makeDraft(name, exercises, programId = null, dayId = null) {
 
 function beginDraft(draft) {
   state.openDone.clear();
+  state.loaded = null;
   state.draft = draft;
   state.editing = null;
   persistDraft();
@@ -770,9 +812,10 @@ function plannedWarmupSet(entry, ex) {
   const ref = entry.sets.find((s) => s.type !== 'W' && Number(s.weight) > 0);
   const base = ref ? calc.weightInMode(ref, ex.dumbbellMode === 'pair' ? mode : ref.inputMode) : 0;
   if (base > 0) {
-    const step = calc.gymStepKg(ex, { dumbbellMode: ex.dumbbellMode, inputMode: mode }, state.settings);
+    const sample = { dumbbellMode: ex.dumbbellMode, inputMode: mode };
+    const step = calc.gymStepKg(ex, sample, state.settings);
     const minWeight = ex.equipment === 'barbell' ? state.settings.barbellKg : 0;
-    const first = calc.warmupSets(base, step, minWeight)[0];
+    const first = calc.warmupSets(base, step, minWeight, calc.gymLoads(ex, sample, state.settings))[0];
     if (first) return newSet(ex, { type: 'W', weight: first.weight, reps: 12 });
   }
   return newSet(ex, { type: 'W', weight: 0, reps: 12 });
@@ -862,12 +905,30 @@ function afterDraftChange({ editor = true } = {}) {
 
 const SET_CYCLE = { W: 'N', N: 'D', D: 'F', F: 'W' };
 
+/** After a set with plate-loaded dumbbells its plates are what is on them now. */
+function loadPlates(set, ex) {
+  if (!calc.usesDbPlates(ex, state.settings)) return;
+  const kg = calc.weightInMode(set, 'single');
+  const { exact, perSide } = calc.dumbbellPlates(kg, ex, state.settings, state.loaded || []);
+  if (kg > 0) state.loaded = exact ? perSide : null;
+}
+
+/** The same after a restart of the app or a change of the plates: go through the finished sets again. */
+function reloadPlates() {
+  state.loaded = null;
+  if (!state.draft || state.draft.edit) return;
+  for (const we of state.draft.exercises) for (const set of we.sets) if (set.completed) loadPlates(set, getEx(we.exerciseId));
+}
+
 function completeSet(we, set) {
   const before = state.prSet.has(set.id);
   set.completed = true;
   persistDraft();
   const ex = getEx(we.exerciseId);
   if (state.cardioRun && state.cardioRun.setId === set.id) stopCardioRun();
+  loadPlates(set, ex);
+  const next = calc.nextStep(state.draft.exercises, we.uid, we.sets.indexOf(set));
+  if (next && next.uid !== we.uid) state.openDone.add(next.uid);
   if (state.draft.edit) { vibrate(10); return; } // a past workout: no rest, no questions
   if (ex && ex.measure === 'cardio') {
     // No rest timer after cardio.
@@ -915,6 +976,20 @@ function moveToNext(we, set) {
   if (!next) delta = target.getBoundingClientRect().bottom + 16 - bottom;
   const calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   window.scrollTo({ top: Math.max(0, window.scrollY + delta), behavior: calm ? 'auto' : 'smooth' });
+}
+
+/** Open or close a card: the one that was tapped stays where it is, even if another one above it closes. */
+function toggleCard(el) {
+  const cards = () => qsa('.ex-card', byId(VIEW_IDS.workout));
+  const i = cards().indexOf(el.closest('.ex-card'));
+  const before = i < 0 ? 0 : cards()[i].getBoundingClientRect().top;
+  renderView('workout');
+  tickElapsed();
+  const card = cards()[i];
+  if (!card) return;
+  const header = qs('.wk-header', byId(VIEW_IDS.workout));
+  const min = header ? header.offsetHeight + 20 : 12;
+  window.scrollBy(0, card.getBoundingClientRect().top - Math.max(before, min));
 }
 
 function playSetFlash() {
@@ -1149,11 +1224,15 @@ function discardWorkout() {
 
 function addExerciseToDraft(ex) {
   if (!state.draft) { startEmpty(ex); return; }
-  state.draft.exercises.push(buildExerciseEntry(ex));
+  const entry = buildExerciseEntry(ex);
+  state.draft.exercises.push(entry);
+  state.openDone.add(entry.uid);
   persistDraft();
   state.tab = 'workout';
   state.workoutScreen = 'active';
   render();
+  const added = qs(`#${VIEW_IDS.workout} [data-action="set-add"][data-uid="${CSS.escape(entry.uid)}"]`);
+  if (added) added.closest('.ex-card').scrollIntoView({ block: 'center' });
   toast(`Додано: ${ex.name}`);
 }
 
@@ -1329,6 +1408,7 @@ async function handlePick(exId) {
       const list = state.draft.exercises;
       list.splice(list.indexOf(entry), 1, ...calc.replaceExercise(entry, getEx(entry.exerciseId), ex, fresh, warmup));
       state.draft.exercises = calc.normalizeSupersets(list);
+      state.openDone.add(fresh.uid);
       state.editing = null;
       persistDraft();
     }
@@ -1361,7 +1441,7 @@ function addWarmup(uidValue) {
   if (!(base > 0)) { toast('Спочатку вкажіть робочу вагу в підході'); return; }
   const step = calc.gymStepKg(ex, sample, state.settings);
   const minWeight = ex.equipment === 'barbell' ? state.settings.barbellKg : 0;
-  const ladder = calc.warmupSets(base, step, minWeight);
+  const ladder = calc.warmupSets(base, step, minWeight, calc.gymLoads(ex, sample, state.settings));
   if (!ladder.length) { toast('Робоча вага занадто мала для розминки'); return; }
   entry.sets = ladder.map((w) => newSet(ex, { type: 'W', weight: w.weight, reps: w.reps }))
     .concat(entry.sets.filter((s) => s.type !== 'W'));
@@ -1475,11 +1555,33 @@ function finishHold(seconds, held = state.hold) {
 function openPlates(uidValue) {
   const entry = state.draft && state.draft.exercises.find((e) => e.uid === uidValue);
   if (!entry) return;
+  const ex = getEx(entry.exerciseId);
   const { set: editingSet } = currentEditing();
   const ref = (editingSet && entry.sets.includes(editingSet) ? editingSet : null) || entry.sets.find((s) => !s.completed) || entry.sets[entry.sets.length - 1];
+  if (ex && ex.equipment === 'dumbbells') {
+    const kg = ref ? calc.weightInMode(ref, 'single') : 0;
+    state.plate = { uid: uidValue, setId: ref ? ref.id : null, exId: ex.id, kg: kg > 0 ? kg : calc.dumbbellLoads(ex, state.settings)[0] || 0 };
+    showDbPlates();
+    return;
+  }
   const target = ref && ref.weight > 0 ? calc.effectiveWeight(ref) : state.settings.barbellKg + 40;
   state.plate = { uid: uidValue, setId: ref ? ref.id : null, targetKg: target };
   openModal(ui.modalPlates(ctx(), target), 'plates');
+}
+
+function showDbPlates() {
+  const old = state.modal === 'dbplates' ? qs('#modal .modal-body') : null;
+  const top = old ? old.scrollTop : 0;
+  openModal(ui.modalDbPlates(ctx(), state.plate, getEx(state.plate.exId)), 'dbplates');
+  const body = qs('#modal .modal-body');
+  if (body) body.scrollTop = top;
+}
+
+/** Handle or plates changed, in the settings or in the sheet over a workout. */
+function saveDbSetup(patch) {
+  saveSettings(patch);
+  reloadPlates();
+  if (state.modal === 'dbplates') { showDbPlates(); renderView('workout'); } else renderView('settings');
 }
 
 function updatePlates(targetKg, rerenderInput) {
@@ -1498,6 +1600,19 @@ function updatePlates(targetKg, rerenderInput) {
 function applyPlates() {
   const p = state.plate;
   if (!p) return;
+  if (p.exId) {
+    const { we, set } = findSet(p.uid, p.setId);
+    if (set) {
+      // The sets that are still ahead and had the same weight change together.
+      const was = calc.weightInMode(set, 'single');
+      const same = we.sets.filter((s) => s === set || (!s.completed && s.type === set.type && calc.weightInMode(s, 'single') === was));
+      for (const s of same) s.weight = s.dumbbellMode === 'pair' && s.inputMode === 'total' ? p.kg * 2 : p.kg;
+      persistDraft();
+    }
+    closeModal();
+    render();
+    return;
+  }
   const r = calc.calcPlates(p.targetKg, state.settings.barbellKg, state.settings.plates);
   const { set } = findSet(p.uid, p.setId);
   if (set) {
@@ -1528,7 +1643,7 @@ async function doExport() {
     downloadJSON(backup, `fittrack-backup-${todayKey()}.json`);
     state.lastExport = backup.exportedAt;
     await storage.setMeta('lastExport', backup.exportedAt);
-    renderView('profile');
+    renderView('settings');
     renderView('workout'); // the reminder on the home screen goes away
     toast('Резервну копію збережено');
   } catch (err) {
@@ -1569,7 +1684,7 @@ async function cloudSave() {
   } catch (err) {
     toast(err.message, 5000);
   }
-  renderView('profile');
+  renderView('settings');
 }
 
 async function cloudList() {
@@ -1599,7 +1714,7 @@ function cloudSkip() {
   }, async () => {
     await state.bot.acceptCloud();
     renderView('workout');
-    renderView('profile');
+    renderView('settings');
   });
 }
 
@@ -1705,7 +1820,7 @@ function initBot() {
     onChange: (event) => {
       if (event === 'linked') toast('Telegram підключено ✅', 3500);
       if (event === 'cloud' && !state.draft) renderView('workout'); // «Знайдено вашу копію» / reminder
-      if (state.tab === 'profile' && !state.modal && !isEditingField()) renderView('profile');
+      if (state.tab === 'settings' && !state.modal && !isEditingField()) renderView('settings');
     },
   });
   state.bot.init().catch(() => {});
@@ -1734,7 +1849,7 @@ async function tgSyncNow() {
   } catch (err) {
     toast(err.message, 5000);
   }
-  renderView('profile');
+  renderView('settings');
 }
 
 function tgDisconnect() {
@@ -1750,7 +1865,7 @@ function tgDisconnect() {
     } catch (err) {
       toast(err.message, 5000);
     }
-    renderView('profile');
+    renderView('settings');
   });
 }
 
@@ -1979,8 +2094,12 @@ async function onClick(e) {
         state.editing = null;
       }
       switchTab(d.tab);
-      if (d.anchor) { const target = byId(d.anchor); if (target) target.scrollIntoView({ block: 'start' }); }
       break;
+    case 'settings-open':
+      state.settingsFrom = state.tab === 'settings' ? state.settingsFrom : state.tab;
+      switchTab('settings');
+      break;
+    case 'settings-back': switchTab(state.settingsFrom); break;
     case 'media-offline': saveMediaOffline(el); break;
     case 'open-active': state.workoutScreen = 'active'; render(); window.scrollTo(0, 0); break;
     case 'workout-home': stopHold(false); state.editing = null; state.workoutScreen = 'home'; render(); window.scrollTo(0, 0); break;
@@ -2073,6 +2192,9 @@ async function onClick(e) {
     case 'table-full': await openTable(d.value === '1'); break;
     case 'share-send': await sendShare(); break;
     case 'photo-add': byId('file-photo').click(); break;
+    case 'photos-import': byId('file-photos').click(); break;
+    case 'photos-file': await openPhotosFile(); break;
+    case 'photos-saved': await photosSaved(); break;
     case 'photo-pose': state.photos = { ...state.photos, pose: d.value, before: null, after: null }; renderView('profile'); break;
     case 'photo-form-pose': if (state.photoForm) { state.photoForm.pose = d.value; openModal(ui.modalPhotoAdd(ctx(), state.photoForm), 'photo-add'); } break;
     case 'photo-save': await savePhotoForm(); break;
@@ -2121,7 +2243,7 @@ async function onClick(e) {
       const { we, set } = findSet(d.uid, d.set);
       if (!set) break;
       const finished = !set.completed;
-      if (finished) { completeSet(we, set); state.openDone.delete(we.uid); } else { set.completed = false; delete set.effort; if (state.effort && state.effort.setId === set.id) state.effort = null; persistDraft(); }
+      if (finished) { completeSet(we, set); state.openDone.delete(we.uid); } else { set.completed = false; state.openDone.add(we.uid); delete set.effort; if (state.effort && state.effort.setId === set.id) state.effort = null; persistDraft(); }
       afterDraftChange();
       playSetFlash();
       if (finished) moveToNext(we, set);
@@ -2147,7 +2269,7 @@ async function onClick(e) {
     }
     case 'ex-toggle':
       if (state.openDone.has(d.uid)) state.openDone.delete(d.uid); else state.openDone.add(d.uid);
-      renderView('workout');
+      toggleCard(el);
       break;
     case 'set-add': {
       const entry = state.draft.exercises.find((x) => x.uid === d.uid);
@@ -2234,6 +2356,17 @@ async function onClick(e) {
       break;
     }
     case 'plates-apply': applyPlates(); break;
+    case 'db-on': saveDbSetup({ dbAdjustable: true }); break;
+    case 'db-handle': saveDbSetup({ dbHandleKg: Math.max(0, Math.min(10, state.settings.dbHandleKg + Number(d.delta))) }); break;
+    case 'db-plate': saveDbSetup({ dbPlates: { ...state.settings.dbPlates, [d.plate]: Math.max(0, Math.min(40, (state.settings.dbPlates[d.plate] || 0) + Number(d.delta))) } }); break;
+    case 'db-near': if (state.plate) { state.plate.kg = Number(d.value); showDbPlates(); } break;
+    case 'db-step': {
+      if (!state.plate) break;
+      const loads = calc.dumbbellLoads(getEx(state.plate.exId), state.settings);
+      const kg = Number(d.delta) > 0 ? loads.find((w) => w > state.plate.kg) : loads.filter((w) => w < state.plate.kg).pop();
+      if (kg) { state.plate.kg = kg; showDbPlates(); } else toast(Number(d.delta) > 0 ? 'Це все, що є з ваших блинів' : 'Легше вже не зібрати');
+      break;
+    }
 
     // ----- pickers & technique
     case 'pick-equip': state.picker.equip = d.value; qsa('#modal [data-action="pick-equip"]').forEach((b) => b.classList.toggle('active', b.dataset.value === d.value)); refreshPickResults(); break;
@@ -2404,22 +2537,22 @@ async function onClick(e) {
       const value = d.key === 'barbellKg' || d.key === 'dumbbellStepKg' ? Number(d.value) : d.value;
       if (d.key === 'dumbbellInputMode') setDumbbellMode(value);
       else saveSettings({ [d.key]: value });
-      renderView('profile');
+      renderView('settings');
       break;
     }
-    case 'set-step': saveSettings({ [d.key]: state.settings[d.key] + Number(d.delta) }); renderView('profile'); break;
+    case 'set-step': saveSettings({ [d.key]: state.settings[d.key] + Number(d.delta) }); renderView('settings'); break;
     case 'plate-inv': {
       const plates = { ...state.settings.plates };
       plates[d.plate] = Math.max(0, Math.min(20, (plates[d.plate] || 0) + Number(d.delta)));
       saveSettings({ plates });
-      renderView('profile');
+      renderView('settings');
       break;
     }
     case 'sched': {
       const day = Number(d.value);
       const s = state.settings.schedule;
       saveSettings({ schedule: s.includes(day) ? s.filter((x) => x !== day) : s.concat(day) });
-      renderView('profile');
+      renderView('settings');
       break;
     }
     case 'export': await doExport(); break;
@@ -2573,6 +2706,11 @@ function onChange(e) {
     el.value = '';
     return;
   }
+  if (el.id === 'file-photos') {
+    onPhotosArchive(el.files && el.files[0]).catch((err) => toast(err.message, 5000));
+    el.value = '';
+    return;
+  }
   if (el.id === 'file-photo') {
     onPhotoFile(el.files && el.files[0]).catch((err) => toast(err.message, 5000));
     el.value = '';
@@ -2583,6 +2721,7 @@ function onChange(e) {
   switch (key) {
     case 'set-bool':
       saveSettings({ [el.dataset.key]: el.checked });
+      if (el.dataset.key === 'dbAdjustable') { reloadPlates(); renderView('settings'); }
       if (el.dataset.key === 'wakeLock') { if (el.checked) requestWakeLock(); else releaseWakeLock(); }
       break;
     case 'edit-date':
@@ -2617,7 +2756,7 @@ function onChange(e) {
     case 'cx-bool': state.cx[el.dataset.key] = el.checked; break;
     case 'sleep-date': if (el.value && el.value <= todayKey()) { state.sleepForm = sleepFormFor(el.value); renderView('profile'); } break;
     case 'supp-active': if (state.suppForm) state.suppForm.active = el.checked; break;
-    case 'tg-on': state.bot.setNotify(el.dataset.key, { on: el.checked }).then(() => renderView('profile')).catch((err) => toast(err.message, 4000)); break;
+    case 'tg-on': state.bot.setNotify(el.dataset.key, { on: el.checked }).then(() => renderView('settings')).catch((err) => toast(err.message, 4000)); break;
     case 'tg-time': if (el.value) state.bot.setNotify(el.dataset.key, { time: el.value }).catch((err) => toast(err.message, 4000)); break;
     case 'tg-tz': state.bot.setTimeZone(el.value).catch((err) => toast(err.message, 4000)); break;
     default: break;
@@ -2708,6 +2847,7 @@ async function boot() {
     await storage.openDB();
     await refreshData();
     state.lastExport = await storage.getMeta('lastExport');
+    state.photosExport = await storage.getMeta('photosExport');
     state.backupSnooze = await storage.getMeta('backupSnooze');
     state.missedSkip = await storage.getMeta('missedSkip');
     state.reviewSnooze = await storage.getMeta('reviewSnooze');
@@ -2719,6 +2859,7 @@ async function boot() {
   state.builder = storage.loadBuilderDraft();
   if (state.builder) state.library.sub = 'programs';
   state.draft = storage.loadDraft();
+  reloadPlates();
   if (state.draft) {
     if (state.draft.edit && !state.workouts.some((w) => w.id === state.draft.id)) { storage.clearDraft(); state.draft = null; }
     else {
@@ -2780,7 +2921,7 @@ async function boot() {
   storage.serverAvailable().then((ok) => {
     state.serverAvailable = ok;
     updateNetStatus();
-    if (state.tab === 'profile') renderView('profile');
+    if (state.tab === 'settings') renderView('settings');
   });
 }
 

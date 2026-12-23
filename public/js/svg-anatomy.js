@@ -558,6 +558,21 @@ const PLATE_STYLE = {
   1.25: { h: 40, w: 7, c: '#9aa0a6' },
 };
 
+/** Side view of a loaded dumbbell; perSide = plate weights in kg, heaviest first (next to the grip). */
+export function dumbbellSVG(perSide, label = '') {
+  const parts = ['<rect class="bar-sleeve" x="60" y="46" width="200" height="8" rx="4"/>', '<rect class="bar-shaft" x="122" y="43" width="76" height="14" rx="5"/>'];
+  let at = 40;
+  for (const kg of perSide) {
+    const h = Math.round(34 + Math.min(1, Math.sqrt(kg / 10)) * 54);
+    const w = Math.round(6 + Math.min(1, kg / 10) * 9);
+    parts.push(`<rect class="db-disc" x="${160 - at - w}" y="${50 - h / 2}" width="${w}" height="${h}" rx="3"/><rect class="db-disc" x="${160 + at}" y="${50 - h / 2}" width="${w}" height="${h}" rx="3"/>`);
+    at += w + 2;
+  }
+  parts.push(`<rect class="bar-collar" x="${160 - at - 7}" y="39" width="7" height="22" rx="2"/><rect class="bar-collar" x="${160 + at}" y="39" width="7" height="22" rx="2"/>`);
+  const aria = label ? ` role="img" aria-label="${attrEscape(label)}"` : ' aria-hidden="true"';
+  return `<svg class="plates-svg" viewBox="0 0 320 100" xmlns="http://www.w3.org/2000/svg"${aria}>${parts.join('')}</svg>`;
+}
+
 /** Side view of a loaded barbell; perSide = plate weights in kg, heaviest first. */
 export function plateSVG(perSide, label = '') {
   const cy = 70;

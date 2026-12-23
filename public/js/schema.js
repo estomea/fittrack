@@ -33,6 +33,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
   themeChosen: false,
   dumbbellInputMode: 'single',
   dumbbellStepKg: 2.5,
+  dbAdjustable: false, // plate-loaded dumbbells: the step and the plate hints come from the plates below
+  dbHandleKg: 2, // one handle with its nuts
+  dbPlates: Object.freeze({ '10': 0, '5': 4, '2.5': 20, '2': 0, '1.25': 0, '1': 0, '0.5': 0 }), // plates in total, not pairs
   barbellKg: 20,
   plates: Object.freeze({ '25': 4, '20': 2, '15': 2, '10': 2, '5': 2, '2.5': 2, '1.25': 2 }),
   restCompound: 120,
@@ -52,6 +55,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
 });
 
 export const PLATE_SIZES = ['25', '20', '15', '10', '5', '2.5', '1.25'];
+export const DB_PLATE_SIZES = ['10', '5', '2.5', '2', '1.25', '1', '0.5'];
 
 // ---------------------------------------------------------------- helpers
 
@@ -444,6 +448,9 @@ export function sanitizeSettings(s) {
   for (const p of PLATE_SIZES) {
     plates[p] = Math.round(num(srcPlates[p], 0, 20, DEFAULT_SETTINGS.plates[p]));
   }
+  const dbPlates = {};
+  const srcDb = isPlainObject(src.dbPlates) ? src.dbPlates : {};
+  for (const p of DB_PLATE_SIZES) dbPlates[p] = Math.round(num(srcDb[p], 0, 40, DEFAULT_SETTINGS.dbPlates[p]));
   const schedule = Array.isArray(src.schedule)
     ? [...new Set(src.schedule.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))].sort()
     : [...DEFAULT_SETTINGS.schedule];
@@ -471,6 +478,9 @@ export function sanitizeSettings(s) {
     themeChosen,
     dumbbellInputMode: enumOf(src.dumbbellInputMode, ['single', 'total'], DEFAULT_SETTINGS.dumbbellInputMode),
     dumbbellStepKg: [1, 2, 2.5, 5].includes(src.dumbbellStepKg) ? src.dumbbellStepKg : DEFAULT_SETTINGS.dumbbellStepKg,
+    dbAdjustable: src.dbAdjustable === true,
+    dbHandleKg: num(src.dbHandleKg, 0, 10, DEFAULT_SETTINGS.dbHandleKg),
+    dbPlates,
     barbellKg: num(src.barbellKg, 0, 50, DEFAULT_SETTINGS.barbellKg),
     plates,
     restCompound: Math.round(num(src.restCompound, 15, 900, DEFAULT_SETTINGS.restCompound)),
