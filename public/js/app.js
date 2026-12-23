@@ -13,6 +13,7 @@ import { createBotClient } from './bot.js';
 import * as photos from './photos.js';
 import { cardData, makeCard, yearCards } from './share.js';
 import { buildSheets, makeTable } from './table.js';
+import { pushState, defaultGoal } from './pushups.js';
 
 /** Static element ids of index.html (verified by the test suite). */
 export const VIEW_IDS = {
@@ -86,6 +87,7 @@ const state = {
   shortPlan: null, // { programId, dayId, minutes } of the «Мало часу» sheet
   photos: { list: null, pose: 'front', before: null, after: null, error: '' },
   share: null, // { kind, id | year, page, pages, style, title, name, file, url, canShare } of the open picture
+  push: null, // { screen, value, goal, restEnds, restLeft, tick, result } of the push-up sheet
   move: null, // { from, to }: the workout being moved to another day
   review: null, // { offers, swaps } of the program review
   missedSkip: null, // 'YYYY-MM-DD': the missed workout the user decided to skip
@@ -406,6 +408,7 @@ function closeModal() {
   state.confirmFn = null;
   state.move = null;
   state.review = null;
+  dropPush();
   dropPhotoForm();
   dropShare();
   cancelAnimationFrame(state.phaseRaf);
@@ -520,6 +523,85 @@ function saveDayPlan() {
   state.dayEdit = null;
   closeModal();
   renderView(state.tab);
+}
+
+// ------------------------------------------------------ push-up plan
+
+const showPush = () => openModal(ui.modalPushups(ctx(), state.push), 'push');
+const pushPlan = () => state.settings.pushups;
+const savePush = (patch) => saveSettings({ pushups: { ...pushPlan(), ...patch } });
+
+function dropPush() {
+  if (!state.push) return;
+  clearInterval(state.push.tick);
+  state.push = null;
+  if (!state.draft) releaseWakeLock();
+}
+
+function openPush() {
+  const p = pushPlan();
+  if (!p) {
+    // The best set of ordinary push-ups from the history, if there is one.
+    const known = calc.personalRecords(state.workouts, getEx).find((r) => r.exerciseId === 'bw-pushup');
+    state.push = ui.pushDefaults(known && known.weight === 0 ? known.volume : 0);
+  } else if (p.current && p.current.date === todayKey()) {
+    state.push = { screen: 'set', value: p.current.plan[p.current.sets.length] };
+    requestWakeLock();
+  } else {
+    state.push = { screen: 'plan' };
+  }
+  showPush();
+}
+
+function beginPush() {
+  const { next } = pushState(pushPlan(), todayKey());
+  savePush({ current: { date: todayKey(), kind: next.kind, plan: next.plan, sets: [], plus: next.plus } });
+  state.push = { screen: 'set', value: next.plan[0], rest: next.rest };
+  ensureAudio();
+  requestWakeLock();
+  showPush();
+}
+
+function finishPushSet() {
+  const p = pushPlan();
+  const cur = p && p.current;
+  if (!cur) return;
+  const sets = [...cur.sets, Math.max(0, Math.round(Number(state.push.value) || 0))];
+  if (sets.length < cur.plan.length) {
+    const { next } = pushState(p, todayKey()); // the log has not changed yet, so this is the workout in progress
+    savePush({ current: { ...cur, sets } });
+    clearInterval(state.push.tick);
+    state.push = { screen: 'rest', value: cur.plan[sets.length], restEnds: Date.now() + next.rest * 1000, restLeft: next.rest };
+    state.push.tick = setInterval(tickPush, 250);
+    showPush();
+    return;
+  }
+  if (cur.kind === 'test' && !sets[0]) { toast('Введіть, скільки віджимань вийшло.'); return; }
+  const result = { ...cur, sets };
+  savePush({ log: [...p.log, result], current: null });
+  releaseWakeLock();
+  vibrate([60, 60, 120]);
+  state.push = { screen: 'end', result };
+  showPush();
+  renderView('workout');
+}
+
+function tickPush() {
+  const push = state.push;
+  if (!push || push.screen !== 'rest') return;
+  const left = Math.max(0, Math.ceil((push.restEnds - Date.now()) / 1000));
+  if (left !== push.restLeft) {
+    push.restLeft = left;
+    const el = qs('#modal [data-role="push-rest"]');
+    if (el) el.textContent = calc.fmtClock(left);
+  }
+  if (left <= 0) { beep(); vibrate([200, 100, 200]); endPushRest(); }
+}
+
+function endPushRest() {
+  clearInterval(state.push.tick);
+  state.push = { screen: 'set', value: state.push.value };
+  showPush();
 }
 
 function openMove(from) {
@@ -1161,7 +1243,7 @@ function tickElapsed() {
 // ========================================================== wake lock
 
 async function requestWakeLock() {
-  if (!state.draft || !state.settings.wakeLock || !('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+  if ((!state.draft && !state.push) || !state.settings.wakeLock || !('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
   if (state.wakeLock && !state.wakeLock.released) return;
   try {
     state.wakeLock = await navigator.wakeLock.request('screen');
@@ -1881,6 +1963,32 @@ async function onClick(e) {
     case 'plan-scope': state.dayEdit.scope = d.value; openModal(ui.modalDayPlan(ctx(), state.dayEdit), 'dayplan'); break;
     case 'plan-save': saveDayPlan(); break;
     case 'move-open': openMove(d.date); break;
+    case 'ladder-open': openModal(ui.modalLadder(ctx()), 'ladder'); break;
+    case 'push-open': openPush(); break;
+    case 'push-goal': state.push.goal = Number(d.value); showPush(); break;
+    case 'push-add': {
+      state.push.value = Math.max(state.push.screen === 'start' ? 1 : 0, Math.min(1000, (Number(state.push.value) || 0) + Number(d.value)));
+      if (state.push.screen === 'start') { state.push.goal = defaultGoal(state.push.value); showPush(); } else qs('#modal [data-input="push-value"]').value = String(state.push.value);
+      break;
+    }
+    case 'push-create': {
+      const base = Math.max(1, Math.min(500, Math.round(Number(state.push.value) || 0)));
+      const goal = state.push.goal > base ? state.push.goal : defaultGoal(base);
+      saveSettings({ pushups: { base, goal, since: todayKey(), log: [], current: null } });
+      state.push = { screen: 'plan' };
+      showPush();
+      renderView(state.tab);
+      break;
+    }
+    case 'push-begin': beginPush(); break;
+    case 'push-done': finishPushSet(); break;
+    case 'push-skip-rest': endPushRest(); break;
+    case 'push-cancel': savePush({ current: null }); closeModal(); renderView('workout'); break;
+    case 'push-undo': savePush({ log: pushPlan().log.slice(0, -1) }); showPush(); renderView(state.tab); break;
+    case 'push-restart': dropPush(); state.push = ui.pushDefaults(pushState(pushPlan(), todayKey()).max); showPush(); break;
+    case 'push-stop':
+      confirmModal({ title: 'Завершити план віджимань?', text: 'Результати плану буде видалено. Тренування й рекорди залишаться.', confirmLabel: 'Завершити', danger: true }, () => { saveSettings({ pushups: null }); renderView(state.tab); });
+      break;
     case 'move-choice': state.move.to = d.value; openModal(ui.modalMove(ctx(), state.move), 'move'); break;
     case 'move-save': saveMove(); break;
     case 'missed-skip':
@@ -2318,6 +2426,7 @@ function onInput(e) {
   const el = e.target;
   const key = el.dataset && el.dataset.input;
   if (!key) return;
+  if (key === 'push-value') { if (state.push) state.push.value = el.value; return; }
   if (key.startsWith('b-') && state.builder) queueMicrotask(() => storage.saveBuilderDraft(state.builder));
   switch (key) {
     case 'sleep-field': {
@@ -2465,6 +2574,12 @@ function onChange(e) {
     case 'token': saveSettings({ serverToken: el.value }); break;
     case 'progress-ex': state.progress.exerciseId = el.value; state.progress.point = null; renderView('progress'); break;
     case 'cx-group': state.cx.group = el.value; break;
+    case 'push-value':
+      if (!state.push || state.push.screen !== 'start') break;
+      state.push.value = Math.max(1, Math.min(500, Math.round(Number(el.value) || 0)));
+      state.push.goal = defaultGoal(state.push.value);
+      showPush();
+      break;
     case 'review-swap':
       if (!state.review) break;
       state.review.swaps[el.dataset.ex] = el.value;

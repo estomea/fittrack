@@ -13,6 +13,7 @@ import {
 } from './calc.js';
 import { POSES, PHOTO_EVERY_DAYS, comparePair } from './photos.js';
 import { CARD_STYLES, YEAR_MIN_WORKOUTS } from './share.js';
+import { pushState, defaultGoal, factor as pushFactor, liftedLadder, PUSH_GOALS } from './pushups.js';
 import { EQUIPMENT, GROUPS, MUSCLES, PARTS, REGIONS, SET_TYPES } from './data.js';
 import { renderBody, muscleView, exerciseThumb, exerciseBodies, groupIcon, phaseSVG, plateSVG, exerciseLoad } from './svg-anatomy.js';
 import { PLATE_SIZES, youtubeLink, isValidYoutubeInput } from './schema.js';
@@ -353,6 +354,7 @@ function renderHome(ctx) {
       <div class="hm-go">${hero.buttons}</div>${hero.link || ''}
     </section>
     ${renderMissedCard(ctx, program)}
+    ${renderPushCard(ctx)}
     <section class="hm-week" aria-label="Тиждень">${days}</section>
     <section class="hm-stats" aria-label="Стабільність">
       <div><b>${streak.streak}<i>тиж.</i></b><span>без пропусків</span></div>
@@ -1073,7 +1075,7 @@ export function renderLibrary(ctx) {
   const { library } = ctx;
   const sub = seg([['exercises', 'Вправи'], ['programs', 'Програми']], library.sub, 'lib-sub');
   if (library.sub === 'programs') {
-    return `<div class="screen-head"><div><h1>Вправи</h1><p class="screen-date">Програми та конструктор</p></div></div><div class="subtabs">${sub}</div>${renderPrograms(ctx)}`;
+    return `<div class="screen-head"><div><h1>Вправи</h1><p class="screen-date">Програми та конструктор</p></div></div><div class="subtabs">${sub}</div>${renderPrograms(ctx)}${renderPushIntro(ctx)}`;
   }
   const counts = { all: ctx.allExercises.length };
   for (const ex of ctx.allExercises) counts[ex.equipment] = (counts[ex.equipment] || 0) + 1;
@@ -1334,6 +1336,7 @@ export function renderProgress(ctx) {
       <p class="small cardio-note">Кардіо за 7 днів: <b>${cardio7.minutes} хв</b>${cardio7.km ? ` · <b>${esc(fmtNum(cardio7.km, 1))} км</b>` : ''} <span class="muted">(на карті — ноги: 1 підхід за кожні 10 хв)</span></p>
     </div>
     ${renderMonth(ctx)}
+    ${renderLadder(ctx)}
     ${workouts.some((w) => w.finishedAt) ? '<button type="button" class="btn btn-block" data-action="table-open">Таблиця для Excel</button>' : ''}
     ${cardioRows ? `<div class="card flat">
       <div class="list-item"><h2>Кардіо</h2></div>
@@ -1607,7 +1610,7 @@ function renderTodayCard(input) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '2.14.0';
+export const APP_VERSION = '2.15.0';
 
 // ------------------------------------------------------ Telegram bot (2.1.0)
 
@@ -1959,7 +1962,9 @@ export function modalFinish(ctx, w, prs) {
       ${stats.cardioMin ? `<div class="wk-stat"><b>${stats.cardioMin} хв</b><span>Кардіо${stats.km ? ` · ${esc(fmtNum(stats.km, 2))} км` : ''}</span></div>` : ''}
     </div>
     ${prList ? `<div><h3>Нові рекорди</h3><ul class="small">${prList}</ul></div>` : '<p class="muted">Чудова робота! Продовжуйте в тому ж дусі.</p>'}`;
-  return modalShell('Тренування збережено', body + nextTime(ctx, w), `<button type="button" class="btn" data-action="share-open" data-id="${esc(w.id)}">${icon('share')} Картка</button><button type="button" class="btn btn-primary" data-action="modal-close">Готово</button>`);
+  const step = liftedLadder(ctx.workouts, ctx.getEx).steps.filter((s) => s.workoutId === w.id).pop();
+  const milestone = step ? `<div class="milestone"><small>Новий рубіж за весь час</small><b>${esc(step.name)}</b><span class="muted small">${esc(stepWeight(step))} піднято</span></div>` : '';
+  return modalShell('Тренування збережено', body + milestone + nextTime(ctx, w), `<button type="button" class="btn" data-action="share-open" data-id="${esc(w.id)}">${icon('share')} Картка</button><button type="button" class="btn btn-primary" data-action="modal-close">Готово</button>`);
 }
 
 /** The workout as a picture: preview, two styles, share or save. */
@@ -1972,6 +1977,113 @@ export function modalShare(share) {
   const pages = share.pages && share.pages.length > 1 ? seg(share.pages, share.page, 'share-page') : '';
   return modalShell(title, `${pages}${preview}${seg(CARD_STYLES, share.style, 'share-style')}`,
     `${save}${share.canShare && share.url ? `<button type="button" class="btn btn-primary" data-action="share-send">${icon('share')} Поділитися</button>` : ''}`);
+}
+
+// ------------------------------------------------------- push-up plan
+
+const setsText = (n) => `${n.plan.every((v) => v === n.plan[0]) && !n.plus ? `${n.plan.length} × ${n.plan[0]}` : n.plan.join(', ')}${n.plus && n.kind !== 'test' ? '+' : ''}`;
+const pushTask = (n) => (n.kind === 'test' ? 'Тест: максимум за один підхід' : `${n.name}: ${setsText(n)}`);
+const pushBar = (pct) => `<span class="mload-bar push-bar"><i class="hero-fill w${Math.round(pct / 5) * 5} hl-3"></i></span>`;
+
+/** Home: the next workout of the plan. */
+function renderPushCard(ctx) {
+  const p = ctx.settings.pushups;
+  const s = pushState(p, ctx.today);
+  if (!s || ctx.draft) return '';
+  const going = p.current && p.current.date === ctx.today;
+  const text = s.done && !going ? `Ціль ${s.goal} досягнуто!` : going ? `Почато: ${p.current.sets.length} з ${p.current.plan.length} підходів` : s.ready ? pushTask(s.next) : `Наступне ${relativeDay(s.date, ctx.today).toLowerCase()}`;
+  return `<section class="card push-card" aria-label="План віджимань"><div class="grow"><h2>Віджимання: ${s.max} → ${s.goal}</h2><p class="muted small">${esc(text)}</p></div>
+      <button type="button" class="btn${(s.ready && !s.done) || going ? ' btn-primary' : ''}" data-action="push-open">${going ? 'Далі' : s.ready && !s.done ? 'Почати' : 'Відкрити'}</button></section>`;
+}
+
+/** «Програми»: the plan before it is started. */
+function renderPushIntro(ctx) {
+  if (ctx.settings.pushups) return '';
+  return `<section class="card stack push-intro" aria-label="План віджимань"><h2>План «60 віджимань»</h2>
+      <p class="muted small">3 короткі тренування на тиждень по 5–10 хвилин. План підлаштовується під ваші результати, інвентар не потрібен.</p>
+      <button type="button" class="btn btn-block" data-action="push-open">Відкрити</button></section>`;
+}
+
+const bigStepper = (value, label) => `<div class="push-step"><button type="button" class="st-btn" data-action="push-add" data-value="-1" aria-label="Менше">−</button>
+    <input class="push-val" type="number" inputmode="numeric" min="0" max="1000" data-input="push-value" data-change="push-value" value="${esc(String(value))}" aria-label="${esc(label)}">
+    <button type="button" class="st-btn" data-action="push-add" data-value="1" aria-label="Більше">+</button></div>`;
+
+/** push: { screen: 'start' | 'plan' | 'set' | 'rest' | 'end', value, goal, restLeft, result }. */
+export function modalPushups(ctx, push) {
+  const p = ctx.settings.pushups;
+  const s = pushState(p, ctx.today);
+  if (push.screen === 'start' || !s) {
+    const goals = [...new Set([...PUSH_GOALS.filter((g) => g > push.value), push.goal])].sort((a, b) => a - b);
+    return modalShell('План віджимань', `
+      <div class="field"><span>Скільки віджимань робите зараз за один підхід?</span>${bigStepper(push.value, 'Віджимань зараз')}</div>
+      <div class="field"><span>Ціль</span><div class="row wrap">${goals.map((g) => `<button type="button" class="chip${push.goal === g ? ' active' : ''}" data-action="push-goal" data-value="${g}" aria-pressed="${push.goal === g}">${g}</button>`).join('')}</div></div>
+      <p class="muted small">Рахуйте лише чисті: груди майже торкаються підлоги, тіло пряме. Якщо виходить менше 5, почніть із віджимань від лави або з колін.</p>`,
+    '<button type="button" class="btn btn-primary" data-action="push-create">Скласти план</button>');
+  }
+  const cur = p.current;
+  if (cur && (push.screen === 'set' || push.screen === 'rest')) {
+    const i = cur.sets.length;
+    const test = cur.kind === 'test';
+    const last = i === cur.plan.length - 1;
+    const dots = cur.plan.map((v, k) => `<span class="chip${k === i ? ' active' : ''}${k < i ? ' passed' : ''}">${k < i ? cur.sets[k] : v}${cur.plus && !test && k === cur.plan.length - 1 && k >= i ? '+' : ''}</span>`).join('');
+    const row = test ? '' : `<div class="row wrap push-row" aria-label="Підходи">${dots}</div>`;
+    if (push.screen === 'rest') {
+      return modalShell('Відпочинок', `${row}<div class="push-big" data-role="push-rest" role="timer">${fmtClock(push.restLeft)}</div>
+        <p class="muted small center">Далі підхід ${i + 1} з ${cur.plan.length}: ${cur.plan[i]}${cur.plus && last ? ' або більше' : ''}</p>`,
+      '<button type="button" class="btn btn-primary" data-action="push-skip-rest">Почати підхід</button>');
+    }
+    const hint = test ? `Зробіть стільки чистих віджимань, скільки зможете. Орієнтир: ${cur.plan[0]}.` : cur.plus && last ? `Мінімум ${cur.plan[i]}, а далі скільки вийде чисто.` : 'Зробіть і натисніть «Готово». Якщо вийшло інакше, змініть число.';
+    return modalShell(test ? 'Тест' : `Підхід ${i + 1} з ${cur.plan.length}`, `${row}${bigStepper(push.value, 'Зроблено віджимань')}<p class="muted small center">${hint}</p>`,
+      `${i ? '' : '<button type="button" class="btn" data-action="push-cancel">Скасувати</button>'}<button type="button" class="btn btn-primary" data-action="push-done">Готово</button>`);
+  }
+  const next = capitalize(relativeDay(s.date, ctx.today));
+  const nextBox = `<div class="set-line"><div class="lbl">${esc(next)}<small>${esc(pushTask(s.next))}</small></div>${s.next.rest ? `<span class="muted small">відпочинок ${s.next.rest} с</span>` : ''}</div>`;
+  if (push.screen === 'end') {
+    const r = push.result;
+    const reps = r.sets.reduce((n, v) => n + v, 0);
+    const change = pushFactor(r);
+    const text = s.done ? `Ціль ${s.goal} досягнуто! Можна поставити нову.` : r.kind === 'test' ? 'Наступні тренування перераховано від цього числа.' : change > 1 ? 'План виконано, наступного разу буде трохи більше.' : change < 1 ? 'Сьогодні було заважко, це нормально. Наступного разу буде легше.' : 'Майже все за планом. Навантаження поки не підвищуємо.';
+    return modalShell(r.kind === 'test' ? 'Тест зроблено' : 'Готово', `<div class="push-big">${reps}</div><p class="muted small center">${plural(reps, 'віджимання', 'віджимання', 'віджимань')}${r.kind === 'test' ? ' за один підхід' : ' за тренування'}</p><p class="center">${esc(text)}</p>${s.done ? '' : nextBox}`,
+      s.done ? '<button type="button" class="btn" data-action="modal-close">Закрити</button><button type="button" class="btn btn-primary" data-action="push-restart">Нова ціль</button>' : '<button type="button" class="btn btn-primary" data-action="modal-close">Готово</button>');
+  }
+  const log = p.log.slice(-6).reverse().map((e) => `<li><span>${esc(capitalize(fmtDateShort(e.date)))}<small>${e.kind === 'test' ? 'Тест' : esc(e.sets.join(', '))}</small></span><b>${e.sets.reduce((n, v) => n + v, 0)}</b></li>`).join('');
+  return modalShell('План віджимань', `
+    <div class="push-big">${s.max}<i>→</i>${s.goal}</div>
+    ${pushBar(s.pct)}
+    <p class="muted small center">${s.done ? 'Ціль досягнуто!' : `Приблизно ${s.weeks} ${plural(s.weeks, 'тиждень', 'тижні', 'тижнів')}, якщо робити 3 рази на тиждень і план вдаватиметься.`}</p>
+    ${s.done ? '' : nextBox}
+    ${s.ready || s.done ? '' : '<p class="muted small">М’язам потрібен день відпочинку: повтори ростуть саме тоді.</p>'}
+    ${s.done ? '' : '<p class="muted small">У день основного тренування робіть віджимання після нього. Якщо болить плече, лікоть чи зап’ясток, зупиніться.</p>'}
+    ${log ? `<div><h3>Останні</h3><ul class="mo-list">${log}</ul></div><p class="muted small">Усього за планом: ${s.total} ${plural(s.total, 'віджимання', 'віджимання', 'віджимань')}. На календар і тоннаж вони не впливають.</p>` : ''}
+    <div class="row">${log ? '<button type="button" class="btn btn-sm grow" data-action="push-undo">Прибрати останнє</button>' : ''}<button type="button" class="btn btn-sm grow" data-action="push-stop">Завершити план</button></div>`,
+  s.done ? '<button type="button" class="btn btn-primary" data-action="push-restart">Нова ціль</button>'
+    : `<button type="button" class="btn${s.ready ? ' btn-primary' : ''}" data-action="push-begin">${s.ready ? 'Почати' : 'Почати вже сьогодні'}</button>`);
+}
+
+/** What the start form offers for a new plan. */
+export const pushDefaults = (max) => ({ screen: 'start', value: max || 10, goal: defaultGoal(max || 10) });
+
+// ------------------------------------------- everything ever lifted
+
+const stepWeight = (s) => `${fmtNum(s.t, 2)} т`;
+
+function renderLadder(ctx) {
+  const l = liftedLadder(ctx.workouts, ctx.getEx);
+  if (!l.total) return '';
+  const units = ctx.settings.units;
+  const reached = l.reached ? `Уже позаду: ${l.reached.name}, ${stepWeight(l.reached)}.` : '';
+  const next = l.next ? `Далі: ${l.next.name}, ${stepWeight(l.next)}. Лишилося ${fmtTonnage(l.left, units)}, приблизно ${l.sessions} ${plural(l.sessions, 'тренування', 'тренування', 'тренувань')}.` : 'Усю шкалу пройдено.';
+  return `<section class="card stack" aria-label="Піднято за весь час"><h2>Піднято за весь час</h2>
+      <div class="lift-total">${esc(fmtTonnage(l.total, units))}</div>${pushBar(l.pct)}
+      <p class="small">${esc(reached)}${reached ? '<br>' : ''}<span class="muted">${esc(next)}</span></p>
+      <button type="button" class="btn btn-block" data-action="ladder-open">Уся шкала</button></section>`;
+}
+
+export function modalLadder(ctx) {
+  const l = liftedLadder(ctx.workouts, ctx.getEx);
+  const rows = l.steps.map((s) => `<li class="${s.date ? 'on' : s === l.next ? 'next' : ''}"><span>${esc(s.name)}<small>${s.date ? esc(fmtDateLong(s.date)) : s === l.next ? `Лишилося ${esc(fmtTonnage(l.left, ctx.settings.units))}` : esc(s.note || '')}</small></span><b>${esc(stepWeight(s))}</b></li>`).join('');
+  return modalShell('Піднято за весь час', `<div class="push-big">${esc(fmtTonnage(l.total, ctx.settings.units))}</div><ul class="ladder">${rows}</ul><p class="muted tiny">Ваги предметів приблизні. Рахуються лише робочі підходи з вагою.</p>`,
+    '<button type="button" class="btn btn-primary" data-action="modal-close">Зрозуміло</button>');
 }
 
 /** share: { kind: 'table', full, sheets: [{ name, rows }], url, canShare }. */

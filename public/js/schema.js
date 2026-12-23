@@ -45,6 +45,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   schedule: Object.freeze([1, 3, 5]),
   dayPlan: Object.freeze({}),
   planOverrides: Object.freeze({}),
+  pushups: null, // the push-up plan (pushups.js): { base, goal, since, log, current }
   programReview: null, // { id, since }: when the active program was started or last reviewed
   activeProgramId: 'tpl-fullbody-db',
   serverToken: '',
@@ -207,6 +208,19 @@ function cleanTarget(t) {
   const min = int(t.min, 1, 600);
   const max = int(t.max, 1, 600);
   return sets && min && max && min <= max ? { sets, min, max } : null;
+}
+
+/** Push-up plan: up to 300 results; `current` is the workout in progress. */
+function cleanPushups(p) {
+  if (!isPlainObject(p) || !isDateKey(p.since) || !(Number(p.base) >= 1) || !(Number(p.goal) >= 1)) return null;
+  const reps = (list) => (Array.isArray(list) ? list.slice(0, 12).map((v) => Math.round(num(v, 0, 1000, 0))) : []);
+  const entry = (e) => {
+    if (!isPlainObject(e) || !isDateKey(e.date)) return null;
+    const plan = reps(e.plan);
+    return plan.length ? { date: e.date, kind: e.kind === 'test' ? 'test' : 'work', plan, sets: reps(e.sets), plus: e.plus === true } : null;
+  };
+  const log = (Array.isArray(p.log) ? p.log : []).slice(-300).map(entry).filter((e) => e && e.sets.length);
+  return { base: Math.round(num(p.base, 1, 500, 1)), goal: Math.round(num(p.goal, 1, 1000, 1)), since: p.since, log, current: entry(p.current) };
 }
 
 export function cleanWorkout(w) {
@@ -469,6 +483,7 @@ export function sanitizeSettings(s) {
     schedule,
     dayPlan,
     planOverrides,
+    pushups: cleanPushups(src.pushups),
     programReview: isPlainObject(src.programReview) && idOk(src.programReview.id) && isDateKey(src.programReview.since)
       ? { id: src.programReview.id, since: src.programReview.since } : null,
     activeProgramId: idOk(src.activeProgramId) ? src.activeProgramId : DEFAULT_SETTINGS.activeProgramId,

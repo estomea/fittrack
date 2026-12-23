@@ -2716,3 +2716,93 @@ describe('Table for Excel (v2.14.0)', async () => {
     assert.doesNotMatch(ui.modalTable({ kind: 'table', full: true, sheets: [], url: '' }), /share-send/);
   });
 });
+
+describe('Push-up plan and lifted scale (v2.15.0)', async () => {
+  const push = await import('../public/js/pushups.js');
+  const ui = await import('../public/js/ui.js');
+  const plan = (o = {}) => ({ base: 35, goal: 60, since: '2026-12-23', log: [], current: null, ...o });
+  const run = (p, date, sets) => {
+    const { next } = push.pushState(p, date);
+    return { ...p, log: [...p.log, { date, kind: next.kind, plan: next.plan, sets: sets || next.plan, plus: next.plus }] };
+  };
+  const ctx = (o) => ({ settings: schema.sanitizeSettings({ pushups: plan() }), getEx, allExercises: EXERCISES, workouts: [], measurements: [], supplements: [], supplementLogs: [], sleep: [], programs: PROGRAM_TEMPLATES, favorites: new Set(), notes: new Map(), folds: new Set(), photos: { list: [] }, library: { sub: 'programs', equip: 'all', group: 'all', part: null, query: '' }, progress: {}, calendar: { year: 2026, month: 11, selected: null }, today: '2026-12-23', ...o });
+
+  test('first workouts from 35, a rest day between them, a test after five', () => {
+    let p = plan();
+    const s = push.pushState(p, '2026-12-23');
+    assert.deepEqual([s.next.name, s.next.plan, s.next.rest, s.ready], ['Обсяг', [18, 18, 18, 18, 18], 90, true]);
+    assert.deepEqual([s.max, s.goal, s.pct, s.weeks], [35, 60, 0, 10]);
+    p = run(p, '2026-12-23');
+    assert.deepEqual([push.pushState(p, '2026-12-23').ready, push.pushState(p, '2026-12-24').ready, push.pushState(p, '2026-12-25').ready], [false, false, true]);
+    assert.equal(push.pushState(p, '2026-12-23').date, '2026-12-25');
+    assert.equal(push.pushState(p, '2026-12-30').date, '2026-12-30', 'a missed day does not pile up');
+    const names = [];
+    for (let i = 1; i < 6; i += 1) { const d = calc.addDays('2026-12-23', i * 2); names.push(push.pushState(p, d).next.name); p = run(p, d); }
+    assert.deepEqual(names, ['Щільність', 'Сила', 'Обсяг', 'Щільність', 'Тест']);
+  });
+
+  test('adapts: easier after a failure, faster after extra reps, the test decides', () => {
+    const volume = (p) => push.pushState({ ...p, log: [...p.log, ...p.log.slice(0, 0)] }, '2027-01-10').next.plan.reduce((a, b) => a + b, 0);
+    const done = run(plan(), '2026-12-23');
+    const failed = run(plan(), '2026-12-23', [18, 12, 8, 5, 3]);
+    assert.ok(volume(failed) < volume(done));
+    const tested = (n) => { let p = plan(); for (let i = 0; i < 5; i += 1) p = run(p, calc.addDays('2026-12-23', i * 2)); return run(p, '2027-01-02', [n]); };
+    assert.equal(push.pushState(tested(41), '2027-01-04').max, 41);
+    assert.deepEqual(push.pushState(tested(41), '2027-01-04').next.plan, [21, 21, 21, 21, 21]);
+    assert.equal(push.pushState(tested(20), '2027-01-04').max, 35, 'a bad day does not take the best away');
+    assert.deepEqual(push.pushState(tested(20), '2027-01-04').next.plan, [10, 10, 10, 10, 10]);
+    assert.equal(push.pushState(tested(60), '2027-01-04').done, true);
+  });
+
+  test('following the plan reaches the goal in the promised time; edge maximums work', () => {
+    let p = plan();
+    let n = 0;
+    for (; n < 200 && !push.pushState(p, '2030-01-01').done; n += 1) p = run(p, calc.addDays('2026-12-23', n * 2));
+    assert.ok(n <= 30, String(n));
+    for (const base of [1, 3, 500]) {
+      const s = push.pushState(plan({ base, goal: push.defaultGoal(base) }), '2026-12-23');
+      assert.ok(s.next.plan.every((v) => v >= 1) && s.goal > base);
+    }
+    assert.deepEqual([10, 35, 50, 90].map(push.defaultGoal), [20, 60, 80, 130]);
+  });
+
+  test('settings keep the plan and drop garbage', () => {
+    const p = { ...plan(), log: [{ date: '2026-12-23', kind: 'work', plan: [18, 18], sets: [18, '17'], plus: false, x: 1 }, { date: 'bad', plan: [1], sets: [1] }], current: { date: '2026-12-25', kind: 'work', plan: [12], sets: [] } };
+    const s = schema.sanitizeSettings({ pushups: p }).pushups;
+    assert.equal(s.log.length, 1);
+    assert.deepEqual(Object.keys(s.log[0]).sort(), ['date', 'kind', 'plan', 'plus', 'sets']);
+    assert.deepEqual(s.current, { date: '2026-12-25', kind: 'work', plan: [12], sets: [], plus: false });
+    assert.deepEqual(schema.sanitizeSettings(JSON.parse(JSON.stringify({ pushups: s }))).pushups, s);
+    for (const bad of [null, 5, { base: 0, goal: 60, since: '2026-12-23' }, { base: 35, goal: 60 }]) assert.equal(schema.sanitizeSettings({ pushups: bad }).pushups, null);
+  });
+
+  test('screens of the plan', () => {
+    assert.match(ui.renderWorkout(ctx()), /Віджимання: 35 → 60/);
+    assert.doesNotMatch(ui.renderWorkout(ctx({ settings: schema.sanitizeSettings({}) })), /push-open/);
+    assert.match(ui.renderLibrary(ctx({ settings: schema.sanitizeSettings({}) })), /План «60 віджимань»/);
+    assert.match(ui.modalPushups(ctx({ settings: schema.sanitizeSettings({}) }), ui.pushDefaults(35)), /chip active" data-action="push-goal" data-value="60"/);
+    assert.match(ui.modalPushups(ctx(), { screen: 'plan' }), /Приблизно 10 тижнів/);
+    const cur = ctx({ settings: schema.sanitizeSettings({ pushups: plan({ current: { date: '2026-12-23', kind: 'work', plan: [25, 18, 18], sets: [25], plus: true } }) }) });
+    assert.match(ui.modalPushups(cur, { screen: 'rest', restLeft: 90 }), /1:30/);
+    assert.match(ui.modalPushups(cur, { screen: 'set', value: 18 }), /Підхід 2 з 3/);
+    assert.match(ui.renderWorkout(cur), /Почато: 1 з 3/);
+    const end = (sets) => ui.modalPushups(ctx(), { screen: 'end', result: { date: '2026-12-23', kind: 'work', plan: [18, 18, 18, 18, 18], sets, plus: false } });
+    assert.match(end([18, 18, 18, 18, 18]), /трохи більше/);
+    assert.match(end([17, 18, 18, 18, 18]), /поки не підвищуємо/);
+    assert.match(end([18, 10, 8, 5, 3]), /буде легше/);
+  });
+
+  test('lifted: steps, dates, distance to the next one', () => {
+    const w = (date, kg) => ({ ...makeWorkout(date, [{ uid: 'a', exerciseId: 'bb-squat', sets: [makeSet({ weight: kg / 10, reps: 10, dumbbellMode: null })] }]), id: `l-${date}` });
+    const list = [w('2026-12-23', 5000), w('2026-12-21', 1000), { ...w('2026-12-20', 9000), deletedAt: '2026-12-20T00:00:00.000Z' }];
+    const l = push.liftedLadder(list, getEx);
+    assert.equal(l.total, 6000);
+    assert.deepEqual([l.reached.name, l.next.name, l.left, l.sessions], ['Африканський слон', 'Міський автобус', 5000, 2]);
+    assert.deepEqual(l.steps.slice(0, 4).map((s) => s.date), ['2026-12-21', '2026-12-23', '2026-12-23', null]);
+    assert.ok(push.LADDER.every((s, i) => !i || s.t > push.LADDER[i - 1].t));
+    assert.equal(push.liftedLadder([], getEx).total, 0);
+    assert.match(ui.modalFinish(ctx({ workouts: list }), list[0], []), /Новий рубіж за весь час<\/small><b>Африканський слон/);
+    assert.match(ui.modalLadder(ctx({ workouts: list })), /class="next"><span>Міський автобус/);
+    assert.match(ui.renderProgress(ctx({ workouts: list })), /Піднято за весь час/);
+  });
+});

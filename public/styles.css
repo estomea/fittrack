@@ -1217,3 +1217,37 @@ body, main#views { overflow-x: clip; }
 .review-item { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .review-item + .review-item { padding-top: 4px; }
 .review-line { margin-top: 12px; }
+
+/* 2.15: план віджимань, шкала піднятого */
+.push-card { display: flex; align-items: center; gap: 12px; }
+.push-card h2, .push-card p { margin: 0; }
+.push-intro { margin-top: 16px; }
+.push-big { font: 300 60px/1.1 var(--f-display); letter-spacing: -0.03em; text-align: center; font-variant-numeric: tabular-nums; }
+.push-big i { font-style: normal; font-size: 0.6em; margin: 0 0.3em; color: var(--faint); }
+.push-bar { display: block; }
+.center { text-align: center; }
+.push-row { justify-content: center; }
+.push-row .chip { cursor: default; }
+.push-row .chip.passed { opacity: 0.55; }
+.push-step { display: grid; grid-template-columns: 64px minmax(0, 1fr) 64px; gap: 10px; align-items: center; }
+.push-step .st-btn { height: 64px; font-size: 26px; font-weight: 400; }
+.push-val { width: 100%; height: 84px; border: 0; background: none; text-align: center; font: 300 64px/1 var(--f-display); letter-spacing: -0.03em; font-variant-numeric: tabular-nums; color: var(--text); appearance: textfield; -moz-appearance: textfield; }
+.push-val::-webkit-inner-spin-button { appearance: none; -webkit-appearance: none; }
+.set-line .lbl small { display: block; color: var(--muted); font-size: 13px; }
+.lift-total { font: 300 44px/1.1 var(--f-display); letter-spacing: -0.03em; }
+.ladder { list-style: none; margin: 0; padding: 0; }
+.ladder li { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 52px; padding: 7px 0 7px 28px; color: var(--muted); }
+.ladder li::before { content: ''; position: absolute; left: 7px; top: 0; bottom: 0; width: 2px; background: var(--line-strong); }
+.ladder li:first-child::before { top: 50%; }
+.ladder li:last-child::before { bottom: 50%; }
+.ladder li::after { content: ''; position: absolute; left: 2px; top: 50%; width: 12px; height: 12px; margin-top: -6px; box-sizing: border-box; border-radius: 50%; background: var(--sheet); border: 2px solid var(--line-strong); }
+.ladder li.on { color: var(--text); }
+.ladder li.on::before { background: var(--accent); }
+.ladder li.on::after { background: var(--accent); border-color: var(--accent); }
+.ladder li.next { color: var(--text); }
+.ladder li.next::after { border-color: var(--accent); }
+.ladder small { display: block; font-size: 12.5px; color: var(--muted); }
+.ladder b { font-weight: 500; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.milestone { display: grid; gap: 2px; padding: 14px 16px; border-radius: 14px; background: var(--accent-soft); }
+.milestone small { color: var(--accent-text); }
+.milestone b { font: 500 20px/1.25 var(--f-display); }
