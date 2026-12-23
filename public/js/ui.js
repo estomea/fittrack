@@ -961,7 +961,7 @@ export function renderLibrary(ctx) {
   }
   const counts = { all: ctx.allExercises.length };
   for (const ex of ctx.allExercises) counts[ex.equipment] = (counts[ex.equipment] || 0) + 1;
-  const equipTabs = [['dumbbells', EQUIPMENT.dumbbells], ['machines', EQUIPMENT.machines], ['barbell', EQUIPMENT.barbell], ['bodyweight', EQUIPMENT.bodyweight], ['cardio', EQUIPMENT.cardio], ['all', 'Усі']]
+  const equipTabs = [['dumbbells', EQUIPMENT.dumbbells], ['kettlebells', EQUIPMENT.kettlebells], ['machines', EQUIPMENT.machines], ['barbell', EQUIPMENT.barbell], ['bodyweight', EQUIPMENT.bodyweight], ['cardio', EQUIPMENT.cardio], ['all', 'Усі']]
     .map(([id, label]) => `<button type="button" class="chip lib-tab${id === 'dumbbells' ? ' featured' : ''}${library.equip === id ? ' active' : ''}" data-action="lib-equip" data-value="${id}">${esc(label)} <span class="badge">${counts[id] || 0}</span></button>`).join('');
   const groups = [`<button type="button" class="group-btn${library.group === 'all' ? ' active' : ''}" data-action="lib-group" data-value="all">${renderBody({ detailed: false, viewBox: '0 0 200 410', cls: 'group-icon' })}Усі</button>`]
     .concat(Object.entries(GROUPS).map(([id, g]) => `<button type="button" class="group-btn${library.group === id ? ' active' : ''}" data-action="lib-group" data-value="${id}">${groupIcon(id)}${esc(g.name)}</button>`))
@@ -1464,7 +1464,7 @@ function renderTodayCard(input) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '2.11.0';
+export const APP_VERSION = '2.12.0';
 
 // ------------------------------------------------------ Telegram bot (2.1.0)
 
@@ -1703,7 +1703,7 @@ export function modalTechnique(ctx, ex) {
 export function modalPicker(ctx) {
   const p = ctx.picker;
   const title = p.purpose === 'replace' ? 'Замінити вправу' : 'Додати вправу';
-  const chips = [['all', 'Усі'], ['dumbbells', 'Гантелі'], ['machines', 'Тренажери'], ['barbell', 'Штанга'], ['bodyweight', 'Власна вага'], ['cardio', 'Кардіо']]
+  const chips = [['all', 'Усі'], ['dumbbells', 'Гантелі'], ['kettlebells', 'Гирі'], ['machines', 'Тренажери'], ['barbell', 'Штанга'], ['bodyweight', 'Власна вага'], ['cardio', 'Кардіо']]
     .map(([id, label]) => `<button type="button" class="chip${p.equip === id ? ' active' : ''}" data-action="pick-equip" data-value="${id}">${esc(label)}</button>`).join('');
   const body = `
     <input class="input" type="search" placeholder="Пошук…" data-input="pick-search" value="${esc(p.query)}" aria-label="Пошук вправи" autocomplete="off">
@@ -1828,10 +1828,11 @@ export function modalShare(share) {
 
 export function modalCustomExercise(ctx) {
   const c = ctx.cx;
+  const equipChips = Object.entries(EQUIPMENT).map(([id, name]) => `<button type="button" class="chip${c.equipment === id ? ' active' : ''}" data-action="cx-set" data-key="equipment" data-value="${id}" aria-pressed="${c.equipment === id}">${esc(name)}</button>`).join('');
   const muscleChips = Object.entries(MUSCLES).map(([id, name]) => `<button type="button" class="chip${c.primary.includes(id) ? ' active' : ''}" data-action="cx-muscle" data-value="${id}" aria-pressed="${c.primary.includes(id)}">${esc(name)}</button>`).join('');
   const body = `
     <label class="field"><span>Назва</span><input class="input" type="text" maxlength="100" data-input="cx-name" value="${esc(c.name)}" placeholder="Напр.: Жим гантелей сидячи без спинки"></label>
-    <label class="field"><span>Інвентар</span>${seg(Object.entries(EQUIPMENT).map(([id, n]) => [id, n.split(' ')[0]]), c.equipment, 'cx-set', 'equipment')}</label>
+    <div class="field"><span>Інвентар</span><div class="row wrap">${equipChips}</div></div>
     <label class="field"><span>Група</span><select class="input" data-change="cx-group">${Object.entries(GROUPS).map(([id, g]) => `<option value="${id}"${c.group === id ? ' selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label>
     <div class="field"><span>Основні м’язи</span><div class="row wrap">${muscleChips}</div></div>
     ${c.equipment === 'dumbbells' ? `<div class="field"><span>Гантелі</span>${seg([['pair', 'Дві гантелі (×2)'], ['single', 'Одна гантель']], c.dumbbellMode, 'cx-set', 'dumbbellMode')}</div>` : ''}

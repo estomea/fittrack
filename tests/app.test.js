@@ -1905,8 +1905,7 @@ describe('Muscle parts: chest, biceps, triceps (v2.3.0)', async () => {
   });
 
   test('39 new exercises: technique, alternatives and a unique animation', () => {
-    assert.equal(EXERCISES.length, 252);
-    assert.equal(new Set(EXERCISES.map((e) => e.id)).size, 252);
+    assert.equal(new Set(EXERCISES.map((e) => e.id)).size, EXERCISES.length);
     for (const g of ['chest', 'biceps', 'triceps']) {
       const list = EXERCISES.filter((e) => e.group === g);
       for (const e of list) {
@@ -2425,5 +2424,45 @@ describe('Workout picture (v2.11.0)', async () => {
     assert.match(ui.modalShare({ ...ready, canShare: true }), /data-action="share-send"/);
     assert.doesNotMatch(ui.modalShare({ ...ready, canShare: false }), /share-send/);
     assert.match(ui.modalShare(ready), /download="fittrack-2026-12-21\.png"/);
+  });
+});
+
+describe('More exercises and kettlebells (v2.12.0)', async () => {
+  const media = await import('../public/js/media.js');
+  const anatomy = await import('../public/js/svg-anatomy.js');
+  const ui = await import('../public/js/ui.js');
+  const { EQUIPMENT, GROUPS } = await import('../public/js/data.js');
+  const ctx = (library) => ({ settings: schema.sanitizeSettings({}), getEx, allExercises: EXERCISES, workouts: [], programs: PROGRAM_TEMPLATES, favorites: new Set(), notes: new Map(), library: { sub: 'exercises', equip: 'all', group: 'all', part: null, query: '', ...library } });
+
+  test('354 exercises, every one complete', () => {
+    assert.equal(EXERCISES.length, 354);
+    assert.equal(new Set(EXERCISES.map((e) => e.name)).size, 354, 'unique names');
+    for (const e of EXERCISES) {
+      assert.equal(e.steps.length, 4, e.id);
+      assert.ok(EQUIPMENT[e.equipment] && GROUPS[e.group], e.id);
+      assert.ok(e.primary.length && [...e.primary, ...e.secondary].every((m) => MUSCLE_IDS.includes(m)), e.id);
+      assert.ok(!e.primary.some((m) => e.secondary.includes(m)), `${e.id}: muscle listed twice`);
+      assert.ok(e.group === 'cardio' || e.primary.some((m) => GROUPS[e.group].muscles.includes(m)), `${e.id}: group without its muscle`);
+      assert.ok(anatomy.PATTERNS[e.anim], `${e.id}: ${e.anim}`);
+      assert.ok(e.alternatives.length && e.alternatives.every((a) => a !== e.id && getEx(a)), e.id);
+      assert.equal(media.exerciseMedia(e.id)?.kind, 'gif', e.id);
+    }
+  });
+
+  test('home groups are no longer thin', () => {
+    const home = (g) => EXERCISES.filter((e) => e.group === g && ['dumbbells', 'kettlebells', 'bodyweight'].includes(e.equipment)).length;
+    assert.ok(home('shoulders') >= 30 && home('legs') >= 45 && home('back') >= 20 && home('core') >= 30);
+  });
+
+  test('kettlebells: own tab in the library and in the picker, one bell counts once', () => {
+    const kb = EXERCISES.filter((e) => e.equipment === 'kettlebells');
+    assert.equal(kb.length, 16);
+    assert.ok(kb.every((e) => e.dumbbellMode === null));
+    assert.match(ui.renderLibrary(ctx({ equip: 'kettlebells' })), /data-action="lib-equip" data-value="kettlebells">Гирі <span class="badge">16</);
+    assert.equal(ui.filterExercises(ctx({ equip: 'kettlebells' })).length, 16);
+    assert.match(ui.modalPicker({ ...ctx({}), picker: { purpose: 'add', equip: 'kettlebells', query: '' } }), /data-value="kettlebells">Гирі</);
+    assert.equal(schema.cleanCustomExercise({ id: 'cx-kb', name: 'Моя гиря', equipment: 'kettlebells', group: 'legs', primary: ['quads'] }).equipment, 'kettlebells');
+    const w = makeWorkout('2026-12-23', [{ uid: 'a', exerciseId: 'kb-swing', sets: [makeSet({ weight: 16, reps: 10, dumbbellMode: null })] }]);
+    assert.equal(calc.workoutStats(w, getEx).tonnage, 160);
   });
 });
