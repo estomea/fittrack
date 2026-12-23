@@ -12,6 +12,7 @@ import { allMediaUrls, MEDIA_HOST } from './media.js';
 import { createBotClient } from './bot.js';
 import * as photos from './photos.js';
 import { cardData, makeCard, yearCards } from './share.js';
+import { buildSheets, makeTable } from './table.js';
 
 /** Static element ids of index.html (verified by the test suite). */
 export const VIEW_IDS = {
@@ -287,6 +288,26 @@ async function openShare(target, style) {
   openModal(ui.modalShare(share), 'share');
 }
 
+/** All workouts as an .xlsx file; full — with measurements, sleep and supplements. */
+async function openTable(full) {
+  const { workouts, measurements, sleep, supplements, supplementLogs } = state.raw;
+  const programs = allPrograms();
+  const sheets = buildSheets({ workouts, measurements, sleep, supplements, supplementLogs }, {
+    getEx, units: state.settings.units, full, title: (w) => ui.workoutTitle(w, programs).title,
+  });
+  if (!sheets[0].rows.length) { toast('Спершу завершіть хоча б одне тренування.'); return; }
+  dropShare();
+  const share = { kind: 'table', full, name: `fittrack-${todayKey()}.xlsx`, sheets: sheets.map((s) => ({ name: s.name, rows: s.rows.length })), file: null, url: '', canShare: false };
+  state.share = share;
+  openModal(ui.modalTable(share), 'share');
+  const file = await makeTable(sheets, share.name);
+  if (state.share !== share) return;
+  share.file = file;
+  share.url = URL.createObjectURL(file);
+  share.canShare = Boolean(navigator.canShare && navigator.canShare({ files: [file] }));
+  openModal(ui.modalTable(share), 'share');
+}
+
 function shareTarget() {
   const { kind, id, year, page } = state.share;
   return { kind, id, year, page };
@@ -298,7 +319,7 @@ async function sendShare() {
   try {
     await navigator.share({ files: [file] });
   } catch (err) {
-    if (err.name !== 'AbortError') toast('Не вдалося поділитися. Збережіть картку і надішліть її вручну.', 5000);
+    if (err.name !== 'AbortError') toast('Не вдалося поділитися. Збережіть файл і надішліть його вручну.', 5000);
   }
 }
 
@@ -1913,6 +1934,8 @@ async function onClick(e) {
     case 'year-open': await openShare({ kind: 'year', year: d.year, page: 'year' }, state.settings.theme === 'dark' ? 'dark' : 'light'); break;
     case 'share-style': if (state.share) await openShare(shareTarget(), d.value === 'dark' ? 'dark' : 'light'); break;
     case 'share-page': if (state.share) await openShare({ ...shareTarget(), page: d.value }, state.share.style); break;
+    case 'table-open': await openTable(false); break;
+    case 'table-full': await openTable(d.value === '1'); break;
     case 'share-send': await sendShare(); break;
     case 'photo-add': byId('file-photo').click(); break;
     case 'photo-pose': state.photos = { ...state.photos, pose: d.value, before: null, after: null }; renderView('profile'); break;

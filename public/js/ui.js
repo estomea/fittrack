@@ -1334,6 +1334,7 @@ export function renderProgress(ctx) {
       <p class="small cardio-note">Кардіо за 7 днів: <b>${cardio7.minutes} хв</b>${cardio7.km ? ` · <b>${esc(fmtNum(cardio7.km, 1))} км</b>` : ''} <span class="muted">(на карті — ноги: 1 підхід за кожні 10 хв)</span></p>
     </div>
     ${renderMonth(ctx)}
+    ${workouts.some((w) => w.finishedAt) ? '<button type="button" class="btn btn-block" data-action="table-open">Таблиця для Excel</button>' : ''}
     ${cardioRows ? `<div class="card flat">
       <div class="list-item"><h2>Кардіо</h2></div>
       <div class="list-item"><div class="mini-stats grow">
@@ -1606,7 +1607,7 @@ function renderTodayCard(input) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '2.13.0';
+export const APP_VERSION = '2.14.0';
 
 // ------------------------------------------------------ Telegram bot (2.1.0)
 
@@ -1760,6 +1761,9 @@ export function renderProfile(input) {
         <button type="button" class="btn grow" data-action="import">Імпорт .json</button>
       </div>
       ${ctx.lastExport ? `<p class="muted tiny">Останній експорт: ${esc(new Date(ctx.lastExport).toLocaleString('uk-UA'))}</p>` : ''}`)}
+    ${fold(ctx, 'table', 'Таблиця для Excel', 'Усі тренування одним файлом', `
+      <p class="muted small">Файл .xlsx для Excel або Google Таблиць: тренування, кожен підхід і рекорди. Щоб перенести дані на інший телефон, потрібна резервна копія, а не таблиця.</p>
+      <button type="button" class="btn btn-block" data-action="table-open">Зробити таблицю</button>`)}
     ${ctx.serverAvailable ? fold(ctx, 'sync', 'Синхронізація з сервером', 'Сервер доступний', `
         <label class="field"><span>Токен (якщо задано BACKUP_TOKEN на сервері)</span><input class="input" type="password" autocomplete="off" data-change="token" value="${esc(s.serverToken)}"></label>
         <div class="row">
@@ -1968,6 +1972,17 @@ export function modalShare(share) {
   const pages = share.pages && share.pages.length > 1 ? seg(share.pages, share.page, 'share-page') : '';
   return modalShell(title, `${pages}${preview}${seg(CARD_STYLES, share.style, 'share-style')}`,
     `${save}${share.canShare && share.url ? `<button type="button" class="btn btn-primary" data-action="share-send">${icon('share')} Поділитися</button>` : ''}`);
+}
+
+/** share: { kind: 'table', full, sheets: [{ name, rows }], url, canShare }. */
+export function modalTable(share) {
+  const list = (share.sheets || []).map((s) => `<div class="set-line"><div class="lbl">${esc(s.name)}</div><span class="muted">${s.rows} ${plural(s.rows, 'рядок', 'рядки', 'рядків')}</span></div>`).join('');
+  return modalShell('Таблиця для Excel', `
+    ${seg([['0', 'Лише тренування'], ['1', 'Усі дані']], share.full ? '1' : '0', 'table-full')}
+    <p class="muted small">${share.full ? 'Разом із замірами тіла, сном і добавками. Для себе, а не для пересилання.' : 'Без замірів тіла, сну й добавок, але з вашими нотатками до тренувань. Підходить, щоб надіслати тренеру чи другові.'}</p>
+    <div>${share.url ? list : '<p class="muted small">Готуємо файл…</p>'}</div>
+    <p class="muted small">Кожен розділ — окремий аркуш. Файл створюється на вашому пристрої й нікуди сам не надсилається.</p>`,
+  share.url ? `<a class="btn${share.canShare ? '' : ' btn-primary'}" href="${esc(share.url)}" download="${esc(share.name)}">Зберегти</a>${share.canShare ? `<button type="button" class="btn btn-primary" data-action="share-send">${icon('share')} Поділитися</button>` : ''}` : '');
 }
 
 export function modalCustomExercise(ctx) {

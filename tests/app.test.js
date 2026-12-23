@@ -2633,3 +2633,86 @@ describe('Moving a workout, program review, year summary (v2.13.0)', async () =>
     for (const n of [1, 2, 5, 12]) assert.ok(share.monthsLayout(n, 920, 1150).day >= 30);
   });
 });
+
+describe('Table for Excel (v2.14.0)', async () => {
+  const table = await import('../public/js/table.js');
+  const ui = await import('../public/js/ui.js');
+  const { inflateRawSync } = await import('node:zlib');
+  const opts = { getEx, units: 'kg', title: (w) => w.name };
+  const done = (date, list, o = {}) => ({ ...makeWorkout(date, list.map(([exerciseId, ...sets], i) => ({ uid: `u${i}`, exerciseId, sets }))), id: `t-${date}`, name: 'День A', ...o });
+  const data = {
+    workouts: [
+      done('2026-12-23', [
+        ['db-bench-flat', makeSet({ type: 'W', weight: 10, reps: 12, dumbbellMode: 'pair' }), makeSet({ weight: 20, reps: 10, effort: 3, dumbbellMode: 'pair' }), makeSet({ weight: 20, reps: 8, completed: false })],
+        ['bw-plank', makeSet({ weight: 0, reps: 45, dumbbellMode: null })],
+        ['c-walk', makeSet({ weight: 0, reps: 30, dist: 2.5, level: 4, dumbbellMode: null })],
+      ], { notes: '=1+1 <b>&"\u0001' }),
+      done('2026-12-21', [['db-bench-flat', makeSet({ weight: 17.5, reps: 10 })]]),
+      done('2026-12-20', [['db-bench-flat', makeSet({ weight: 99, reps: 10 })]], { deletedAt: '2026-12-20T10:00:00.000Z' }),
+    ],
+    measurements: [{ id: 'm', date: '2026-12-20', bodyweight: 70.5, waist: null, deletedAt: null }],
+    sleep: [{ id: '2026-12-20', date: '2026-12-20', bedtime: '23:00', wakeTime: '07:30', minutes: 510, quality: 4, notes: '', deletedAt: null }],
+    supplements: [{ id: 's', name: 'Креатин', dose: '5 г', times: ['09:00'], deletedAt: null }],
+    supplementLogs: [{ id: 'l', date: '2026-12-20', supplementId: 's', slot: 0, deletedAt: null }],
+  };
+  const sheet = (list, name) => list.find((s) => s.name === name);
+
+  test('sheets: every completed set, oldest first, deleted workouts are left out', () => {
+    const list = table.buildSheets(data, opts);
+    assert.deepEqual(list.map((s) => s.name), ['Тренування', 'Підходи', 'Рекорди', 'Кардіо']);
+    for (const s of table.buildSheets(data, { ...opts, full: true })) for (const r of s.rows) assert.equal(r.length, s.columns.length, s.name);
+    assert.deepEqual(sheet(list, 'Тренування').rows.map((r) => r[0].date), ['2026-12-21', '2026-12-23']);
+    const sets = sheet(list, 'Підходи').rows;
+    assert.equal(sets.length, 4);
+    const [, warm, work, plank] = sets;
+    assert.deepEqual(warm.slice(5, 14), [null, 'Розминка', 10, 20, 12, null, null, null, null]);
+    assert.deepEqual(work.slice(5, 14), [1, 'Робочий підхід', 20, 40, 10, null, 400, 53.3, 'Важко']);
+    assert.deepEqual([plank[9], plank[10]], [null, 45], 'a hold is seconds, not reps');
+    assert.deepEqual(sheet(list, 'Кардіо').rows[0].slice(3), [30, 2.5, 5, 4]);
+    const bench = sheet(list, 'Рекорди').rows.find((r) => r[0] === getEx('db-bench-flat').name);
+    assert.deepEqual([bench[2], bench[3], bench[4].date], [40, 10, '2026-12-23']);
+  });
+
+  test('body data only on request; pounds are converted', () => {
+    const names = table.buildSheets(data, { ...opts, full: true }).map((s) => s.name);
+    assert.deepEqual(names.slice(4), ['Заміри', 'Сон', 'Добавки']);
+    const lbs = sheet(table.buildSheets(data, { ...opts, units: 'lbs' }), 'Підходи');
+    assert.equal(lbs.rows[2][7], 44.09);
+    assert.match(lbs.columns[7][0], /фунти/);
+  });
+
+  test('xlsx: valid archive, dates as numbers, notes stay text', async () => {
+    assert.deepEqual([0, 25, 26, 701, 702].map(table.columnName), ['A', 'Z', 'AA', 'ZZ', 'AAA']);
+    assert.equal(table.excelDate('2026-12-23'), 46379);
+    assert.equal(table.crc32(new TextEncoder().encode('123456789')), 0xCBF43926);
+    const file = await table.makeTable(table.buildSheets(data, opts), 'fittrack.xlsx');
+    assert.equal(file.type, table.XLSX_TYPE);
+    const buf = Buffer.from(await file.arrayBuffer());
+    const files = {};
+    let at = buf.readUInt32LE(buf.length - 6);
+    for (let i = 0; i < buf.readUInt16LE(buf.length - 12); i += 1) {
+      assert.equal(buf.readUInt32LE(at), 0x02014B50);
+      const [method, crc, packed, size, nameLen] = [buf.readUInt16LE(at + 10), buf.readUInt32LE(at + 16), buf.readUInt32LE(at + 20), buf.readUInt32LE(at + 24), buf.readUInt16LE(at + 28)];
+      const local = buf.readUInt32LE(at + 42);
+      const body = buf.subarray(local + 30 + nameLen, local + 30 + nameLen + packed);
+      const raw = method === 8 ? inflateRawSync(body) : body;
+      assert.equal(raw.length, size);
+      assert.equal(table.crc32(raw), crc);
+      files[buf.toString('utf8', at + 46, at + 46 + nameLen)] = raw.toString('utf8');
+      at += 46 + nameLen;
+    }
+    assert.equal(Object.keys(files).length, 10);
+    assert.match(files['xl/worksheets/sheet1.xml'], /<c r="A2" s="2"><v>46377<\/v><\/c>/);
+    assert.match(files['xl/sharedStrings.xml'], /=1\+1 &lt;b&gt;&amp;&quot;<\/t>/);
+    assert.doesNotMatch(Object.values(files).join(''), /<f>/);
+  });
+
+  test('screens: button in analytics and settings, private data off by default', () => {
+    const html = ui.modalTable({ kind: 'table', full: false, sheets: [{ name: 'Тренування', rows: 2 }], url: 'blob:x', name: 'a.xlsx', canShare: true });
+    assert.match(html, /download="a\.xlsx"/);
+    assert.match(html, /data-action="share-send"/);
+    assert.match(html, /2 рядки/);
+    assert.match(html, /Без замірів тіла/);
+    assert.doesNotMatch(ui.modalTable({ kind: 'table', full: true, sheets: [], url: '' }), /share-send/);
+  });
+});
