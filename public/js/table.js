@@ -3,7 +3,7 @@
 // an .xlsx file is a ZIP archive with a few XML files.
 
 import {
-  workoutStats, setTonnage, setMetrics, effectiveWeight, epley1RM, isWorkingSet, personalRecords, workoutSortKey,
+  workoutStats, setTonnage, effectiveWeight, epley1RM, isWorkingSet, personalRecords, workoutSortKey,
   cardioSeconds, cardioSpeed, toDisplay,
 } from './calc.js';
 import { GROUPS, EQUIPMENT, SET_TYPES } from './data.js';

@@ -1216,7 +1216,6 @@ body, main#views { overflow-x: clip; }
 .hm-link:active { color: var(--text); }
 .review-item { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .review-item + .review-item { padding-top: 4px; }
-.review-line { margin-top: 12px; }
 
 /* 2.15: план віджимань, шкала піднятого */
 .push-card { display: flex; align-items: center; gap: 12px; }
@@ -1251,3 +1250,43 @@ body, main#views { overflow-x: clip; }
 .milestone { display: grid; gap: 2px; padding: 14px 16px; border-radius: 14px; background: var(--accent-soft); }
 .milestone small { color: var(--accent-text); }
 .milestone b { font: 500 20px/1.25 var(--f-display); }
+
+/* 2.15.1: вирівнювання, відступи, вузькі екрани */
+.row-between > h2 { margin: 0; }
+.prog-card > .row-between { margin-bottom: 6px; }
+.card-pad + p.card-pad { padding-top: 0; }
+.prog-actions { align-items: center; }
+.prog-actions > .tiny { flex: 1 0 100%; }
+.plate-cell { padding: 10px 8px 8px; }
+.plates-grid .mini-stepper { width: 100%; grid-template-columns: minmax(0, 1fr) 24px minmax(0, 1fr); }
+/* кнопка просто на фоні екрана: біла, інакше вона зливається з ним */
+[id^='view-'] > .btn:not(.btn-primary):not(.btn-ghost):not(.btn-danger), .search-row > .icon-btn { background: var(--card); }
+p.muted + .grid-2 { margin-top: 10px; }
+.tabbar { background: color-mix(in srgb, var(--chrome) 97%, transparent); }
+@media (max-width: 370px) {
+  .cal-grid { gap: 3px; }
+  .cal-day { min-width: 0; min-height: 0; }
+  .sf-x { display: none; }
+  .set-head { grid-template-columns: 26px minmax(0, 1fr) 46px 44px; }
+  .set-head.bw { grid-template-columns: 26px minmax(0, 1fr) 44px; }
+  .set-row { grid-template-columns: 26px minmax(0, 1fr) 44px; }
+  .set-type { width: 26px; }
+  .set-row .check-btn { width: 44px; height: 44px; }
+  .sf-btn { flex-basis: 30px; width: 30px; }
+  .sf-group.reps { flex-basis: 46px; }
+  .stepper { grid-template-columns: 38px 38px minmax(50px, 1fr) 38px 38px; gap: 4px; }
+  .se-row { grid-template-columns: 44px minmax(0, 1fr); }
+  .se-meta > * { flex: 1 1 100%; }
+  .se-meta .seg button { min-width: 0; padding: 0 6px; }
+  .se-actions .btn { padding: 0 8px; }
+  .row.wrap > .btn { padding: 0 8px; font-size: 14px; }
+}
+/* таймер відпочинку: довгий підпис не виштовхує кнопки за край */
+#rest-timer > * { min-width: 0; }
+#rest-timer .rt-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 370px) {
+  #rest-timer { grid-template-columns: 44px minmax(0, 1fr) 44px 44px; }
+  #rest-timer .icon-btn { width: 44px; height: 44px; flex-basis: 44px; }
+  .cal-day.today::after { bottom: 3px; width: 4px; height: 4px; margin-left: -2px; }
+}
+@media (max-width: 340px) { #rest-timer .rt-label { display: none; } }

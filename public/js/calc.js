@@ -875,7 +875,7 @@ function bestResult(sets, ex) {
 /** The corrected record: same id, moved start time, new end; unticked sets are dropped. */
 export function correctedWorkout(d, original, getEx) {
   const minutes = d.edit.minutes;
-  const { edit, ...w } = d;
+  const { edit: _edit, ...w } = d;
   let { startedAt, finishedAt } = original;
   if (w.date !== original.date || !startedAt) {
     const at = parseDateKey(w.date);

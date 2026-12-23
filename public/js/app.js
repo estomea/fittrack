@@ -579,7 +579,7 @@ function finishPushSet() {
   if (cur.kind === 'test' && !sets[0]) { toast('Введіть, скільки віджимань вийшло.'); return; }
   const result = { ...cur, sets };
   savePush({ log: [...p.log, result], current: null });
-  releaseWakeLock();
+  if (!state.draft) releaseWakeLock();
   vibrate([60, 60, 120]);
   state.push = { screen: 'end', result };
   showPush();
@@ -1208,7 +1208,7 @@ function tickRest() {
     t.running = false;
     clearInterval(t.tick);
     byId('rest-timer').classList.add('done');
-    byId('rt-label').textContent = 'Час! Наступний підхід';
+    byId('rt-label').textContent = 'Час підходу!';
     beep();
     vibrate([200, 100, 200, 100, 300]);
     t.hideTimeout = setTimeout(stopRest, 6000);

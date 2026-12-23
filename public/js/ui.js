@@ -657,7 +657,7 @@ function supersetLetters(exercises) {
 /** Value shown in an inline weight field (display units, empty when 0). */
 function weightField(set, units) {
   const w = Number(set.weight) || 0;
-  return w > 0 ? String(round(toDisplay(w, units), 2)) : '';
+  return w > 0 ? String(round(toDisplay(w, units), 2)).replace('.', ',') : ''; // a comma, as everywhere in the app; both are accepted
 }
 
 /** Step of the inline −/+ buttons, in display units. */
@@ -689,7 +689,7 @@ function renderSetRow(ctx, we, ex, s, working, prevSet) {
     const minutes = run ? Math.floor(elapsed / 60) : s.reps;
     const timer = `<button type="button" class="sf-timer cardio-timer${run ? ' running' : ''}" data-action="cardio-timer" ${ids} aria-label="${run ? 'Зупинити секундомір і записати час' : 'Запустити секундомір'}"><span data-role="cardio-clock">${run ? esc(fmtClock(elapsed)) : '▶'}</span></button>`;
     const minInput = `<input class="sf-input" type="text" inputmode="numeric" autocomplete="off" maxlength="3" data-input="row-reps" ${ids} value="${esc(minutes || '')}" placeholder="хв" aria-label="Час, хвилин"${run ? ' readonly' : ''}>`;
-    const kmInput = `<input class="sf-input" type="text" inputmode="decimal" autocomplete="off" maxlength="6" data-input="row-dist" ${ids} value="${esc(Number(s.dist) > 0 ? String(s.dist) : '')}" placeholder="км" aria-label="Дистанція, км">`;
+    const kmInput = `<input class="sf-input" type="text" inputmode="decimal" autocomplete="off" maxlength="6" data-input="row-dist" ${ids} value="${esc(Number(s.dist) > 0 ? String(s.dist).replace('.', ',') : '')}" placeholder="км" aria-label="Дистанція, км">`;
     const extra = ex.cardioExtra
       ? `<input class="sf-input" type="text" inputmode="decimal" autocomplete="off" maxlength="4" data-input="row-level" ${ids} value="${esc(Number(s.level) > 0 ? String(s.level) : '')}" placeholder="${ex.cardioExtra === 'incline' ? '%' : 'рів.'}" aria-label="${ex.cardioExtra === 'incline' ? 'Нахил, %' : 'Рівень опору'}">`
       : '';
@@ -1128,7 +1128,7 @@ function reviewLine(ctx, program) {
   const r = programReview(ctx.workouts, program, ctx.settings, ctx.getEx, ctx.today);
   if (!r) return '';
   const text = r.left ? `Тиждень ${r.weeks + 1} з ${REVIEW_WEEKS}` : `Програмі ${r.weeks} ${plural(r.weeks, 'тиждень', 'тижні', 'тижнів')}`;
-  return `<div class="row-between review-line"><span class="muted small">${text}</span><button type="button" class="btn btn-sm" data-action="review-open">Огляд програми</button></div>`;
+  return `<span class="tiny muted">${text}</span><button type="button" class="btn btn-sm accent-btn" data-action="review-open">Огляд програми</button>`;
 }
 
 function renderPrograms(ctx) {
@@ -1138,8 +1138,8 @@ function renderPrograms(ctx) {
       <div class="row-between"><h2>${esc(p.name)}</h2>${p.id === active ? '<span class="active-tag">● Активна</span>' : ''}</div>
       ${p.description ? `<p class="muted small">${esc(p.description)}</p>` : ''}
       <div class="prog-days">${p.days.map((d) => `<span class="chip">${esc(d.name)} <span class="badge">${d.exercises.length}</span></span>`).join('')}</div>
-      ${p.id === active ? reviewLine(ctx, p) : ''}
       <div class="prog-actions">
+        ${p.id === active ? reviewLine(ctx, p) : ''}
         ${p.id !== active ? `<button type="button" class="btn btn-sm accent-btn" data-action="prog-activate" data-id="${esc(p.id)}">Зробити активною</button>` : ''}
         <button type="button" class="btn btn-sm" data-action="prog-dup" data-id="${esc(p.id)}">${icon('copy')} Дублювати</button>
         ${p.template ? '<span class="muted tiny">Шаблон: щоб змінити, створіть копію</span>' : `
@@ -1555,7 +1555,7 @@ function renderSupplements(ctx) {
       <button type="button" class="icon-btn" data-action="supp-del" data-id="${esc(s.id)}" aria-label="Видалити ${esc(s.name)}">${icon('trash')}</button></div>`).join('');
   return `
     <div class="card stack">
-      <div class="row-between"><h2>Сьогодні</h2><b class="supp-count">${day.taken}/${day.total}</b></div>
+      <div class="row-between"><h2>Сьогодні</h2>${day.total ? `<b class="supp-count">${day.taken}/${day.total}</b>` : ''}</div>
       ${day.total ? `<div class="hero-bar supp-bar"><div class="hero-fill w${pctWidth}"></div></div>
         <div class="supp-list">${day.items.map((i) => suppCheckItem(i)).join('')}</div>`
     : `<p class="muted small">${ctx.supplements.length ? 'На сьогодні прийомів не заплановано.' : 'Додайте свої добавки чи вітаміни — і відмічайте прийом одним дотиком.'}</p>`}
@@ -1610,7 +1610,7 @@ function renderTodayCard(input) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '2.15.0';
+export const APP_VERSION = '2.15.1';
 
 // ------------------------------------------------------ Telegram bot (2.1.0)
 
@@ -1764,7 +1764,7 @@ export function renderProfile(input) {
         <button type="button" class="btn grow" data-action="import">Імпорт .json</button>
       </div>
       ${ctx.lastExport ? `<p class="muted tiny">Останній експорт: ${esc(new Date(ctx.lastExport).toLocaleString('uk-UA'))}</p>` : ''}`)}
-    ${fold(ctx, 'table', 'Таблиця для Excel', 'Усі тренування одним файлом', `
+    ${fold(ctx, 'table', 'Таблиця для Excel', 'Файл .xlsx', `
       <p class="muted small">Файл .xlsx для Excel або Google Таблиць: тренування, кожен підхід і рекорди. Щоб перенести дані на інший телефон, потрібна резервна копія, а не таблиця.</p>
       <button type="button" class="btn btn-block" data-action="table-open">Зробити таблицю</button>`)}
     ${ctx.serverAvailable ? fold(ctx, 'sync', 'Синхронізація з сервером', 'Сервер доступний', `
