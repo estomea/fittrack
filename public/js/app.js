@@ -4,7 +4,7 @@
 
 import * as calc from './calc.js';
 import { EXERCISES, PROGRAM_TEMPLATES, REGIONS } from './data.js';
-import { uid, nowISO, countLive, sanitizeYoutubeUrl, isValidYoutubeInput, cleanTime, supplementLogId } from './schema.js';
+import { uid, nowISO, countLive, cleanWorkout, sanitizeYoutubeUrl, isValidYoutubeInput, cleanTime, supplementLogId } from './schema.js';
 import * as storage from './storage.js';
 import * as ui from './ui.js';
 import { phaseFrame, exerciseLoad, bodySprite } from './svg-anatomy.js';
@@ -65,7 +65,7 @@ const state = {
   library: { sub: 'exercises', equip: 'dumbbells', group: 'all', part: null, query: '' },
   builder: null,
   calendar: { year: 2026, month: 0, selected: null },
-  progress: { exerciseId: null, muscle: null, point: null },
+  progress: { exerciseId: null, muscle: null, point: null, month: null },
   picker: null,
   cx: null,
   plate: null,
@@ -506,7 +506,10 @@ function beginDraft(draft) {
 
 function withDraftCheck(fn) {
   if (!state.draft) { fn(); return; }
-  confirmModal({ title: 'Активне тренування', text: 'У вас уже є незавершене тренування. Замінити його новим? Поточні дані буде втрачено.', confirmLabel: 'Замінити', danger: true }, () => {
+  const text = state.draft.edit
+    ? 'Ви виправляєте минуле тренування і ще не зберегли зміни. Почати нове без збереження? Саме тренування залишиться як було.'
+    : 'У вас уже є незавершене тренування. Замінити його новим? Поточні дані буде втрачено.';
+  confirmModal({ title: state.draft.edit ? 'Незбережені зміни' : 'Активне тренування', text, confirmLabel: state.draft.edit ? 'Почати нове' : 'Замінити', danger: true }, () => {
     storage.clearDraft();
     state.draft = null;
     fn();
@@ -621,6 +624,7 @@ function completeSet(we, set) {
   persistDraft();
   const ex = getEx(we.exerciseId);
   if (state.cardioRun && state.cardioRun.setId === set.id) stopCardioRun();
+  if (state.draft.edit) { vibrate(10); return; } // a past workout: no rest, no questions
   if (ex && ex.measure === 'cardio') {
     // No rest timer after cardio.
   } else if (!calc.nextStep(state.draft.exercises, we.uid, we.sets.indexOf(set))) {
@@ -650,7 +654,7 @@ function completeSet(we, set) {
  * partner, the next exercise or (when everything is done) the «finish» button is scrolled to.
  */
 function moveToNext(we, set) {
-  if (!state.draft || state.tab !== 'workout') return;
+  if (!state.draft || state.draft.edit || state.tab !== 'workout') return;
   const next = calc.nextStep(state.draft.exercises, we.uid, we.sets.indexOf(set));
   if (next && next.uid === we.uid) return;
   const view = byId(VIEW_IDS.workout);
@@ -763,6 +767,83 @@ function commitEditing() {
   afterDraftChange();
   moveToNext(we, set);
 }
+
+// --------------------------------------------- correcting a past workout
+
+function startEdit(id) {
+  const w = state.workouts.find((x) => x.id === id);
+  if (!w) return;
+  if (state.draft) {
+    if (state.draft.id === id) { state.tab = 'workout'; state.workoutScreen = 'active'; render(); window.scrollTo(0, 0); return; }
+    toast(state.draft.edit ? 'Спочатку збережіть або скасуйте попереднє виправлення' : 'Спочатку завершіть поточне тренування', 4000);
+    return;
+  }
+  const copy = structuredClone(w);
+  state.openDone.clear();
+  state.draft = { ...copy, finishedAt: null, edit: { minutes: calc.workoutStats(w, getEx).minutes } };
+  state.editing = null;
+  persistDraft();
+  state.tab = 'workout';
+  state.workoutScreen = 'active';
+  render();
+  window.scrollTo(0, 0);
+}
+
+function closeEdit(date) {
+  if (state.cardioRun) { clearInterval(state.cardioRun.tick); state.cardioRun = null; }
+  stopHold(false);
+  storage.clearDraft();
+  state.draft = null;
+  state.editing = null;
+  state.effort = null;
+  state.workoutScreen = 'home';
+  state.prSet = new Set();
+  const [y, m] = date.split('-').map(Number);
+  state.calendar = { year: y, month: m - 1, selected: date };
+  state.analytics = 'calendar';
+  state.tab = 'progress';
+  render();
+  window.scrollTo(0, 0);
+}
+
+function scrollToMonth() {
+  const el = qs('#month');
+  if (el) el.scrollIntoView({ block: 'start' });
+}
+
+function saveEdit() {
+  const d = state.draft;
+  if (!d || !d.edit) return;
+  if (state.cardioRun) stopCardioRun();
+  const original = state.workouts.find((w) => w.id === d.id);
+  if (!original) { toast('Це тренування вже видалено'); closeEdit(d.date); return; }
+  const sets = d.exercises.flatMap((e) => e.sets);
+  if (!sets.some((s) => s.completed)) { toast('Немає жодного виконаного підходу. Щоб прибрати тренування, видаліть його в календарі.', 5000); return; }
+  const save = async () => {
+    try {
+      const saved = await storage.saveRecord('workouts', calc.correctedWorkout(d, original, getEx));
+      await refreshData();
+      closeEdit(saved.date);
+      toast('Зміни збережено, рекорди перераховано');
+    } catch (err) {
+      toast(`Не вдалося зберегти: ${err.message}`, 5000);
+    }
+  };
+  const pending = sets.filter((s) => !s.completed).length;
+  if (!pending) return save();
+  return confirmModal({ title: 'Зберегти зміни', text: `Підходи без позначки ✓ (${pending}) не буде збережено. Продовжити?`, confirmLabel: 'Зберегти' }, save);
+}
+
+function cancelEdit() {
+  const d = state.draft;
+  if (!d || !d.edit) return;
+  const original = state.workouts.find((w) => w.id === d.id);
+  const same = original && JSON.stringify(cleanCopy(calc.correctedWorkout(d, original, getEx))) === JSON.stringify(cleanCopy(original));
+  if (!original || same) { closeEdit(original ? original.date : d.date); return; }
+  confirmModal({ title: 'Скасувати зміни', text: 'Тренування залишиться таким, як було до виправлення.', confirmLabel: 'Скасувати зміни', danger: true }, () => closeEdit(original.date));
+}
+
+const cleanCopy = (w) => ({ ...cleanWorkout(w), updatedAt: '' });
 
 async function finishWorkout() {
   const d = state.draft;
@@ -1708,6 +1789,17 @@ async function onClick(e) {
       break;
     case 'repeat-workout': repeatWorkout(d.id); break;
     case 'finish-workout': finishWorkout(); break;
+    case 'edit-workout': startEdit(d.id); break;
+    case 'edit-save': await saveEdit(); break;
+    case 'edit-cancel': cancelEdit(); break;
+    case 'month-go': state.progress.month = d.month; renderView('progress'); break;
+    case 'month-open':
+      state.progress.month = d.month;
+      state.analytics = 'overview';
+      state.tab = 'progress';
+      render();
+      scrollToMonth();
+      break;
     case 'discard-workout': discardWorkout(); break;
     case 'add-exercise': openPicker('add'); break;
 
@@ -1881,6 +1973,7 @@ async function onClick(e) {
     case 'delete-workout':
       confirmModal({ title: 'Видалити тренування', text: 'Тренування буде видалено з історії. Продовжити?', confirmLabel: 'Видалити', danger: true }, async () => {
         await storage.softDelete('workouts', d.id);
+        if (state.draft && state.draft.edit && state.draft.id === d.id) { storage.clearDraft(); state.draft = null; state.editing = null; state.workoutScreen = 'home'; }
         await refreshData();
         renderView('progress');
         toast('Тренування видалено');
@@ -2189,6 +2282,17 @@ function onChange(e) {
       saveSettings({ [el.dataset.key]: el.checked });
       if (el.dataset.key === 'wakeLock') { if (el.checked) requestWakeLock(); else releaseWakeLock(); }
       break;
+    case 'edit-date':
+      if (state.draft && state.draft.edit) {
+        if (el.value && el.value <= todayKey()) { state.draft.date = el.value; afterDraftChange(); } else { el.value = state.draft.date; toast('Дата не може бути в майбутньому'); }
+      }
+      break;
+    case 'edit-minutes':
+      if (state.draft && state.draft.edit) {
+        state.draft.edit.minutes = Math.min(1440, Math.max(0, Math.round(Number(el.value.replace(',', '.')) || 0)));
+        afterDraftChange();
+      }
+      break;
     case 'photo-date': if (state.photoForm && el.value && el.value <= todayKey()) state.photoForm.date = el.value; break;
     case 'photo-before': state.photos.before = el.value; renderView('profile'); break;
     case 'photo-after': state.photos.after = el.value; renderView('profile'); break;
@@ -2300,8 +2404,11 @@ async function boot() {
   if (state.builder) state.library.sub = 'programs';
   state.draft = storage.loadDraft();
   if (state.draft) {
-    state.prSet = calc.detectPRs(state.draft, state.workouts, getEx);
-    requestWakeLock();
+    if (state.draft.edit && !state.workouts.some((w) => w.id === state.draft.id)) { storage.clearDraft(); state.draft = null; }
+    else {
+      state.prSet = calc.detectPRs(state.draft, state.workouts, getEx);
+      if (!state.draft.edit) requestWakeLock();
+    }
   }
 
   document.addEventListener('click', (e) => { onClick(e).catch((err) => toast(`${err.message}${errorWhere(err)}`, 6000)); });

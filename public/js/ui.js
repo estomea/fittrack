@@ -6,7 +6,7 @@
 
 import {
   fmtNum, fmtWeight, fmtTonnage, toDisplay, unitLabel, dumbbellHint, weightInMode,
-  weightSteps, shortenDay, dayMinutes, exerciseShares, backupReminder, exerciseDone, lastPerformance, matchPrevSet, progressionAdvice, workoutStats, weeklyStreak, dayStatus, monthGrid, regionLoad, heatColor, heatLevel,
+  weightSteps, addMonths, monthSummary, workoutSortKey, shortenDay, dayMinutes, exerciseShares, backupReminder, exerciseDone, lastPerformance, matchPrevSet, progressionAdvice, workoutStats, weeklyStreak, dayStatus, monthGrid, regionLoad, heatColor, heatLevel,
   personalRecords, exerciseSeries, calcPlates, parseDateKey, round, supersetInfo, fmtClock, gymStepKg,
   weekStrip, monthConsistency, nextPlannedDay, planForDate, fmtPace, fmtCardio, fmtPaceSpeed, cardioSeconds,
   cardioSummary, cardioSessions, fmtDuration, sleepMinutes, sleepSummary, supplementDay, supplementAdherence,
@@ -291,7 +291,7 @@ function renderHome(ctx) {
     const done = ctx.draft.exercises.reduce((n, e) => n + e.sets.filter((x) => x.completed).length, 0);
     const t = heroTitle(workoutTitle(ctx.draft, ctx.programs).title);
     hero = {
-      when: `Йде тренування${t.lead ? `, ${t.lead}` : ''}`, title: t.title, body: groups(list, t.title), load: plannedLoad(list, getEx),
+      when: `${ctx.draft.edit ? 'Незбережене виправлення' : 'Йде тренування'}${t.lead ? `, ${t.lead}` : ''}`, title: t.title, body: groups(list, t.title), load: plannedLoad(list, getEx),
       meta: meta([['Вправи', of(ctx.draft.exercises.filter(exerciseDone).length, ctx.draft.exercises.length)], ['Підходи', of(done, total)]]),
       pct: total ? done / total : 0,
       buttons: '<button type="button" class="hm-start" data-action="open-active">Продовжити</button>',
@@ -345,6 +345,7 @@ function renderHome(ctx) {
       ${body ? `<div><b>${esc(fmtNum(body.bodyweight, 1))}<i>кг</i></b><span>вага тіла</span></div>` : `<div><b>${workouts.length}</b><span>${plural(workouts.length, 'тренування', 'тренування', 'тренувань')} усього</span></div>`}
     </section>
     ${renderBackupCard(ctx)}
+    ${renderMonthCard(ctx)}
     ${renderTodayCard(ctx)}
     <details class="card fold" data-fold="start-other"${ctx.folds && ctx.folds.has('start-other') ? ' open' : ''}>
       <summary><span class="fold-name">Інше тренування</span><span class="fold-sum">${program ? esc(program.name) : ''}</span></summary>
@@ -468,11 +469,37 @@ export function modalDayPlan(ctx, edit) {
   return modalShell(fmtDayTitle(key), body, foot);
 }
 
+/** A past workout being corrected: no clock, no rest timer, no advice — only the record itself. */
+function renderEditWorkout(ctx, stats, letters) {
+  const { draft, today } = ctx;
+  const key = workoutSortKey(draft);
+  // «Last time» must mean the workout before this one, not the newest one.
+  const past = { ...ctx, workouts: ctx.workouts.filter((w) => workoutSortKey(w) < key) };
+  const cards = draft.exercises.map((we) => renderExerciseCard(past, we, letters)).join('');
+  return `
+    <div class="wk-topbar"><button type="button" class="back-btn" data-action="edit-cancel">${icon('chevL')} Скасувати зміни</button></div>
+    <div class="card wk-header">
+      <div class="row-between"><div class="grow"><div class="muted small">Виправлення</div><div class="ex-title">${esc(workoutTitle(draft, ctx.programs).title)}</div></div>
+      <button type="button" class="btn btn-primary" data-action="edit-save">Зберегти</button></div>
+    </div>
+    <div class="card stack">
+      <div class="ed-grid">
+        <label class="field"><span>Дата</span><input class="input" type="date" data-change="edit-date" value="${esc(draft.date)}" max="${esc(today)}"></label>
+        <label class="field"><span>Тривалість, хв</span><input class="input" type="text" inputmode="numeric" maxlength="4" data-change="edit-minutes" value="${esc(draft.edit.minutes || '')}" placeholder="0"></label>
+      </div>
+      <p class="muted small">Торкніться вправи, щоб змінити вагу чи повтори. ${stats.sets} ${plural(stats.sets, 'підхід', 'підходи', 'підходів')}, ${esc(fmtTonnage(stats.tonnage, ctx.settings.units))}.</p>
+    </div>
+    <div class="wk-edit">${cards}</div>
+    <button type="button" class="btn btn-block btn-lg" data-action="add-exercise">${icon('plus')} Додати вправу</button>
+    <button type="button" class="btn btn-primary btn-lg btn-block" data-action="edit-save">Зберегти зміни</button>`;
+}
+
 function renderActiveWorkout(ctx) {
   const { draft, settings, getEx } = ctx;
   const units = settings.units;
   const stats = workoutStats(draft, getEx);
   const letters = supersetLetters(draft.exercises);
+  if (draft.edit) return renderEditWorkout(ctx, stats, letters);
   const cards = draft.exercises.map((we) => renderExerciseCard(ctx, we, letters)).join('');
   const head = workoutTitle(draft, ctx.programs);
   return `
@@ -610,7 +637,7 @@ function adviceText(tip, target, ex, units) {
 /** Goal of the program and what to do today to progress. */
 function renderGoal(ctx, we, ex, prev) {
   const t = we.target;
-  if (!t || ex.measure === 'cardio') return '';
+  if (!t || ex.measure === 'cardio' || ctx.draft.edit) return '';
   const tip = progressionAdvice(ex, t, prev && prev.sets, ctx.settings);
   const range = t.min === t.max ? t.min : `${t.min}–${t.max}`;
   return `<div class="ex-goal${tip && tip.kind === 'up' ? ' up' : ''}"><b>Ціль: ${t.sets} × ${range}${ex.measure === 'time' ? ' с' : ''}</b>${ex.perSide ? ' на кожну сторону' : ''}${tip ? `<span>${adviceText(tip, t, ex, ctx.settings.units)}</span>` : ''}</div>`;
@@ -900,7 +927,8 @@ export function renderWorkoutDetail(ctx, w) {
       <div class="wk-stats"><div class="wk-stat"><b>${esc(fmtTonnage(stats.tonnage, units))}</b><span>Тоннаж</span></div><div class="wk-stat"><b>${stats.sets}</b><span>Підходи</span></div><div class="wk-stat"><b>${stats.reps}</b><span>Повторення</span></div>${stats.km > 0 ? `<div class="wk-stat"><b>${esc(fmtNum(stats.km, 2))}</b><span>Км</span></div>` : ''}</div>
       <div>${exHtml}</div>
       <div class="row wrap">
-        <button type="button" class="btn btn-primary grow" data-action="repeat-workout" data-id="${esc(w.id)}">Повторити тренування</button>
+        <button type="button" class="btn btn-primary grow" data-action="repeat-workout" data-id="${esc(w.id)}">Повторити</button>
+        <button type="button" class="btn grow" data-action="edit-workout" data-id="${esc(w.id)}">${icon('pencil')} Змінити</button>
         <button type="button" class="btn btn-danger" data-action="delete-workout" data-id="${esc(w.id)}">${icon('trash')}</button>
       </div>
     </div>`;
@@ -1039,6 +1067,79 @@ export function renderBuilder(ctx) {
 
 // =========================================================== PROGRESS
 
+const monthName = (month) => MONTHS[Number(month.slice(5)) - 1];
+const monthGen = (month) => MONTHS_GEN[Number(month.slice(5)) - 1];
+
+/** «Підсумки місяця»: totals against the month before, what grew, what stands still, sets per muscle group. */
+export function renderMonth(ctx) {
+  const { workouts, getEx, today } = ctx;
+  const units = ctx.settings.units;
+  const current = today.slice(0, 7);
+  const finished = workouts.filter((w) => w.finishedAt);
+  if (!finished.length) return '';
+  const first = finished.reduce((m, w) => (w.date < m ? w.date : m), today).slice(0, 7);
+  const wanted = ctx.progress.month || current;
+  const month = wanted < first ? first : wanted > current ? current : wanted;
+  const s = monthSummary(finished, getEx, month, today);
+  const p = s.prev;
+  const name = (id) => (getEx(id) || { name: id }).name;
+  const delta = (now, was, fmt) => {
+    if (!p.workouts) return '';
+    const d = now - was;
+    if (!d || fmt(Math.abs(d)) === fmt(0)) return '<i>без змін</i>';
+    return `<i class="${d > 0 ? 'plus' : 'minus'}">${d > 0 ? '+' : '−'}${esc(fmt(Math.abs(d)))}</i>`;
+  };
+  const count = (n) => String(n);
+  const ton = (kg) => fmtTonnage(kg, units);
+  const nav = (dir, off) => `<button type="button" class="icon-btn plain" data-action="month-go" data-month="${addMonths(month, dir)}" aria-label="${dir < 0 ? 'Попередній' : 'Наступний'} місяць"${off ? ' disabled' : ''}>${icon(dir < 0 ? 'chevL' : 'chevR')}</button>`;
+  const head = `<h2>Підсумки місяця</h2>
+      <div class="cal-head">${nav(-1, month <= first)}<span>${monthName(month)} ${month.slice(0, 4)}</span>${nav(1, month >= current)}</div>`;
+  if (!s.workouts) return `<div class="card stack" id="month">${head}<p class="muted small">${s.running ? 'Цього місяця тренувань ще не було.' : 'Цього місяця тренувань не було.'}</p></div>`;
+
+  const max = Math.max(...s.groups.map((g) => g.sets), 1);
+  const bars = s.groups.map((g) => `<div class="mload"><span class="mload-name">${esc((GROUPS[g.group] || { name: g.group }).name)}</span><span class="mload-bar"><i class="hero-fill w${Math.round((g.sets / max) * 20) * 5} hl-3"></i></span><b>${g.sets}</b></div>`).join('');
+  const missing = Object.entries(GROUPS).filter(([id]) => !['cardio', 'forearms'].includes(id) && !s.groups.some((g) => g.group === id)).map(([, g]) => g.name.toLowerCase());
+  const grew = s.up.slice(0, 5).map((c) => `<li><span>${esc(name(c.exerciseId))}<small>${fmtSetValue(c.set, getEx(c.exerciseId), units)}</small></span><b>+${c.pct}%</b></li>`).join('');
+  const flat = s.flat.slice(0, 3).map((c) => `<li><span>${esc(name(c.exerciseId))}<small>${fmtSetValue(c.set, getEx(c.exerciseId), units)}</small></span><b class="muted">${c.pct < 0 ? `−${-c.pct}%` : '0%'}</b></li>`).join('');
+
+  // Body weight: the last value of the month against the last one before it (or the first of the month).
+  const kgs = ctx.measurements.filter((m) => m.bodyweight != null && m.date.slice(0, 7) <= month).sort((a, b) => (a.date < b.date ? -1 : 1));
+  const here = kgs.filter((m) => m.date.slice(0, 7) === month);
+  const base = kgs.filter((m) => m.date.slice(0, 7) < month).pop() || here[0];
+  const lastKg = here[here.length - 1];
+  const gain = lastKg && base !== lastKg ? round(lastKg.bodyweight - base.bodyweight, 1) : null;
+  const body = lastKg ? `<p class="small">Вага тіла: <b>${esc(fmtNum(lastKg.bodyweight, 1))} кг</b>${gain === null ? '' : `, ${gain === 0 ? 'без змін' : `${gain > 0 ? '+' : '−'}${esc(fmtNum(Math.abs(gain), 1))} кг`} з ${esc(fmtDateShort(base.date))}`}</p>` : '';
+
+  const vs = p.workouts ? `Порівняно з ${s.running ? `1–${Number(today.slice(8))} ${monthGen(addMonths(month, -1))}` : `місяцем раніше`}.` : '';
+  return `<div class="card stack" id="month">${head}
+      <div class="mo-stats">
+        <div><b>${s.workouts}</b><span>${plural(s.workouts, 'тренування', 'тренування', 'тренувань')}</span>${delta(s.workouts, p.workouts, count)}</div>
+        <div><b>${s.sets}</b><span>${plural(s.sets, 'підхід', 'підходи', 'підходів')}</span>${delta(s.sets, p.sets, count)}</div>
+        <div><b>${esc(ton(s.tonnage))}</b><span>тоннаж</span>${delta(s.tonnage, p.tonnage, ton)}</div>
+        <div><b>${s.records.length}</b><span>${plural(s.records.length, 'вправа з рекордом', 'вправи з рекордом', 'вправ із рекордом')}</span></div>
+      </div>
+      ${vs || s.minutes ? `<p class="muted small">${vs}${s.minutes ? `${vs ? ' ' : ''}Усього ${esc(fmtDuration(s.minutes))} тренувань.` : ''}</p>` : ''}
+      ${grew ? `<h3>Виросло</h3><ul class="mo-list">${grew}</ul>` : ''}
+      ${flat ? `<h3>Без зростання</h3><ul class="mo-list">${flat}</ul>` : ''}
+      ${!grew && !flat ? '<p class="muted small">Щоб побачити, що росте, повторіть ті самі вправи ще раз.</p>' : ''}
+      ${bars ? `<h3>Підходи за місяць</h3><div class="mo-bars">${bars}</div>` : ''}
+      ${missing.length ? `<p class="muted small">Без підходів: ${esc(missing.join(', '))}.</p>` : ''}
+      ${body}
+    </div>`;
+}
+
+/** Home screen, 1st–3rd: the month that has just ended. */
+function renderMonthCard(ctx) {
+  if (Number(ctx.today.slice(8)) > 3) return '';
+  const month = addMonths(ctx.today.slice(0, 7), -1);
+  const list = ctx.workouts.filter((w) => w.finishedAt);
+  if (!list.some((w) => w.date.startsWith(`${month}-`))) return '';
+  const s = monthSummary(list, ctx.getEx, month, ctx.today);
+  return `<section class="card stack" aria-label="Підсумки місяця"><h2>Підсумки ${monthGen(month)}</h2>
+      <p class="muted small">${s.workouts} ${plural(s.workouts, 'тренування', 'тренування', 'тренувань')}, ${s.records.length} ${plural(s.records.length, 'вправа з рекордом', 'вправи з рекордом', 'вправ із рекордом')}.</p>
+      <button type="button" class="btn btn-block" data-action="month-open" data-month="${month}">Подивитися</button></section>`;
+}
+
 export function renderProgress(ctx) {
   const { workouts, getEx, today, progress } = ctx;
   const units = ctx.settings.units;
@@ -1087,6 +1188,7 @@ export function renderProgress(ctx) {
       </details>
       <p class="small cardio-note">Кардіо за 7 днів: <b>${cardio7.minutes} хв</b>${cardio7.km ? ` · <b>${esc(fmtNum(cardio7.km, 1))} км</b>` : ''} <span class="muted">(на карті — ноги: 1 підхід за кожні 10 хв)</span></p>
     </div>
+    ${renderMonth(ctx)}
     ${cardioRows ? `<div class="card flat">
       <div class="list-item"><h2>Кардіо</h2></div>
       <div class="list-item"><div class="mini-stats grow">
@@ -1359,7 +1461,7 @@ function renderTodayCard(input) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '2.9.0';
+export const APP_VERSION = '2.10.0';
 
 // ------------------------------------------------------ Telegram bot (2.1.0)
 

@@ -13,7 +13,7 @@ import { ACCOUNT_DELETED } from './messages.js';
 import { recentMarks } from './marks.js';
 import { latestBackup, listBackups, readBackup, saveBackup, MAX_BACKUP_BODY } from './backups.js';
 
-export const API_VERSION = '2.2.0';
+export const API_VERSION = '2.3.0';
 const LOCAL_ORIGIN_RE = /^http:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/;
 
 // ------------------------------------------------------------------ CORS

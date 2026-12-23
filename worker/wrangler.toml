@@ -1,4 +1,4 @@
-# FitTrack Telegram bot 2.2.0 — конфигурация Cloudflare Worker.
+# FitTrack Telegram bot 2.3.0 — конфигурация Cloudflare Worker.
 # Публикуется автоматически: Cloudflare Workers Builds берёт папку worker/ из ветки main.
 # Секреты (BOT_TOKEN, WEBHOOK_SECRET) здесь НЕ хранятся: их задаёт
 #   npx wrangler secret put BOT_TOKEN

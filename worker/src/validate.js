@@ -5,12 +5,13 @@
 import { TIME_RE, DATE_RE } from './time.js';
 
 export const MAX_SYNC_BYTES = 128 * 1024;
-export const NOTIF_TYPES = Object.freeze(['workout', 'supplements', 'sleep', 'weekly']);
+export const NOTIF_TYPES = Object.freeze(['workout', 'supplements', 'sleep', 'weekly', 'monthly']);
 export const DEFAULT_NOTIFY = Object.freeze({
   workout: Object.freeze({ on: true, time: '17:00' }),
   supplements: Object.freeze({ on: true, time: '10:00' }),
   sleep: Object.freeze({ on: true, time: '22:00' }),
   weekly: Object.freeze({ on: true, time: '19:00', day: 0 }), // 0 = неділя
+  monthly: Object.freeze({ on: true, time: '12:00' }), // 1-го числа
 });
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -73,6 +74,19 @@ function period(p) {
   return { workouts: int(src.workouts, 0, 10000), tonnageKg: Math.round(num(src.tonnageKg, 0, 1e9) * 10) / 10, minutes: int(src.minutes, 0, 1e7) };
 }
 
+const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+function monthReport(m) {
+  return {
+    month: m.month,
+    workouts: int(m.workouts, 0, 1000), sets: int(m.sets, 0, 100000), tonnageKg: Math.round(num(m.tonnageKg, 0, 1e9) * 10) / 10,
+    minutes: int(m.minutes, 0, 1e6), records: int(m.records, 0, 1000),
+    prevWorkouts: int(m.prevWorkouts, 0, 1000), prevTonnageKg: Math.round(num(m.prevTonnageKg, 0, 1e9) * 10) / 10,
+    up: arr(m.up, 3).filter(isObj).map((u) => ({ exercise: str(u.exercise, 100), pct: int(u.pct, 0, 10000) })).filter((u) => u.exercise && u.pct),
+    flat: arr(m.flat, 2).map((x) => str(x, 100)).filter(Boolean),
+  };
+}
+
 /**
  * Validate a snapshot built by buildBotSnapshot() (schema 1 or 2) and rebuild it
  * from whitelists. Returns the clean object, or null when the shape is wrong.
@@ -100,6 +114,7 @@ export function sanitizeSnapshot(raw) {
       programName: str(plan.programName, 80) || null,
     },
     workouts: { week: period(w.week), month: period(w.month), last },
+    months: arr(raw.months, 2).filter((m) => isObj(m) && typeof m.month === 'string' && MONTH_RE.test(m.month)).map(monthReport),
     prs: arr(raw.prs, 5).filter(isObj).map((r) => ({
       exercise: str(r.exercise, 100),
       weightKg: Math.round(num(r.weightKg, 0, 10000) * 10) / 10,

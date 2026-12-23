@@ -7,6 +7,7 @@ import path from 'node:path';
 
 import { D1Sqlite } from './helpers/d1-sqlite.js';
 import worker from '../worker/src/index.js';
+import { reminderText } from '../worker/src/messages.js';
 import { runCron, LATE_LIMIT_MS } from '../worker/src/cron.js';
 import { randomToken, sha256Hex, timingSafeEqual, secretEquals, TOKEN_RE, UUID_RE } from '../worker/src/crypto.js';
 import { localParts, zonedToUtc, nextOccurrence, isValidTimeZone } from '../worker/src/time.js';
@@ -198,7 +199,7 @@ describe('Registration and device authentication', () => {
     const r = await call(ctx.env, 'GET', '/api/health');
     assert.equal(r.status, 200);
     assert.equal(r.json.ok, true);
-    assert.equal(r.json.version, '2.2.0');
+    assert.equal(r.json.version, '2.3.0');
   });
 });
 
@@ -224,7 +225,7 @@ describe('One-time Telegram link token', () => {
     assert.equal(welcome.body.parse_mode, 'HTML');
     assert.ok(welcome.body.reply_markup.keyboard.flat().some((b) => b.text === '📅 Сьогодні'));
     assert.equal(ctx.env.DB.rows('SELECT * FROM telegram_link_tokens').length, 0, 'token consumed');
-    assert.equal(ctx.env.DB.rows('SELECT * FROM reminder_schedule').length, 4, 'all default reminders scheduled');
+    assert.equal(ctx.env.DB.rows('SELECT * FROM reminder_schedule').length, 5, 'all default reminders scheduled');
   });
 
   test('a used token cannot be used again (by anyone)', async () => {
@@ -338,7 +339,7 @@ describe('Strict user isolation', () => {
     }
     const st = await call(env, 'GET', '/api/status', { headers: auth(b) });
     assert.equal(st.json.linked, true);
-    assert.equal(env.DB.rows('SELECT * FROM reminder_schedule WHERE user_id = ?', b.userId).length, 4);
+    assert.equal(env.DB.rows('SELECT * FROM reminder_schedule WHERE user_id = ?', b.userId).length, 5);
     assert.equal((await call(env, 'GET', '/api/status', { headers: auth(a) })).status, 401, 'deleted account is gone');
   });
 
@@ -399,7 +400,7 @@ describe('Snapshot validation and payload limits', () => {
     assert.equal(r.json.timezone, 'America/New_York');
     assert.equal(r.json.notify.workout.time, '06:30');
     const rows = ctx.env.DB.rows('SELECT * FROM reminder_schedule ORDER BY notif_type');
-    assert.deepEqual(rows.map((x) => x.notif_type), ['supplements', 'weekly', 'workout']);
+    assert.deepEqual(rows.map((x) => x.notif_type), ['monthly', 'supplements', 'weekly', 'workout']);
     const due = rows.find((x) => x.notif_type === 'workout').due_at;
     assert.notEqual(due, before);
     assert.equal(localParts(due, 'America/New_York').time, '06:30');
@@ -508,6 +509,39 @@ describe('Local time and reminders (Cron)', () => {
     assert.equal(next, Date.UTC(2026, 11, 27, 17, 0));
   });
 
+  test('monthly report on the 1st: the month that has just ended, once, then the next 1st', async () => {
+    const { env, sent } = makeEnv();
+    const acc = await linked(env, 6110);
+    const w = (date, weight, reps = 10) => ({
+      id: `w${date}`, date, name: 'А', startedAt: `${date}T10:00:00.000Z`, finishedAt: `${date}T11:00:00.000Z`, deletedAt: null, updatedAt: `${date}T11:00:00.000Z`,
+      exercises: [{ uid: 'a', exerciseId: 'db-goblet', sets: [{ id: `s${date}`, type: 'N', weight, reps, completed: true, inputMode: 'single', dumbbellMode: null }] }],
+    });
+    const list = [w('2026-11-20', 20), w('2026-12-02', 20), w('2026-12-09', 22), w('2026-12-28', 25)];
+    // The app was last opened on 29 December: the report is still about the whole known December.
+    await sync(env, acc, snapshotFor('2026-12-29', { workouts: list }));
+    const due = env.DB.rows("SELECT due_at FROM reminder_schedule WHERE notif_type = 'monthly'")[0].due_at;
+    assert.equal(localParts(due, 'Europe/Kyiv').time, '12:00');
+    assert.equal(localParts(due, 'Europe/Kyiv').d, 1);
+    await setupDue(env, acc, 'monthly', Date.UTC(2027, 0, 1, 10, 0));
+    env.DB.db.exec("DELETE FROM reminder_schedule WHERE notif_type <> 'monthly'");
+    sent.length = 0;
+    assert.equal((await runCron(env, Date.UTC(2027, 0, 1, 10, 1))).sent, 1);
+    const { text } = sent[0].body;
+    assert.match(text, /Підсумки: грудень 2026/);
+    assert.match(text, /Тренувань: <b>3<\/b> \(на 2 більше, ніж попереднього місяця\)/);
+    assert.match(text, /\+25%/);
+    assert.match(text, /Дані станом на/);
+    assert.equal(env.DB.rows("SELECT due_at FROM reminder_schedule WHERE notif_type = 'monthly'")[0].due_at, Date.UTC(2027, 1, 1, 10, 0));
+    // Opened on 1 January: December is still in the snapshot, without the «as of» note.
+    const fresh = reminderText('monthly', sanitizeSnapshot(snapshotFor('2027-01-01', { workouts: list })), '2027-01-01');
+    assert.match(fresh, /грудень 2026/);
+    assert.doesNotMatch(fresh, /станом на/);
+    assert.equal(reminderText('monthly', sanitizeSnapshot(snapshotFor('2027-01-01')), '2027-01-01'), null, 'no workouts — no message');
+    const old = snapshotFor('2027-01-01', { workouts: list });
+    delete old.months;
+    assert.equal(reminderText('monthly', sanitizeSnapshot(old), '2027-01-01'), null, 'an older app version sends no months');
+  });
+
   test('403 from Telegram deactivates the user instead of crashing; /start brings them back', async () => {
     const { env, sent, setReply } = makeEnv();
     const acc = await linked(env, 6011);
@@ -526,7 +560,7 @@ describe('Local time and reminders (Cron)', () => {
     await webhook(env, startUpdate(6011, '/start'));
     assert.match(sent[0].body.text, /З поверненням/);
     assert.equal((await call(env, 'GET', '/api/status', { headers: auth(acc) })).json.active, true);
-    assert.equal(env.DB.rows('SELECT * FROM reminder_schedule').length, 4);
+    assert.equal(env.DB.rows('SELECT * FROM reminder_schedule').length, 5);
   });
 
   test('429 leaves the reminder due for the next run; very late reminders are skipped', async () => {

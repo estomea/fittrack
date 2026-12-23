@@ -122,7 +122,7 @@ export function welcomeText(name) {
   return [
     `🎉 <b>Готово${name ? `, ${e(name)}` : ''}! Telegram підключено до FitTrack.</b>`,
     '',
-    'Тепер я нагадуватиму про тренування, добавки й сон, а щонеділі надсилатиму звіт про прогрес.',
+    'Тепер я нагадуватиму про тренування, добавки й сон, а щонеділі й 1-го числа надсилатиму звіт про прогрес.',
     '',
     'Що я вмію:',
     '📅 /today — план на сьогодні',
@@ -240,13 +240,14 @@ const NOTIF_LABEL = {
   supplements: '💊 Добавки',
   sleep: '😴 Трекер сну',
   weekly: '📊 Тижневий звіт',
+  monthly: '🗓 Підсумки місяця',
 };
 
 export function settingsText(notify, tz) {
   const lines = ['⚙️ <b>Налаштування нагадувань</b>', ''];
   for (const type of NOTIF_TYPES) {
     const n = notify[type];
-    const when = type === 'weekly' ? `${DOW[n.day]} о ${n.time}` : `щодня о ${n.time}`;
+    const when = type === 'weekly' ? `${DOW[n.day]} о ${n.time}` : type === 'monthly' ? `1-го числа о ${n.time}` : `щодня о ${n.time}`;
     lines.push(`${NOTIF_LABEL[type]}: ${n.on ? `<b>${e(when)}</b>` : 'вимкнено'}`);
   }
   lines.push('', `🌍 Часовий пояс: <b>${e(tz)}</b>`, '', 'Змінити час або вимкнути нагадування можна у FitTrack → «Заміри» → «Налаштування» → «Telegram-бот та нагадування».');
@@ -307,5 +308,26 @@ export function reminderText(type, snap, date, marks = []) {
     lines.push('', w.workouts ? 'Так тримати — новий тиждень, нові рекорди! 🔥' : 'Новий тиждень — чудовий момент повернутися до тренувань 💪');
     return lines.join('\n') + staleNote(snap, date);
   }
+  if (type === 'monthly') {
+    const lastDay = addDaysKey(`${date.slice(0, 7)}-01`, -1); // the month that has just ended
+    const m = (snap.months || []).find((x) => x.month === lastDay.slice(0, 7));
+    if (!m || !m.workouts) return null;
+    const [year, no] = m.month.split('-').map(Number);
+    const diff = m.workouts - m.prevWorkouts;
+    const lines = [
+      `🗓 <b>Підсумки: ${MONTHS_NOM[no - 1]} ${year}</b>`,
+      '',
+      `🏋️ Тренувань: <b>${m.workouts}</b>${m.prevWorkouts ? ` (${diff > 0 ? `на ${diff} більше, ніж` : diff < 0 ? `на ${-diff} менше, ніж` : 'стільки ж, як'} попереднього місяця)` : ''}`,
+      `⚖️ Тоннаж: <b>${e(fmtTonnage(m.tonnageKg, snap.units))}</b>`,
+      `⏱ Час: <b>${e(fmtDuration(m.minutes))}</b>`,
+      `🏆 Вправ із рекордом: <b>${m.records}</b>`,
+    ];
+    if (m.up.length) lines.push('', '📈 <b>Найбільше виросло</b>', ...m.up.map((u) => `• ${e(u.exercise)}: +${u.pct}%`));
+    if (m.flat.length) lines.push('', '⏸ <b>Без зростання</b>', ...m.flat.map((x) => `• ${e(x)}`));
+    lines.push('', 'Докладніше: FitTrack → «Аналітика».');
+    return lines.join('\n') + (snap.today >= lastDay ? '' : staleNote(snap, date));
+  }
   return null;
 }
+
+const MONTHS_NOM = ['січень', 'лютий', 'березень', 'квітень', 'травень', 'червень', 'липень', 'серпень', 'вересень', 'жовтень', 'листопад', 'грудень'];

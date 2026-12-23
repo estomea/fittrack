@@ -2280,3 +2280,102 @@ describe('«Фарфор» and «Титан» design (v2.9.0)', async () => {
     }
   });
 });
+
+describe('Correcting past workouts, month summary (v2.10.0)', async () => {
+  const ui = await import('../public/js/ui.js');
+  const storage = await import('../public/js/storage.js');
+  const sq = (weight, reps = 10, over = {}) => makeSet({ weight, reps, ...over });
+  const wk = (date, ...sets) => makeWorkout(date, [{ uid: 'a', exerciseId: 'db-goblet', sets }], { id: `w-${date}` });
+  const base = (over = {}) => ({ settings: schema.sanitizeSettings({}), getEx, allExercises: EXERCISES, workouts: [], measurements: [], programs: PROGRAM_TEMPLATES, favorites: new Set(), notes: new Map(), draft: null, prSet: new Set(), folds: new Set(), today: '2026-12-23', progress: {}, ...over });
+  const asEdit = (w, minutes = 60) => ({ ...structuredClone(w), finishedAt: null, edit: { minutes } });
+
+  test('a typo is corrected in place: same record, records are recalculated', () => {
+    const list = [wk('2026-12-01', sq(15)), wk('2026-12-08', sq(50)), wk('2026-12-15', sq(17.5))];
+    assert.equal(calc.detectPRs(list[2], list, getEx).size, 0, 'the typo hides the real record');
+    const d = asEdit(list[1]);
+    d.exercises[0].sets[0].weight = 15;
+    const fixed = calc.correctedWorkout(d, list[1], getEx);
+    assert.equal(fixed.id, list[1].id);
+    assert.equal('edit' in fixed, false);
+    assert.deepEqual([fixed.startedAt, fixed.finishedAt], [list[1].startedAt, list[1].finishedAt]);
+    const now = [list[0], fixed, list[2]];
+    assert.equal(calc.detectPRs(list[2], now, getEx).size, 1);
+    assert.equal(calc.personalRecords(now, getEx)[0].weight, 17.5);
+    assert.ok(schema.cleanWorkout(fixed));
+  });
+
+  test('new date and length move the times; unticked sets and empty exercises are dropped', () => {
+    const w = wk('2026-12-08', sq(20), sq(20));
+    const d = { ...asEdit(w, 45), date: '2026-12-05' };
+    d.exercises[0].sets[1].completed = false;
+    d.exercises.push({ uid: 'b', exerciseId: 'db-hammer', sets: [sq(10, 10, { completed: false })] });
+    const r = calc.correctedWorkout(d, w, getEx);
+    assert.equal(calc.dateKey(new Date(r.startedAt)), '2026-12-05');
+    assert.equal(new Date(r.startedAt).getHours(), new Date(w.startedAt).getHours());
+    assert.equal(calc.workoutStats(r, getEx).minutes, 45);
+    assert.equal(r.exercises.length, 1);
+    assert.equal(r.exercises[0].sets.length, 1);
+    const noTimes = calc.correctedWorkout(asEdit({ ...w, startedAt: null }, 30), { ...w, startedAt: null }, getEx);
+    assert.ok(noTimes.startedAt && noTimes.finishedAt);
+  });
+
+  test('an unfinished correction is restored after a restart as a correction, not as a new workout', () => {
+    const mem = new Map();
+    const old = globalThis.localStorage;
+    globalThis.localStorage = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
+    try {
+      storage.saveDraft(asEdit(wk('2026-12-08', sq(20)), 50));
+      assert.deepEqual(storage.loadDraft().edit, { minutes: 50 });
+      storage.saveDraft({ ...wk('2026-12-08', sq(20)), finishedAt: null });
+      assert.equal('edit' in storage.loadDraft(), false);
+    } finally { globalThis.localStorage = old; }
+  });
+
+  test('correction screen: earlier workout as «last time», no finish button, no advice', () => {
+    const list = [wk('2026-12-15', sq(99)), wk('2026-12-08', sq(20)), wk('2026-12-01', sq(15))];
+    const draft = asEdit(list[1]);
+    draft.exercises[0].target = { sets: 3, min: 8, max: 10 };
+    const html = ui.renderWorkout(base({ workouts: list, draft, workoutScreen: 'active', openDone: new Set(['a']) }));
+    assert.match(html, /15×10/);
+    assert.doesNotMatch(html, /99×10|ex-goal|finish-workout|discard-workout/);
+    assert.match(html, /data-change="edit-date" value="2026-12-08"/);
+    assert.match(html, /data-action="edit-save"/);
+    assert.match(ui.renderWorkoutDetail(base({ workouts: list }), list[1]), /data-action="edit-workout" data-id="w-2026-12-08"/);
+    assert.match(ui.renderWorkout(base({ workouts: list, draft, workoutScreen: 'home' })), /Незбережене виправлення/);
+  });
+
+  test('month summary: same days of the month before, records, growth, standstill', () => {
+    const list = [
+      wk('2026-11-03', sq(20)), wk('2026-11-28', sq(20)),
+      wk('2026-12-02', sq(20)), wk('2026-12-09', sq(22)), wk('2026-12-16', sq(25), sq(10, 10, { type: 'W' })),
+      { ...wk('2026-12-20', sq(90)), deletedAt: '2026-12-21T00:00:00.000Z' },
+    ];
+    const s = calc.monthSummary(list, getEx, '2026-12', '2026-12-23');
+    assert.deepEqual([s.workouts, s.sets, s.running], [3, 3, true]);
+    assert.equal(s.prev.workouts, 1, 'only 1–23 November');
+    assert.equal(s.prevFull.workouts, 2);
+    assert.deepEqual(s.records, ['db-goblet']);
+    assert.deepEqual(s.up.map((x) => [x.exerciseId, x.pct]), [['db-goblet', 25]]);
+    assert.deepEqual(s.groups, [{ group: getEx('db-goblet').group, sets: 3 }]);
+    const still = [wk('2026-11-03', sq(20)), wk('2026-12-02', sq(20)), wk('2026-12-09', sq(20))];
+    assert.deepEqual(calc.monthSummary(still, getEx, '2026-12', '2026-12-23').flat, [], 'two sessions are not a standstill');
+    still.push(wk('2026-12-16', sq(20)));
+    assert.equal(calc.monthSummary(still, getEx, '2026-12', '2026-12-23').flat.length, 1);
+    assert.equal(calc.addMonths('2026-01', -1), '2025-12');
+    assert.equal(calc.addMonths('2026-12', 1), '2027-01');
+  });
+
+  test('month screens: navigation limits, empty month, card on the first days', () => {
+    const list = [wk('2026-10-05', sq(20)), wk('2026-12-02', sq(20)), wk('2026-12-09', sq(22))];
+    const show = (month, over = {}) => ui.renderMonth(base({ workouts: list, progress: { month }, ...over }));
+    assert.match(show(null), /Грудень 2026/);
+    assert.match(show(null), /data-month="2027-01"[^>]*disabled/);
+    assert.match(show('2026-11'), /тренувань не було/);
+    assert.match(show('2020-01'), /Жовтень 2026/);
+    assert.match(show(null, { measurements: [{ date: '2026-12-20', bodyweight: 72 }, { date: '2026-11-20', bodyweight: 71.2 }] }), /72 кг<\/b>, \+0,8 кг/);
+    assert.equal(ui.renderMonth(base()), '');
+    assert.doesNotMatch(show(null), /NaN|undefined|Infinity/);
+    assert.match(ui.renderWorkout(base({ workouts: list, today: '2027-01-02' })), /Підсумки грудня/);
+    assert.doesNotMatch(ui.renderWorkout(base({ workouts: list, today: '2027-01-04' })), /Підсумки грудня/);
+  });
+});

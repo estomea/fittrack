@@ -1,6 +1,6 @@
 // FitTrack bot — time.js
 // Local date/time of a user from an IANA time zone via Intl.DateTimeFormat,
-// and the next UTC moment a daily/weekly reminder is due (DST-safe).
+// and the next UTC moment a daily/weekly/monthly reminder is due (DST-safe).
 
 const WEEKDAY = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
 const formatters = new Map(); // building Intl formatters is slow: one per zone per isolate
@@ -68,15 +68,22 @@ export function dowOfKey(key) {
 
 /**
  * First moment strictly after `afterMs` when the local clock in `tz` shows `time`
- * (on weekday `weekday` when it is given, 0 = Sunday). Returns UTC milliseconds.
+ * (on weekday `weekday` when it is given, 0 = Sunday; on day `monthDay` of a month when that is given).
+ * Returns UTC milliseconds.
  */
-export function nextOccurrence(tz, time, afterMs, weekday = null) {
+export function nextOccurrence(tz, time, afterMs, weekday = null, monthDay = null) {
   const start = localParts(afterMs, tz).date;
-  for (let i = 0; i <= 8; i += 1) {
+  for (let i = 0; i <= (monthDay === null ? 8 : 62); i += 1) {
     const key = addDaysKey(start, i);
     if (weekday !== null && dowOfKey(key) !== weekday) continue;
+    if (monthDay !== null && Number(key.slice(8)) !== monthDay) continue;
     const ts = zonedToUtc(key, time, tz);
     if (ts > afterMs) return ts;
   }
   return afterMs + 24 * 3600 * 1000;
+}
+
+/** Next due moment of a reminder type with its settings { time, day? }: weekly on `day`, monthly on the 1st, others daily. */
+export function nextDue(type, n, tz, afterMs) {
+  return nextOccurrence(tz, n.time, afterMs, type === 'weekly' ? n.day : null, type === 'monthly' ? 1 : null);
 }

@@ -549,6 +549,120 @@ export function monthConsistency(workouts, settings, program, todayKey) {
   return { done, planned, pct: Math.round((done / planned) * 100) };
 }
 
+/** 'YYYY-MM' moved by n months. */
+export function addMonths(month, n) {
+  const [y, m] = month.split('-').map(Number);
+  const i = y * 12 + (m - 1) + n;
+  return `${Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}`;
+}
+
+/**
+ * What one month looked like. The running month is compared with the same days of the month before
+ * (`prev`), so the 5th is never compared with a whole month; `prevFull` is always the whole month.
+ *   records: exercises that set at least one record
+ *   up / flat: exercises by the change of their best result (1RM; seconds or reps without weight)
+ *              against everything before the month, or against the first session of the month.
+ *              «flat» needs 3+ sessions — fewer say nothing about progress.
+ *   groups: working sets per muscle group
+ */
+export function monthSummary(workouts, getEx, month, todayKey) {
+  const live = workouts.filter((w) => !w.deletedAt && w.finishedAt && w.date <= todayKey)
+    .sort((a, b) => (workoutSortKey(a) < workoutSortKey(b) ? -1 : 1));
+  const inMonth = (m, lastDay = 31) => live.filter((w) => w.date.startsWith(`${m}-`) && Number(w.date.slice(8)) <= lastDay);
+  const totals = (list) => {
+    const t = { workouts: list.length, sets: 0, tonnage: 0, minutes: 0 };
+    for (const w of list) {
+      const s = workoutStats(w, getEx);
+      t.sets += s.sets; t.tonnage += s.tonnage; t.minutes += s.minutes;
+    }
+    return t;
+  };
+  const running = todayKey.startsWith(`${month}-`);
+  const before = addMonths(month, -1);
+  const list = inMonth(month);
+  const records = new Set();
+  const groups = new Map();
+  const results = new Map(); // exercise → best result of every session of the month
+  for (const w of list) {
+    const prs = detectPRs(w, live, getEx);
+    for (const e of w.exercises || []) {
+      const ex = getEx(e.exerciseId);
+      if (!ex) continue;
+      const work = (e.sets || []).filter((s) => s.completed && isWorkingSet(s));
+      if (!work.length) continue;
+      if (work.some((s) => prs.has(s.id))) records.add(ex.id);
+      if (ex.measure === 'cardio') continue;
+      groups.set(ex.group, (groups.get(ex.group) || 0) + work.length);
+      if (!results.has(ex.id)) results.set(ex.id, []);
+      results.get(ex.id).push(bestResult(work, ex));
+    }
+  }
+  const start = `${month}-01`;
+  const older = new Map();
+  for (const w of live) {
+    if (w.date >= start) break;
+    for (const e of w.exercises || []) {
+      if (!results.has(e.exerciseId)) continue;
+      const work = (e.sets || []).filter((s) => s.completed && isWorkingSet(s));
+      if (!work.length) continue;
+      const r = bestResult(work, getEx(e.exerciseId));
+      const b = older.get(e.exerciseId);
+      if (!b || r.e1rm > b.e1rm || (r.e1rm === b.e1rm && r.volume > b.volume)) older.set(e.exerciseId, r);
+    }
+  }
+  const changes = [];
+  for (const [exerciseId, sessions] of results) {
+    const base = older.get(exerciseId) || (sessions.length > 1 ? sessions[0] : null);
+    if (!base) continue;
+    // Weighted sets are compared by 1RM; when either side has no weight, by reps / seconds.
+    const key = base.e1rm > 0 && sessions.some((r) => r.e1rm > 0) ? 'e1rm' : 'volume';
+    const best = sessions.reduce((a, b) => (b[key] > a[key] ? b : a));
+    if (!(base[key] > 0)) continue;
+    changes.push({ exerciseId, sessions: sessions.length, pct: Math.round(((best[key] - base[key]) / base[key]) * 100), set: best.set });
+  }
+  return {
+    month,
+    running,
+    ...totals(list),
+    prev: totals(inMonth(before, running ? Number(todayKey.slice(8)) : 31)),
+    prevFull: totals(inMonth(before)),
+    records: [...records],
+    up: changes.filter((c) => c.pct >= 1).sort((a, b) => b.pct - a.pct),
+    flat: changes.filter((c) => c.pct < 1 && c.sessions >= 3).sort((a, b) => a.pct - b.pct || b.sessions - a.sessions),
+    groups: [...groups].map(([group, sets]) => ({ group, sets })).sort((a, b) => b.sets - a.sets),
+  };
+}
+
+function bestResult(sets, ex) {
+  let out = { e1rm: 0, volume: 0, set: sets[0] };
+  for (const s of sets) {
+    const m = setMetrics(s, ex);
+    if (m.e1rm > out.e1rm || (m.e1rm === out.e1rm && m.volume > out.volume)) out = { e1rm: m.e1rm, volume: Math.max(out.volume, m.volume), set: s };
+    else out.volume = Math.max(out.volume, m.volume);
+  }
+  return out;
+}
+
+/** The corrected record: same id, moved start time, new end; unticked sets are dropped. */
+export function correctedWorkout(d, original, getEx) {
+  const minutes = d.edit.minutes;
+  const { edit, ...w } = d;
+  let { startedAt, finishedAt } = original;
+  if (w.date !== original.date || !startedAt) {
+    const at = parseDateKey(w.date);
+    const was = startedAt ? new Date(startedAt) : null;
+    at.setHours(was ? was.getHours() : 12, was ? was.getMinutes() : 0, was ? was.getSeconds() : 0, 0);
+    startedAt = at.toISOString();
+  }
+  if (startedAt !== original.startedAt || minutes !== workoutStats(original, getEx).minutes) {
+    finishedAt = new Date(Date.parse(startedAt) + minutes * 60000).toISOString();
+  }
+  return {
+    ...w, startedAt, finishedAt: finishedAt || startedAt,
+    exercises: d.exercises.map((e) => ({ ...e, sets: e.sets.filter((s) => s.completed) })).filter((e) => e.sets.length),
+  };
+}
+
 /** Next planned training day from today (inclusive unless already trained today), within 14 days. */
 export function nextPlannedDay(workouts, settings, program, todayKey) {
   const trainedToday = workouts.some((w) => !w.deletedAt && w.date === todayKey);
@@ -1086,6 +1200,17 @@ export function buildBotSnapshot({ settings, workouts, program, getEx, supplemen
     return { date: key, train: p.train, dayName: p.day ? p.day.name : null, done: live.some((w) => w.date === key), exercises: p.train ? dayExercises(p) : [] };
   });
   const lastSleep = (sleep || []).filter((n) => !n.deletedAt && n.date <= today).reduce((m, n) => (n.date > m ? n.date : m), '');
+  // The month before and the running one: on the 1st the bot reports about the month that has just ended,
+  // whether or not the app was opened that day.
+  const months = [addMonths(today.slice(0, 7), -1), today.slice(0, 7)].map((m) => {
+    const s = monthSummary(live, getEx, m, today);
+    return {
+      month: m, workouts: s.workouts, sets: s.sets, tonnageKg: kg(s.tonnage), minutes: s.minutes, records: s.records.length,
+      prevWorkouts: s.prevFull.workouts, prevTonnageKg: kg(s.prevFull.tonnage),
+      up: s.up.slice(0, 3).map((c) => ({ exercise: name(c.exerciseId), pct: c.pct })),
+      flat: s.flat.slice(0, 2).map((c) => name(c.exerciseId)),
+    };
+  });
   return {
     schema: BOT_SNAPSHOT_SCHEMA,
     generatedAt: now.toISOString(),
@@ -1107,6 +1232,7 @@ export function buildBotSnapshot({ settings, workouts, program, getEx, supplemen
       month: period(30),
       last: last ? { date: last.date, name: last.name, tonnageKg: kg(workoutTonnage(last, getEx)) } : null,
     },
+    months,
     prs,
     supplements: {
       // id + slot let the bot's «✅ Прийняв» button point at exactly this intake (2.1.0).

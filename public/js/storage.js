@@ -246,7 +246,12 @@ export function loadDraft() {
   try {
     const parsed = safeParse(raw);
     const clean = cleanWorkout(parsed);
-    return clean && !clean.finishedAt ? clean : null;
+    if (!clean || clean.finishedAt) return null;
+    if (parsed.edit) { // a past workout that is being corrected
+      const m = Number(parsed.edit.minutes);
+      clean.edit = { minutes: Number.isInteger(m) && m >= 0 && m <= 1440 ? m : 0 };
+    }
+    return clean;
   } catch { return null; }
 }
 

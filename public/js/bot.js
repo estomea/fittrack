@@ -9,18 +9,20 @@
 
 import { BOT_API_URL } from './config.js';
 
-export const NOTIF_TYPES = Object.freeze(['workout', 'supplements', 'sleep', 'weekly']);
+export const NOTIF_TYPES = Object.freeze(['workout', 'supplements', 'sleep', 'weekly', 'monthly']);
 export const DEFAULT_NOTIFY = Object.freeze({
   workout: Object.freeze({ on: true, time: '17:00' }),
   supplements: Object.freeze({ on: true, time: '10:00' }),
   sleep: Object.freeze({ on: true, time: '22:00' }),
   weekly: Object.freeze({ on: true, time: '19:00', day: 0 }),
+  monthly: Object.freeze({ on: true, time: '12:00' }),
 });
 export const NOTIF_LABELS = Object.freeze({
   workout: ['Нагадування про тренування', 'Якщо за планом тренування і воно ще не виконане'],
   supplements: ['Нагадування про добавки', 'Якщо є невідмічені добавки на сьогодні'],
   sleep: ['Нагадування про трекер сну', 'Якщо минулу ніч ще не записано'],
   weekly: ['Тижневий звіт прогресу', 'Щонеділі: тренування, тоннаж, сон'],
+  monthly: ['Підсумки місяця', '1-го числа: рекорди, що виросло і що відстає'],
 });
 
 export const META_ACCOUNT = 'tg.account';

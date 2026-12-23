@@ -4,7 +4,7 @@
 // not grow with the number of users. Limits respected per run on the free plan:
 // ≤ 50 subrequests (Telegram calls) and ≤ 50 D1 queries (a batch counts as one).
 
-import { localParts, nextOccurrence, isValidTimeZone, DEFAULT_TZ, addDaysKey } from './time.js';
+import { localParts, nextDue, isValidTimeZone, DEFAULT_TZ, addDaysKey } from './time.js';
 import { notifyFromJSON, snapshotFromJSON } from './validate.js';
 import { sendMessage, appButton } from './telegram.js';
 import { deactivateStatements, nowISO } from './accounts.js';
@@ -88,7 +88,7 @@ export async function runCron(env, now = Date.now()) {
     }
     const tz = isValidTimeZone(row.timezone) ? row.timezone : DEFAULT_TZ;
     const dueAt = Number(row.due_at);
-    const next = nextOccurrence(tz, n.time, Math.max(now, dueAt), row.notif_type === 'weekly' ? n.day : null);
+    const next = nextDue(row.notif_type, n, tz, Math.max(now, dueAt));
     const reschedule = db.prepare('UPDATE reminder_schedule SET due_at = ? WHERE user_id = ? AND notif_type = ?').bind(next, row.user_id, row.notif_type);
     const localDate = localParts(dueAt, tz).date;
     if (!snapCache.has(row.user_id)) snapCache.set(row.user_id, snapshotFromJSON(row.snapshot_json));

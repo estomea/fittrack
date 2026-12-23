@@ -5,7 +5,7 @@
 // from the request.
 
 import { sha256Hex, timingSafeEqual, UUID_RE, TOKEN_RE } from './crypto.js';
-import { nextOccurrence, isValidTimeZone, DEFAULT_TZ } from './time.js';
+import { nextDue, isValidTimeZone, DEFAULT_TZ } from './time.js';
 import { NOTIF_TYPES, notifyFromJSON } from './validate.js';
 
 export const LINK_TOKEN_TTL_MS = 15 * 60 * 1000;
@@ -39,7 +39,7 @@ export function scheduleStatements(db, userId, notify, tz, now = Date.now()) {
   for (const type of NOTIF_TYPES) {
     const n = notify[type];
     if (!n || !n.on) continue;
-    const due = nextOccurrence(tz, n.time, now, type === 'weekly' ? n.day : null);
+    const due = nextDue(type, n, tz, now);
     stmts.push(db.prepare('INSERT INTO reminder_schedule (user_id, notif_type, due_at) VALUES (?, ?, ?)').bind(userId, type, due));
   }
   return stmts;

@@ -1,6 +1,6 @@
 {
   "name": "fittrack-bot",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "FitTrack Telegram bot — Cloudflare Worker + D1",
   "type": "module",
   "private": true,
