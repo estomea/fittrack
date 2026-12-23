@@ -93,6 +93,16 @@ export function epley1RM(weight, reps) {
   return w * (1 + r / 30);
 }
 
+// Until 2.15.2 these one-hand exercises were recorded as a pair of dumbbells, so their tonnage was doubled.
+const ONE_HAND = new Set(['db-wrist-curl-one', 'db-wrist-radial', 'db-pronation']);
+
+/** The same workout with one dumbbell where one was used (the stored record is not touched). */
+export function fixOneHand(w) {
+  if (!(w.exercises || []).some((e) => ONE_HAND.has(e.exerciseId) && e.sets.some((s) => s.dumbbellMode === 'pair'))) return w;
+  const fix = (s) => (s.dumbbellMode === 'pair' ? { ...s, dumbbellMode: 'single', inputMode: 'single', weight: s.inputMode === 'total' ? s.weight / 2 : s.weight } : s);
+  return { ...w, exercises: w.exercises.map((e) => (ONE_HAND.has(e.exerciseId) ? { ...e, sets: e.sets.map(fix) } : e)) };
+}
+
 /** Tonnage of one set: completed working sets only; per-side exercises count both sides. */
 export function setTonnage(set, ex) {
   if (!set.completed || !isWorkingSet(set)) return 0;
@@ -870,6 +880,25 @@ function bestResult(sets, ex) {
     else out.volume = Math.max(out.volume, m.volume);
   }
   return out;
+}
+
+/**
+ * Another exercise in place of `entry` during a workout. Finished sets are kept; the rest is taken from `fresh`
+ * (an entry built for the new exercise) and an unfinished warm-up is replaced by `warmup`.
+ * Kilograms and reps mean nothing in minutes and seconds, so there the finished sets stay with the old exercise.
+ */
+export function replaceExercise(entry, oldEx, newEx, fresh, warmup = null) {
+  const done = entry.sets.filter((s) => s.completed);
+  if (done.length && (!oldEx || oldEx.measure !== newEx.measure)) return [{ ...entry, sets: done }, { ...fresh, ss: null }];
+  const left = Math.max(done.length ? 0 : 1, fresh.sets.length - done.filter((s) => s.type !== 'W').length);
+  const sets = [
+    ...(warmup ? [warmup] : []),
+    ...done.map((s) => ({ ...s, dumbbellMode: newEx.dumbbellMode })),
+    ...(left ? fresh.sets.slice(-left) : []),
+  ];
+  const next = { ...entry, exerciseId: newEx.id, sets };
+  if (newEx.measure === 'cardio') { next.ss = null; delete next.target; } // sets × reps is not a goal for minutes
+  return [next];
 }
 
 /** The corrected record: same id, moved start time, new end; unticked sets are dropped. */

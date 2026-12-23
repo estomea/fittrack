@@ -2,7 +2,7 @@
 // Precaches the whole app shell so it works fully offline. Bump VERSION on
 // every release so clients pick up the new files.
 
-const VERSION = 'fittrack-v2.15.1'; // вирівнювання та вузькі екрани
+const VERSION = 'fittrack-v2.15.2'; // заміна вправи, цілісне оновлення
 
 // Exercise animations (third-party host) live in their own cache that survives app updates.
 const MEDIA_CACHE = 'fittrack-media-v1';
@@ -67,36 +67,13 @@ self.addEventListener('fetch', (event) => {
   // Backup API: always network, never cached.
   if (url.pathname.includes('/api/')) return;
 
-  // Navigations: network first, fall back to the cached shell when offline.
-  if (req.mode === 'navigate') {
-    event.respondWith(
-      fetch(req)
-        .then((res) => {
-          if (res.ok) {
-            const copy = res.clone();
-            caches.open(VERSION).then((c) => c.put('./index.html', copy));
-          }
-          return res;
-        })
-        .catch(() => caches.match('./index.html', { ignoreSearch: true })),
-    );
-    return;
-  }
-
-  // Static assets: cache first, refresh in the background.
+  // The app is always served as one whole version: every file from the cache of this worker. Files of
+  // two releases must never mix, so nothing is refreshed one by one — a new release arrives as a new
+  // worker, which downloads all files first and only then takes over.
   event.respondWith(
-    caches.match(req, { ignoreSearch: true }).then((cached) => {
-      const network = fetch(req)
-        .then((res) => {
-          if (res.ok && res.type === 'basic') {
-            const copy = res.clone();
-            caches.open(VERSION).then((c) => c.put(req, copy));
-          }
-          return res;
-        })
-        .catch(() => cached);
-      return cached || network;
-    }),
+    caches.open(VERSION)
+      .then((cache) => cache.match(req.mode === 'navigate' ? './index.html' : req, { ignoreSearch: true }))
+      .then((cached) => cached || fetch(req)),
   );
 });
 

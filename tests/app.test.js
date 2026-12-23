@@ -2107,11 +2107,12 @@ describe('Backup reminder (v2.6.0)', async () => {
   const today = '2026-12-22';
 
   test('appears two weeks after the last backup and only when there is something new', () => {
+    const at = (local) => new Date(local).toISOString(); // noon where the phone is
     const list = [w('2026-12-01'), w('2026-12-10'), w('2026-12-20')];
-    assert.deepEqual(calc.backupReminder('2026-12-05T12:00:00.000Z', list, today), { days: 17, workouts: 2, never: false });
-    assert.equal(calc.backupReminder('2026-12-09T12:00:00.000Z', list, today), null, '13 days');
-    assert.equal(calc.backupReminder('2026-12-08T12:00:00.000Z', list, today).days, 14);
-    assert.equal(calc.backupReminder('2026-12-02T12:00:00.000Z', [w('2026-12-01')], today), null, 'everything is saved');
+    assert.deepEqual(calc.backupReminder(at('2026-12-05T12:00:00'), list, today), { days: 17, workouts: 2, never: false });
+    assert.equal(calc.backupReminder(at('2026-12-09T12:00:00'), list, today), null, '13 days');
+    assert.equal(calc.backupReminder(at('2026-12-08T12:00:00'), list, today).days, 14);
+    assert.equal(calc.backupReminder(at('2026-12-02T12:00:00'), [w('2026-12-01')], today), null, 'everything is saved');
     assert.equal(calc.backupReminder(null, [], today), null);
   });
 
@@ -2804,5 +2805,72 @@ describe('Push-up plan and lifted scale (v2.15.0)', async () => {
     assert.match(ui.modalFinish(ctx({ workouts: list }), list[0], []), /Новий рубіж за весь час<\/small><b>Африканський слон/);
     assert.match(ui.modalLadder(ctx({ workouts: list })), /class="next"><span>Міський автобус/);
     assert.match(ui.renderProgress(ctx({ workouts: list })), /Піднято за весь час/);
+  });
+});
+
+describe('Second audit (v2.15.2)', async () => {
+  const ui = await import('../public/js/ui.js');
+  const press = getEx('db-press-seated');
+  const row = getEx('db-row-one');
+  const walk = getEx('c-walk');
+  const plank = getEx('bw-plank');
+  const mk = (type, reps, completed) => makeSet({ type, weight: 10, reps, completed });
+  const fresh = (ex, n) => ({ uid: 'new', exerciseId: ex.id, ss: null, sets: Array.from({ length: n }, () => makeSet({ weight: 5, reps: 8, completed: false, dumbbellMode: ex.dumbbellMode })) });
+  const entry = (sets) => ({ uid: 'old', exerciseId: press.id, ss: 'pair', target: { sets: 3, min: 8, max: 12 }, sets });
+  const whole = (list) => list.every((e) => e.sets.length && e.sets.every(Boolean));
+
+  test('replacing an exercise never leaves empty sets', () => {
+    const toCardio = calc.replaceExercise(entry([mk('W', 12, false), mk('N', 8, false), mk('N', 8, false)]), press, walk, fresh(walk, 1));
+    assert.ok(whole(toCardio));
+    assert.deepEqual([toCardio.length, toCardio[0].sets.length, toCardio[0].ss, toCardio[0].target], [1, 1, null, undefined]);
+    const warm = makeSet({ type: 'W', weight: 3, reps: 12, completed: false });
+    const plain = calc.replaceExercise(entry([mk('W', 12, false), mk('N', 8, false), mk('N', 8, false)]), press, row, fresh(row, 2), warm)[0];
+    assert.deepEqual(plain.sets.map((s) => s.type), ['W', 'N', 'N']);
+    assert.deepEqual([plain.uid, plain.ss, plain.exerciseId], ['old', 'pair', row.id]);
+    const half = calc.replaceExercise(entry([mk('N', 8, true), mk('N', 8, false), mk('N', 8, false)]), press, row, fresh(row, 3));
+    assert.deepEqual([half.length, half[0].sets.length, half[0].sets[0].completed, half[0].sets[0].dumbbellMode], [1, 3, true, row.dumbbellMode]);
+    for (const [ex, n] of [[walk, 1], [plank, 3]]) {
+      const split = calc.replaceExercise(entry([mk('N', 8, true), mk('N', 8, false), mk('N', 8, false)]), press, ex, fresh(ex, n));
+      assert.deepEqual(split.map((e) => e.exerciseId), [press.id, ex.id], 'ten reps must not become ten minutes');
+      assert.ok(whole(split) && split[0].sets.every((s) => s.completed));
+    }
+  });
+
+  test('restore: a new phone gets everything, a used one is asked', () => {
+    const info = { stats: { added: 3, updated: 0, unchanged: 0, deleted: 0 }, counts: { workouts: 21, measurements: 3, customExercises: 0, programs: 1, sleep: 2, supplements: 5 }, exportedAt: null, source: 'a.json' };
+    const fresh1 = ui.modalImport({ ...info, empty: true });
+    assert.match(fresh1, /21 тренування, 3 заміри, 1 програма, 2 ночі сну, 5 добавок/);
+    assert.match(fresh1, /data-mode="overwrite">Відновити все/);
+    assert.doesNotMatch(fresh1, /data-mode="merge"/);
+    assert.match(ui.modalImport({ ...info, empty: false }), /data-mode="merge"/);
+  });
+
+  test('one-hand forearm exercises count one dumbbell, old records included', () => {
+    const w = (sets) => makeWorkout('2026-12-20', [{ uid: 'a', exerciseId: 'db-pronation', sets }]);
+    for (const id of ['db-wrist-curl-one', 'db-wrist-radial', 'db-pronation']) assert.equal(getEx(id).dumbbellMode, 'single');
+    const old = w([makeSet({ weight: 5, reps: 10, dumbbellMode: 'pair', inputMode: 'single' }), makeSet({ weight: 10, reps: 10, dumbbellMode: 'pair', inputMode: 'total' })]);
+    assert.equal(calc.workoutTonnage(calc.fixOneHand(old), getEx), 200, '5 kg × 10 × two hands, twice');
+    const other = makeWorkout('2026-12-20', [{ uid: 'a', exerciseId: 'db-bench-flat', sets: [makeSet({})] }]);
+    assert.equal(calc.fixOneHand(other), other);
+  });
+
+  test('modules use only what other modules export', () => {
+    const dir = path.join(PUBLIC, 'js');
+    const read = (f) => fs.readFileSync(path.join(dir, f), 'utf8');
+    for (const f of fs.readdirSync(dir)) {
+      const src = read(f);
+      for (const [, ns, from] of src.matchAll(/import \* as (\w+) from '\.\/([\w-]+\.js)'/g)) {
+        const dep = read(from);
+        for (const [, name] of src.matchAll(new RegExp(`(?<![\\w.$/])${ns}\\.(\\w+)`, 'g'))) {
+          assert.ok(new RegExp(`export (async )?(function|const|let|class) ${name}\\b|export \\{[^}]*\\b${name}\\b`).test(dep), `${f}: ${ns}.${name}`);
+        }
+      }
+    }
+  });
+
+  test('the service worker serves one whole version', () => {
+    const sw = fs.readFileSync(path.join(PUBLIC, 'sw.js'), 'utf8');
+    assert.doesNotMatch(sw, /c\.put\(req, copy\)/, 'files of the app are not refreshed one by one');
+    assert.match(sw, /caches\.open\(VERSION\)\s*\.then\(\(cache\) => cache\.match/);
   });
 });

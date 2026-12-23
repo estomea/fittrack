@@ -52,7 +52,7 @@ export function fmtDateShort(key) {
   return `${d.getDate()} ${MONTHS_SHORT[d.getMonth()]}`;
 }
 
-function plural(n, one, few, many) {
+export function plural(n, one, few, many) {
   const a = Math.abs(n) % 100;
   const b = a % 10;
   if (a > 10 && a < 20) return many;
@@ -1610,7 +1610,7 @@ function renderTodayCard(input) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '2.15.1';
+export const APP_VERSION = '2.15.2';
 
 // ------------------------------------------------------ Telegram bot (2.1.0)
 
@@ -1921,10 +1921,22 @@ export function modalConfirm({ title, text, confirmLabel = 'Так', danger = fa
 }
 
 export function modalImport(info) {
-  const { stats, counts, exportedAt, source } = info;
-  const body = `
+  const { stats, counts, exportedAt, source, empty } = info;
+  const parts = [
+    [counts.workouts, 'тренування', 'тренування', 'тренувань'], [counts.measurements, 'замір', 'заміри', 'замірів'],
+    [counts.customExercises, 'власна вправа', 'власні вправи', 'власних вправ'], [counts.programs, 'програма', 'програми', 'програм'],
+    [counts.sleep, 'ніч сну', 'ночі сну', 'ночей сну'], [counts.supplements, 'добавка', 'добавки', 'добавок'],
+  ].filter(([n]) => n > 0).map(([n, ...words]) => `${n} ${plural(n, ...words)}`);
+  const from = `
     <p class="small">Джерело: <b>${esc(source)}</b>${exportedAt ? ` · створено ${esc(new Date(exportedAt).toLocaleString('uk-UA'))}` : ''}</p>
-    <p class="small muted">У копії: ${counts.workouts} тренувань, ${counts.measurements} замірів, ${counts.customExercises} власних вправ, ${counts.programs} програм, ${counts.sleep || 0} ночей сну, ${counts.supplements || 0} добавок.</p>
+    <p class="small muted">У копії: ${parts.join(', ') || 'лише налаштування'}.</p>`;
+  if (empty) {
+    return modalShell('Відновлення з копії', `${from}
+      <p class="small">На цьому пристрої ще немає записів, тому відновиться все: історія, програми, розклад і налаштування.</p>`, `
+      <button type="button" class="btn btn-primary btn-block" data-action="import-apply" data-mode="overwrite">Відновити все</button>
+      <button type="button" class="btn btn-block" data-action="modal-close">Скасувати</button>`);
+  }
+  const body = `${from}
     <h3>Якщо обрати розумне злиття</h3>
     <div class="merge-stats">
       <div><b>${stats.added}</b><span class="muted small">нових</span></div>
@@ -1932,7 +1944,7 @@ export function modalImport(info) {
       <div><b>${stats.unchanged}</b><span class="muted small">без змін</span></div>
       <div><b>${stats.deleted}</b><span class="muted small">видалиться</span></div>
     </div>
-    <p class="small muted">Розумне злиття порівнює записи за ідентифікатором і залишає новішу версію (за часом зміни) без дублікатів. Повний перезапис видаляє все поточне й відновлює лише дані з копії.</p>`;
+    <p class="small muted">Розумне злиття додає записи з копії до тих, що вже тут, без дублікатів: лишається новіша версія. Налаштування й розклад цього пристрою не зміняться. Повний перезапис видаляє все поточне й відновлює дані та налаштування з копії.</p>`;
   const foot = `
     <button type="button" class="btn btn-primary btn-block" data-action="import-apply" data-mode="merge">Розумне злиття</button>
     <button type="button" class="btn btn-danger btn-block" data-action="import-apply" data-mode="overwrite">Повний перезапис</button>

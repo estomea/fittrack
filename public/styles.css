@@ -786,7 +786,7 @@ h2 { font-family: var(--f-display); font-size: 14px; font-weight: 500; letter-sp
 
 /* Таббар */
 .tabbar { background: color-mix(in srgb, var(--chrome) 90%, transparent); -webkit-backdrop-filter: saturate(160%) blur(18px); backdrop-filter: saturate(160%) blur(18px); border-top: 1px solid var(--line); }
-.tab { position: relative; color: var(--faint); font-size: 11px; font-weight: 500; gap: 4px; }
+.tab { position: relative; color: var(--muted); font-size: 11px; font-weight: 500; gap: 4px; }
 .tab svg { width: 25px; height: 25px; }
 .tab[aria-selected='true'] { color: var(--text); }
 .tab[aria-selected='true'] svg { color: var(--accent); stroke: var(--accent); }
@@ -829,7 +829,7 @@ h2 { font-family: var(--f-display); font-size: 14px; font-weight: 500; letter-sp
 .sf-input { font-family: var(--font); font-size: 17px; font-weight: 500; letter-spacing: 0; background: var(--field); }
 .sf-input:focus { border-color: var(--accent); }
 .set-row.done .sf-input { background: transparent; }
-.set-row.done .sf-btn { background: transparent; color: var(--faint); }
+.set-row.done .sf-btn { background: transparent; color: var(--muted); }
 .set-prev { font-family: var(--f-mono); font-size: 12px; }
 .check-btn { width: 46px; height: 46px; border: 2px solid var(--line-strong); color: var(--faint); font-size: 18px; }
 .set-row.done .check-btn { background: var(--done); border-color: var(--done); color: var(--done-ink); }

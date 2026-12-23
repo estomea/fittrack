@@ -113,7 +113,7 @@ function todayKey() {
 async function refreshData() {
   state.raw = await storage.loadAll();
   const live = (arr) => arr.filter((r) => !r.deletedAt);
-  state.workouts = live(state.raw.workouts).sort((a, b) => (calc.workoutSortKey(a) < calc.workoutSortKey(b) ? 1 : -1));
+  state.workouts = live(state.raw.workouts).map(calc.fixOneHand).sort((a, b) => (calc.workoutSortKey(a) < calc.workoutSortKey(b) ? 1 : -1));
   state.measurements = live(state.raw.measurements).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   state.supplements = live(state.raw.supplements || []).sort((a, b) => (a.times[0] < b.times[0] ? -1 : a.times[0] > b.times[0] ? 1 : a.name.localeCompare(b.name, 'uk')));
   state.supplementLogs = live(state.raw.supplementLogs || []);
@@ -1096,6 +1096,8 @@ async function finishWorkout() {
         if (e.sets.some((s) => prs.has(s.id))) prNames.push((getEx(e.exerciseId) || { name: e.exerciseId }).name);
       }
       const saved = await storage.saveRecord('workouts', w);
+      await refreshData();
+      // From here on nothing waits: a tap must never meet a screen without its draft.
       storage.clearDraft();
       state.draft = null;
       state.editing = null;
@@ -1104,7 +1106,6 @@ async function finishWorkout() {
       state.prSet = new Set();
       stopRest();
       releaseWakeLock();
-      await refreshData();
       render();
       openModal(ui.modalFinish(ctx(), saved, prNames), 'finish');
     } catch (err) {
@@ -1304,9 +1305,11 @@ async function handlePick(exId) {
   } else if (p.purpose === 'replace') {
     const entry = state.draft && state.draft.exercises.find((e) => e.uid === p.uid);
     if (entry) {
-      const fresh = buildExerciseEntry(ex, Math.max(1, entry.sets.length));
-      entry.exerciseId = ex.id;
-      entry.sets = entry.sets.map((s, i) => (s.completed ? { ...s, dumbbellMode: ex.dumbbellMode } : fresh.sets[i]));
+      const fresh = buildExerciseEntry(ex, Math.max(1, entry.sets.filter((s) => s.type !== 'W').length));
+      const warmup = ex.measure !== 'cardio' && entry.sets.some((s) => s.type === 'W' && !s.completed) ? plannedWarmupSet(fresh, ex) : null;
+      const list = state.draft.exercises;
+      list.splice(list.indexOf(entry), 1, ...calc.replaceExercise(entry, getEx(entry.exerciseId), ex, fresh, warmup));
+      state.draft.exercises = calc.normalizeSupersets(list);
       state.editing = null;
       persistDraft();
     }
@@ -1522,7 +1525,9 @@ async function showImport(result, source) {
   const stats = await storage.previewMerge(result.value);
   state.pendingImport = result.value;
   state.pendingCloud = false;
-  openModal(ui.modalImport({ stats, counts: countLive(result.value.data), exportedAt: result.value.exportedAt, source }), 'import');
+  // A new phone: nothing to merge with, so everything comes back, settings and the active program included.
+  const empty = !Object.values(countLive(state.raw)).some((n) => n > 0);
+  openModal(ui.modalImport({ stats, counts: countLive(result.value.data), exportedAt: result.value.exportedAt, source, empty }), 'import');
 }
 
 async function onImportFile(file) {
@@ -1589,6 +1594,8 @@ async function applyImport(mode) {
       state.settings = storage.saveSettings({ ...res.settings, serverToken: token });
       applyTheme();
     }
+    // Results of the push-up plan live in the settings; a merge must not lose them.
+    if (mode === 'merge' && !state.settings.pushups && incoming.settings && incoming.settings.pushups) saveSettings({ pushups: incoming.settings.pushups });
     if (mode === 'overwrite' && incoming.exportedAt) { // everything here is already in that file
       state.lastExport = incoming.exportedAt;
       await storage.setMeta('lastExport', incoming.exportedAt);
@@ -1610,7 +1617,7 @@ async function serverPush() {
     const backup = await storage.exportBackup(state.settings);
     backup.settings.serverToken = '';
     const res = await storage.serverPush(backup, state.settings.serverToken);
-    toast(`Надіслано на сервер: ${res.counts.workouts} тренувань`);
+    toast(`Надіслано на сервер: ${res.counts.workouts} ${ui.plural(res.counts.workouts, 'тренування', 'тренування', 'тренувань')}`);
   } catch (err) {
     toast(err.name === 'AbortError' ? 'Сервер не відповідає' : err.message, 4500);
   }
@@ -1942,6 +1949,7 @@ async function onClick(e) {
   const d = el.dataset;
   if (state.modal === 'exmenu' && a !== 'ex-menu') closeModal();
 
+  if (a.startsWith('b-') && !state.builder) return; // a tap while the program is being saved
   switch (a) {
     // ----- navigation
     case 'tab':
@@ -2427,6 +2435,7 @@ function onInput(e) {
   const key = el.dataset && el.dataset.input;
   if (!key) return;
   if (key === 'push-value') { if (state.push) state.push.value = el.value; return; }
+  if (key.startsWith('b-') && !state.builder) return;
   if (key.startsWith('b-') && state.builder) queueMicrotask(() => storage.saveBuilderDraft(state.builder));
   switch (key) {
     case 'sleep-field': {
@@ -2621,7 +2630,7 @@ function registerServiceWorker() {
   let reloaded = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController || reloaded) return;
-    if (state.draft) { toast('Доступне оновлення — застосується після перезапуску', 4000); return; }
+    if (state.draft || state.push) { toast('Доступне оновлення — застосується після перезапуску', 4000); return; }
     reloaded = true;
     window.location.reload();
   });
