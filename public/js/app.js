@@ -11,6 +11,7 @@ import { phaseFrame, exerciseLoad, bodySprite } from './svg-anatomy.js';
 import { allMediaUrls, MEDIA_HOST } from './media.js';
 import { createBotClient } from './bot.js';
 import * as photos from './photos.js';
+import { cardData, makeCard } from './share.js';
 
 /** Static element ids of index.html (verified by the test suite). */
 export const VIEW_IDS = {
@@ -83,6 +84,7 @@ const state = {
   effort: null, // { uid, setId }: the finished set the effort bar asks about
   shortPlan: null, // { programId, dayId, minutes } of the «Мало часу» sheet
   photos: { list: null, pose: 'front', before: null, after: null, error: '' },
+  share: null, // { id, style, name, file, url, canShare } of the open workout picture
   photoForm: null, // { blob, w, h, url, pose, date }
   backupSnooze: null, // 'YYYY-MM-DD': do not show the backup reminder before this day
   folds: new Set(),
@@ -236,6 +238,42 @@ async function loadPhotos() {
   if (state.tab === 'profile' && !isEditingField()) renderView('profile');
 }
 
+// -------------------------------------------------------- workout picture
+
+function dropShare() {
+  if (state.share && state.share.url) URL.revokeObjectURL(state.share.url);
+  state.share = null;
+}
+
+async function openShare(id, style) {
+  const w = state.workouts.find((x) => x.id === id);
+  if (!w) return;
+  dropShare();
+  const share = { id, style, name: `fittrack-${w.date}.png`, file: null, url: '', canShare: false };
+  state.share = share;
+  openModal(ui.modalShare(share), 'share');
+  const data = cardData(w, {
+    workouts: state.workouts, getEx, units: state.settings.units,
+    head: ui.heroTitle(ui.workoutTitle(w, allPrograms()).title), date: ui.fmtDateLong(w.date),
+  });
+  const file = await makeCard(data, style, share.name);
+  if (state.share !== share) return; // closed or another style meanwhile
+  share.file = file;
+  share.url = URL.createObjectURL(file);
+  share.canShare = Boolean(navigator.canShare && navigator.canShare({ files: [file] }));
+  openModal(ui.modalShare(share), 'share');
+}
+
+async function sendShare() {
+  const { file } = state.share || {};
+  if (!file) return;
+  try {
+    await navigator.share({ files: [file] });
+  } catch (err) {
+    if (err.name !== 'AbortError') toast('Не вдалося поділитися. Збережіть картку і надішліть її вручну.', 5000);
+  }
+}
+
 function dropPhotoForm() {
   if (state.photoForm) URL.revokeObjectURL(state.photoForm.url);
   state.photoForm = null;
@@ -318,6 +356,7 @@ function closeModal() {
   state.techEx = null;
   state.confirmFn = null;
   dropPhotoForm();
+  dropShare();
   cancelAnimationFrame(state.phaseRaf);
   state.phaseRaf = 0;
 }
@@ -1771,6 +1810,9 @@ async function onClick(e) {
       }
       break;
     }
+    case 'share-open': await openShare(d.id, state.settings.theme === 'dark' ? 'dark' : 'light'); break;
+    case 'share-style': if (state.share) await openShare(state.share.id, d.value === 'dark' ? 'dark' : 'light'); break;
+    case 'share-send': await sendShare(); break;
     case 'photo-add': byId('file-photo').click(); break;
     case 'photo-pose': state.photos = { ...state.photos, pose: d.value, before: null, after: null }; renderView('profile'); break;
     case 'photo-form-pose': if (state.photoForm) { state.photoForm.pose = d.value; openModal(ui.modalPhotoAdd(ctx(), state.photoForm), 'photo-add'); } break;

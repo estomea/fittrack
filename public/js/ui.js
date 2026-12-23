@@ -12,6 +12,7 @@ import {
   cardioSummary, cardioSessions, fmtDuration, sleepMinutes, sleepSummary, supplementDay, supplementAdherence,
 } from './calc.js';
 import { POSES, PHOTO_EVERY_DAYS, comparePair } from './photos.js';
+import { CARD_STYLES } from './share.js';
 import { EQUIPMENT, GROUPS, MUSCLES, PARTS, REGIONS, SET_TYPES } from './data.js';
 import { renderBody, muscleView, exerciseThumb, exerciseBodies, groupIcon, phaseSVG, plateSVG, exerciseLoad } from './svg-anatomy.js';
 import { PLATE_SIZES, youtubeLink, isValidYoutubeInput } from './schema.js';
@@ -69,6 +70,7 @@ function icon(name) {
     pencil: 'M4.500 19.500h3.500L19 8.500 15.500 5 4.500 16zM13 7.500l3.500 3.500',
     link: 'M10.500 13.500a3.800 3.800 0 0 0 5.600.3l2.600-2.600a3.800 3.800 0 0 0-5.400-5.400l-1.300 1.300M13.500 10.500a3.800 3.800 0 0 0-5.600-.3l-2.600 2.600a3.800 3.800 0 0 0 5.400 5.400l1.300-1.300',
     star: 'M12 4l2.450 5 5.500.8-4 3.900.95 5.500L12 16.600l-4.900 2.600.95-5.500-4-3.900 5.500-.8z',
+    share: 'M12 15V4M8 7.5L12 3.500l4 4M6 11.500H5.500a1.500 1.500 0 0 0-1.500 1.500v6A1.500 1.500 0 0 0 5.500 20.500h13a1.500 1.500 0 0 0 1.500-1.500v-6a1.500 1.500 0 0 0-1.500-1.500H18',
     chevL: 'M15 6l-6 6 6 6',
     chevR: 'M9 6l6 6-6 6',
     gear: 'M10.87 2.47 L13.13 2.47 L13.67 4.79 L15.92 5.72 L17.94 4.46 L19.54 6.06 L18.28 8.08 L19.21 10.33 L21.53 10.87 L21.53 13.13 L19.21 13.67 L18.28 15.92 L19.54 17.94 L17.94 19.54 L15.92 18.28 L13.67 19.21 L13.13 21.53 L10.87 21.53 L10.33 19.21 L8.08 18.28 L6.06 19.54 L4.46 17.94 L5.72 15.92 L4.79 13.67 L2.47 13.13 L2.47 10.87 L4.79 10.33 L5.72 8.08 L4.46 6.06 L6.06 4.46 L8.08 5.72 L10.33 4.79Z M15.2 12a3.2 3.2 0 1 1-6.4 0 3.2 3.2 0 0 1 6.4 0z',
@@ -929,6 +931,7 @@ export function renderWorkoutDetail(ctx, w) {
       <div class="row wrap">
         <button type="button" class="btn btn-primary grow" data-action="repeat-workout" data-id="${esc(w.id)}">Повторити</button>
         <button type="button" class="btn grow" data-action="edit-workout" data-id="${esc(w.id)}">${icon('pencil')} Змінити</button>
+        <button type="button" class="btn" data-action="share-open" data-id="${esc(w.id)}" aria-label="Картка тренування">${icon('share')}</button>
         <button type="button" class="btn btn-danger" data-action="delete-workout" data-id="${esc(w.id)}">${icon('trash')}</button>
       </div>
     </div>`;
@@ -1461,7 +1464,7 @@ function renderTodayCard(input) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '2.10.0';
+export const APP_VERSION = '2.11.0';
 
 // ------------------------------------------------------ Telegram bot (2.1.0)
 
@@ -1810,7 +1813,17 @@ export function modalFinish(ctx, w, prs) {
       ${stats.cardioMin ? `<div class="wk-stat"><b>${stats.cardioMin} хв</b><span>Кардіо${stats.km ? ` · ${esc(fmtNum(stats.km, 2))} км` : ''}</span></div>` : ''}
     </div>
     ${prList ? `<div><h3>Нові рекорди</h3><ul class="small">${prList}</ul></div>` : '<p class="muted">Чудова робота! Продовжуйте в тому ж дусі.</p>'}`;
-  return modalShell('Тренування збережено', body + nextTime(ctx, w), '<button type="button" class="btn btn-primary" data-action="modal-close">Готово</button>');
+  return modalShell('Тренування збережено', body + nextTime(ctx, w), `<button type="button" class="btn" data-action="share-open" data-id="${esc(w.id)}">${icon('share')} Картка</button><button type="button" class="btn btn-primary" data-action="modal-close">Готово</button>`);
+}
+
+/** The workout as a picture: preview, two styles, share or save. */
+export function modalShare(share) {
+  const preview = share.url
+    ? `<img class="share-preview" src="${esc(share.url)}" alt="Картка тренування" width="1080" height="1920">`
+    : '<div class="share-preview wait"><span class="muted small">Малюємо…</span></div>';
+  const save = share.url ? `<a class="btn${share.canShare ? '' : ' btn-primary'}" href="${esc(share.url)}" download="${esc(share.name)}">Зберегти</a>` : '';
+  return modalShell('Картка тренування', `${seg(CARD_STYLES, share.style, 'share-style')}${preview}`,
+    `${save}${share.canShare && share.url ? `<button type="button" class="btn btn-primary" data-action="share-send">${icon('share')} Поділитися</button>` : ''}`);
 }
 
 export function modalCustomExercise(ctx) {

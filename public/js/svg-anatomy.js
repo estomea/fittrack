@@ -154,6 +154,16 @@ export function muscleView(muscle) {
   return drawn(FRONT) || !drawn(BACK) ? 'front' : 'back';
 }
 
+/** The left half of the figure as plain paths in drawing order, for canvas pictures (the right half is its mirror). */
+export function bodyShapes(view) {
+  const v = view === 'back' ? 'back' : 'front';
+  return [
+    { kind: 'skin', d: BODY_PATH[v] }, { kind: 'static', d: STATIC_PATH[v] },
+    ...Object.entries(BODY_VIEWS[v]).map(([id, d]) => ({ kind: 'muscle', id, muscle: muscleOf(id), d })),
+    { kind: 'contour', d: CONTOUR[v] }, { kind: 'fibres', d: FIBRE_PATH[v] }, { kind: 'details', d: LINES[v] },
+  ];
+}
+
 const MIRROR = 'translate(200 0) scale(-1 1)';
 
 function attrEscape(v) {

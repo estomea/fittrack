@@ -2379,3 +2379,51 @@ describe('Correcting past workouts, month summary (v2.10.0)', async () => {
     assert.doesNotMatch(ui.renderWorkout(base({ workouts: list, today: '2027-01-04' })), /Підсумки грудня/);
   });
 });
+
+describe('Workout picture (v2.11.0)', async () => {
+  const ui = await import('../public/js/ui.js');
+  const share = await import('../public/js/share.js');
+  const anatomy = await import('../public/js/svg-anatomy.js');
+  const wk = (date, list) => makeWorkout(date, list.map(([exerciseId, ...sets], i) => ({ uid: `u${i}`, exerciseId, sets })));
+  const data = (w, workouts, name = 'День C: акцент спина й руки') => share.cardData(w, { workouts, getEx, units: 'kg', head: ui.heroTitle(name), date: '21 грудня 2026' });
+
+  test('data: side of the body, groups, metrics, records', () => {
+    const before = wk('2026-12-14', [['db-row-one', makeSet({ weight: 20 })], ['db-hammer', makeSet({ weight: 10 })]]);
+    const w = wk('2026-12-21', [['db-row-one', makeSet({ weight: 25 }), makeSet({ weight: 25 }), makeSet({ type: 'W' })], ['db-hammer', makeSet({ weight: 10 })]]);
+    const d = data(w, [before, w]);
+    assert.equal(d.view, 'back');
+    assert.deepEqual([d.lead, d.title], ['день C', 'Спина й руки']);
+    assert.deepEqual(d.groups[0], ['Спина', 2], 'warm-ups are not counted');
+    assert.deepEqual(d.metrics.map((m) => m[1]), ['тоннаж', 'підходи', 'хвилин']);
+    assert.deepEqual(d.records.map((r) => r.value), ['25 кг × 10']);
+    assert.equal(Object.values(d.level).includes(2), true);
+  });
+
+  test('data: nothing to show is not a crash', () => {
+    const w = wk('2026-12-21', [['gone', makeSet()]]);
+    const d = data(w, [w], 'Тренування');
+    assert.deepEqual([d.records, d.groups], [[], []]);
+    assert.ok(d.metrics.length >= 1);
+  });
+
+  test('text fitting', () => {
+    const width = (t) => t.length * 10;
+    assert.deepEqual(share.wrapLines('Груди / Плечі / Трицепс', 130, width), ['Груди / Плечі', '/ Трицепс']);
+    assert.equal(share.fitText('Коротко', 100, width), 'Коротко');
+    assert.equal(share.fitText('Дуже довга назва вправи', 100, width), 'Дуже довг…');
+  });
+
+  test('figure paths and screens', () => {
+    for (const v of ['front', 'back']) {
+      const shapes = anatomy.bodyShapes(v);
+      assert.equal(shapes[0].kind, 'skin');
+      assert.ok(shapes.filter((s) => s.kind === 'muscle').length > 8);
+      assert.ok(shapes.every((s) => /^M/.test(s.d)));
+    }
+    assert.match(ui.modalShare({ style: 'light', url: '', name: 'a.png' }), /Малюємо/);
+    const ready = { style: 'dark', url: 'blob:x', name: 'fittrack-2026-12-21.png' };
+    assert.match(ui.modalShare({ ...ready, canShare: true }), /data-action="share-send"/);
+    assert.doesNotMatch(ui.modalShare({ ...ready, canShare: false }), /share-send/);
+    assert.match(ui.modalShare(ready), /download="fittrack-2026-12-21\.png"/);
+  });
+});
