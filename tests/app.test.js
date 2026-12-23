@@ -2466,3 +2466,170 @@ describe('More exercises and kettlebells (v2.12.0)', async () => {
     assert.equal(calc.workoutStats(w, getEx).tonnage, 160);
   });
 });
+
+describe('Moving a workout, program review, year summary (v2.13.0)', async () => {
+  const ui = await import('../public/js/ui.js');
+  const share = await import('../public/js/share.js');
+  const program = PROGRAM_TEMPLATES.find((p) => p.id === 'tpl-home-mwf');
+  const [A, B, C] = program.days;
+  const settings = (o = {}) => schema.sanitizeSettings({ schedule: [1, 3, 5], activeProgramId: program.id, ...o });
+  const wk = (date, day, list = []) => ({ ...makeWorkout(date, list.map(([exerciseId, ...sets], i) => ({ uid: `u${i}`, exerciseId, sets }))), id: `w-${date}`, programId: program.id, dayId: day.id });
+  const at = (s, key) => { const p = calc.planForDate(key, s, program); return p.train ? p.day.id : 'rest'; };
+  const apply = (s, move) => ({ ...s, planOverrides: move.overrides });
+  const ctx = (o) => ({ settings: settings(), getEx, allExercises: EXERCISES, workouts: [], measurements: [], supplements: [], supplementLogs: [], sleep: [], programs: PROGRAM_TEMPLATES, favorites: new Set(), notes: new Map(), folds: new Set(), photos: { list: [] }, library: { sub: 'programs', equip: 'all', group: 'all', part: null, query: '' }, progress: {}, calendar: { year: 2026, month: 11, selected: null }, ...o });
+
+  // 2026-12-21 is a Monday.
+  test('move to a free day: nothing else changes, and it can be moved back', () => {
+    const s = settings();
+    const m = calc.moveWorkout('2026-12-23', '2026-12-24', s, program, []);
+    assert.deepEqual(m.moved.map((x) => [x.day.id, x.key]), [[B.id, '2026-12-24']]);
+    const after = apply(s, m);
+    assert.deepEqual(['21', '23', '24', '25'].map((d) => at(after, `2026-12-${d}`)), [A.id, 'rest', B.id, C.id]);
+    assert.equal(at(after, '2026-12-30'), B.id, 'next week is untouched');
+    assert.deepEqual(calc.moveWorkout('2026-12-24', '2026-12-23', after, program, []).overrides, {}, 'no leftovers');
+  });
+
+  test('a taken day pushes its workout further, trained days are skipped', () => {
+    const s = settings();
+    const m = calc.moveWorkout('2026-12-23', '2026-12-25', s, program, []);
+    assert.deepEqual(m.moved.map((x) => [x.day.id, x.key]), [[B.id, '2026-12-25'], [C.id, '2026-12-26']]);
+    const busy = calc.moveWorkout('2026-12-23', '2026-12-25', s, program, [wk('2026-12-26', A)]);
+    assert.equal(busy.moved[1].key, '2026-12-27');
+    const earlier = calc.moveWorkout('2026-12-25', '2026-12-23', s, program, []);
+    assert.deepEqual(earlier.moved.map((x) => [x.day.id, x.key]), [[C.id, '2026-12-23'], [B.id, '2026-12-24']]);
+    assert.equal(calc.moveWorkout('2026-12-24', '2026-12-25', s, program, []), null, 'nothing planned');
+    assert.equal(calc.moveWorkout('2026-12-23', '2026-12-24', s, program, [wk('2026-12-24', A)]), null, 'already trained');
+    const consecutive = calc.moveWorkout('2026-12-23', '2026-12-25', settings({ schedule: [0, 1, 2, 3, 4, 5, 6] }), program, []);
+    assert.ok(consecutive === null || consecutive.moved.length <= 30, 'always ends');
+  });
+
+  test('missed workout: offered for three days, not after it was made up', () => {
+    const s = settings();
+    const first = wk('2026-12-21', A);
+    assert.equal(calc.missedWorkout([first], s, program, '2026-12-24').key, '2026-12-23');
+    assert.equal(calc.missedWorkout([first], s, program, '2026-12-23'), null, 'today is not missed yet');
+    assert.equal(calc.missedWorkout([first, wk('2026-12-24', B)], s, program, '2026-12-25'), null, 'made up on a free day');
+    assert.equal(calc.missedWorkout([], s, program, '2026-12-24'), null, 'before the first workout nothing is missed');
+    const moved = apply(s, calc.moveWorkout('2026-12-23', '2026-12-24', s, program, [first]));
+    assert.equal(calc.missedWorkout([first], moved, program, '2026-12-24'), null);
+  });
+
+  test('calendar, home screen and the bot follow the move', () => {
+    const s = settings();
+    const first = wk('2026-12-21', A);
+    const moved = apply(s, calc.moveWorkout('2026-12-23', '2026-12-24', s, program, [first]));
+    const dates = new Set(['2026-12-21']);
+    const status = (key) => calc.dayStatus(key, dates, moved.schedule, '2026-12-23', '2026-12-21', moved.planOverrides);
+    assert.deepEqual([status('2026-12-23'), status('2026-12-24'), status('2026-12-25')], ['future', 'planned', 'planned']);
+    const snap = calc.buildBotSnapshot({ settings: moved, workouts: [first], program, getEx, supplements: [], supplementLogs: [], sleep: [], today: '2026-12-23' });
+    assert.equal(snap.plan.today.train, false);
+    assert.deepEqual([snap.plan.upcoming[1].train, snap.plan.upcoming[1].dayName], [true, B.name]);
+    const home = ui.renderWorkout(ctx({ workouts: [first], today: '2026-12-24' }));
+    assert.match(home, /Пропущено: Плечі/);
+    assert.match(home, /data-action="move-open" data-date="2026-12-23"/);
+    assert.doesNotMatch(ui.renderWorkout(ctx({ workouts: [first], today: '2026-12-24', missedSkip: '2026-12-23' })), /Пропущено:/);
+    const sheet = ui.modalMove(ctx({ workouts: [first], today: '2026-12-23' }), { from: '2026-12-23', to: '2026-12-24' });
+    assert.match(sheet, /Вільний день/);
+    assert.match(sheet, /<small>День C перейде на суботу, 26 грудня<\/small>/);
+  });
+
+  const run = (weeks, weight) => {
+    const list = [];
+    for (let i = 0; i < weeks; i += 1) {
+      const date = calc.addDays('2026-09-28', i * 7);
+      list.push(wk(date, A, [['db-bench-flat', makeSet({ weight: weight(i), reps: 10 })], ['db-row-one', makeSet({ weight: 20, reps: 10 })]]));
+    }
+    return list;
+  };
+
+  test('review: what grew, what stands still, when it is due', () => {
+    const list = run(9, (i) => 15 + i);
+    const r = calc.programReview(list, program, settings(), getEx, '2026-11-23');
+    assert.deepEqual([r.since, r.weeks, r.left, r.due], ['2026-09-28', 8, 0, true]);
+    const by = Object.fromEntries(r.items.map((i) => [i.exerciseId, i]));
+    assert.equal(by['db-bench-flat'].state, 'up');
+    assert.equal(by['db-bench-flat'].from.weight, 16);
+    assert.equal(by['db-row-one'].state, 'flat');
+    assert.equal(by['db-goblet'].state, 'few');
+    assert.equal(r.items.length, new Set(program.days.flatMap((d) => d.exercises.map((x) => x.exerciseId))).size, 'every exercise once');
+    const early = calc.programReview(list.slice(0, 3), program, settings(), getEx, '2026-10-13');
+    assert.deepEqual([early.weeks, early.left, early.due], [2, 6, false]);
+    const reviewed = calc.programReview(list, program, settings({ programReview: { id: program.id, since: '2026-11-16' } }), getEx, '2026-11-23');
+    assert.deepEqual([reviewed.since, reviewed.due], ['2026-11-16', false]);
+    const pause = calc.programReview([list[0], wk('2026-11-16', A)], program, settings(), getEx, '2026-11-23');
+    assert.equal(pause.since, '2026-11-16', 'a long break starts the count again');
+    assert.equal(calc.programReview([], program, settings(), getEx, '2026-11-23'), null);
+  });
+
+  test('replacements: same muscle, own equipment, not in the program; swapping keeps the rest', () => {
+    const inside = new Set(program.days.flatMap((d) => d.exercises.map((x) => x.exerciseId)));
+    for (const id of inside) {
+      const list = calc.replacementsFor(id, program, getEx, EXERCISES);
+      assert.ok(list.length >= 1, id);
+      assert.ok(!list.some((e) => ['db-burpee', 'db-ext-rotation'].includes(e.id)), id);
+      for (const e of list) {
+        assert.ok(!inside.has(e.id) && e.equipment === 'dumbbells' && e.primary[0] === getEx(id).primary[0], `${id} → ${e.id}`);
+      }
+    }
+    const next = calc.swapExercises(program, { 'db-lateral-stand': 'db-lateral-incline' });
+    assert.deepEqual(next.days.map((d) => d.id), program.days.map((d) => d.id));
+    const old = A.exercises.find((x) => x.exerciseId === 'db-lateral-stand');
+    assert.deepEqual(next.days[0].exercises.find((x) => x.exerciseId === 'db-lateral-incline'), { ...old, exerciseId: 'db-lateral-incline' });
+    assert.ok(A.exercises.includes(old), 'the template is untouched');
+  });
+
+  test('review screens', () => {
+    const c = ctx({ workouts: run(9, (i) => 15 + i).reverse(), today: '2026-11-23' });
+    assert.match(ui.renderWorkout(c), /Програмі 8 тижнів/);
+    assert.doesNotMatch(ui.renderWorkout({ ...c, reviewSnooze: '2026-11-30' }), /Програмі 8 тижнів/);
+    const offers = ui.reviewOffers(c);
+    assert.ok(offers['db-row-one'].length);
+    const html = ui.modalReview(c, { offers, swaps: { 'db-row-one': offers['db-row-one'][0].id } });
+    assert.match(html, /Замінити 1</);
+    assert.match(html, /<option value="[^"]+" selected>/);
+    const early = ui.modalReview({ ...c, today: '2026-10-13', workouts: c.workouts.filter((w) => w.date < '2026-10-13') }, { offers: {}, swaps: {} });
+    assert.match(early, /Міняти вправи ще рано/);
+    assert.doesNotMatch(early, /review-apply/);
+    assert.match(ui.renderLibrary(c), /Огляд програми/);
+  });
+
+  test('settings: the review mark is validated', () => {
+    assert.equal(settings().programReview, null);
+    assert.equal(settings({ programReview: { id: 'x', since: '2026-13-01' } }).programReview, null);
+    assert.deepEqual(settings({ programReview: { id: 'p-1', since: '2026-12-01', junk: 1 } }).programReview, { id: 'p-1', since: '2026-12-01' });
+  });
+
+  test('year: totals, records, weeks, growth', () => {
+    const list = run(9, (i) => 15 + i).concat(wk('2025-12-29', A, [['db-bench-flat', makeSet({ weight: 10, reps: 10 })]]));
+    const s = calc.yearSummary(list, getEx, '2026', '2026-12-23');
+    assert.equal(s.workouts, 9);
+    assert.equal(s.running, true);
+    assert.equal(s.weeks, 9);
+    assert.equal(s.favouriteDow, 1);
+    assert.deepEqual([s.first, s.lastMonth, s.bestMonth], ['2026-09-28', 11, 9]);
+    assert.equal(s.records, 9, 'bench beats its own best every time, last year included');
+    assert.equal(s.growth[0].exerciseId, 'db-bench-flat');
+    assert.equal(s.growth[0].from.weight, 15);
+    assert.equal(calc.yearSummary(list, getEx, '2025', '2026-12-23').running, false);
+    assert.equal(calc.yearSummary(list, getEx, '2024', '2026-12-23'), null);
+    const cards = share.yearCards(s, { getEx, units: 'kg', until: '23 грудня' });
+    assert.deepEqual(cards.map((c) => c.id), ['year', 'power', 'days']);
+    assert.match(cards[0].data.date, /станом на 23 грудня/);
+    assert.equal(cards[1].data.rows[0].from, '15 кг × 10');
+    assert.deepEqual([cards[2].data.first, cards[2].data.last, cards[2].data.dates.size], [8, 11, 9]);
+    const one = share.yearCards(calc.yearSummary(list, getEx, '2025', '2026-12-23'), { getEx, units: 'kg' });
+    assert.deepEqual(one.map((c) => c.id), ['year', 'days'], 'nothing grew — no such card');
+  });
+
+  test('year: button and home card', () => {
+    const list = run(9, (i) => 15 + i).reverse();
+    const home = (today) => ui.renderWorkout(ctx({ workouts: list, today }));
+    assert.match(home('2026-12-25'), /Ваш 2026 рік/);
+    assert.match(home('2027-01-07'), /data-action="year-open" data-year="2026"/);
+    assert.doesNotMatch(home('2026-12-24'), /Ваш 2026 рік/);
+    assert.match(ui.renderMonth(ctx({ workouts: list, today: '2026-12-23' })), /Підсумки 2026 року/);
+    assert.doesNotMatch(ui.renderMonth(ctx({ workouts: list.slice(0, 2), today: '2026-12-23' })), /Підсумки 2026 року/);
+    assert.match(ui.modalShare({ kind: 'year', title: 'Підсумки 2026 року', pages: [['year', 'Рік'], ['days', 'Календар']], page: 'year', style: 'light', url: '' }), /data-action="share-page"/);
+    for (const n of [1, 2, 5, 12]) assert.ok(share.monthsLayout(n, 920, 1150).day >= 30);
+  });
+});

@@ -470,9 +470,10 @@ export function weeklyStreak(workouts, schedule, todayKey) {
  * Status of a calendar day: 'done' | 'missed' | 'planned' | 'rest' | 'future'.
  * Missed days are only counted from the first-ever workout onwards.
  */
-export function dayStatus(key, workoutDates, schedule, todayKey, firstKey) {
+export function dayStatus(key, workoutDates, schedule, todayKey, firstKey, overrides = null) {
   if (workoutDates.has(key)) return 'done';
-  const scheduled = (schedule || []).includes(parseDateKey(key).getDay());
+  const once = overrides && Object.prototype.hasOwnProperty.call(overrides, key) ? overrides[key] : null;
+  const scheduled = once ? once !== 'rest' : (schedule || []).includes(parseDateKey(key).getDay());
   if (key >= todayKey) return scheduled ? 'planned' : 'future';
   if (scheduled && firstKey && key >= firstKey) return 'missed';
   return 'rest';
@@ -504,6 +505,68 @@ export function planForDate(key, settings, program) {
   if (!(settings.schedule || []).includes(dow)) return { train: false, day: null, source: 'week' };
   const planned = settings.dayPlan && settings.dayPlan[String(dow)];
   return { train: true, day: findDay(planned) || rotationDay(dow, settings.schedule, program), source: 'week' };
+}
+
+const trainedDates = (workouts) => new Set(workouts.filter((w) => !w.deletedAt).map((w) => w.date));
+
+/**
+ * Move the workout planned for `from` to `to` (one time, the weekly plan stays).
+ * A workout already planned for `to` goes to the next day, and so on until a free day.
+ * Returns { overrides, moved: [{ day, key }] } — `moved[0]` is the workout itself — or null.
+ */
+export function moveWorkout(from, to, settings, program, workouts) {
+  const source = planForDate(from, settings, program);
+  const done = trainedDates(workouts);
+  if (!source.train || !source.day || from === to || done.has(to)) return null;
+  const changes = new Map([[from, 'rest']]);
+  const moved = [];
+  let carried = source.day;
+  let key = to;
+  for (let i = 0; i < 30; i += 1, key = addDays(key, 1)) {
+    if (done.has(key)) continue;
+    const there = key === from ? null : planForDate(key, settings, program);
+    changes.set(key, carried.id);
+    moved.push({ day: carried, key });
+    if (!there || !there.train || !there.day) break;
+    carried = there.day;
+  }
+  const overrides = { ...(settings.planOverrides || {}) };
+  for (const [k, v] of changes) {
+    delete overrides[k];
+    const base = planForDate(k, { ...settings, planOverrides: {} }, program);
+    if (v !== (base.train && base.day ? base.day.id : base.train ? null : 'rest')) overrides[k] = v;
+  }
+  return { overrides, moved };
+}
+
+/** Days a workout can be moved to: the coming week without `from` and without days already trained. */
+export function moveTargets(from, settings, program, workouts, todayKey, days = 7) {
+  const out = [];
+  for (let i = 0; i < days; i += 1) {
+    const key = addDays(todayKey, i);
+    const move = moveWorkout(from, key, settings, program, workouts);
+    if (move) out.push({ key, free: move.moved.length === 1, moved: move.moved.slice(1) });
+  }
+  return out;
+}
+
+/**
+ * The planned workout missed in the last three days: { key, day } or null. It is not «missed» when the same
+ * program day, or any workout on an unplanned day, was done afterwards.
+ */
+export function missedWorkout(workouts, settings, program, todayKey) {
+  const live = workouts.filter((w) => !w.deletedAt);
+  const done = trainedDates(live);
+  const first = live.reduce((m, w) => (w.date < m ? w.date : m), todayKey);
+  for (let i = 1; i <= 3; i += 1) {
+    const key = addDays(todayKey, -i);
+    if (key < first || done.has(key)) continue;
+    const plan = planForDate(key, settings, program);
+    if (!plan.train || !plan.day) continue;
+    const made = live.some((w) => w.date > key && w.date <= todayKey && (w.dayId === plan.day.id || !planForDate(w.date, settings, program).train));
+    if (!made) return { key, day: plan.day };
+  }
+  return null;
 }
 
 /** Monday-first list of the 7 date keys of the week containing todayKey. */
@@ -630,6 +693,172 @@ export function monthSummary(workouts, getEx, month, todayKey) {
     up: changes.filter((c) => c.pct >= 1).sort((a, b) => b.pct - a.pct),
     flat: changes.filter((c) => c.pct < 1 && c.sessions >= 3).sort((a, b) => a.pct - b.pct || b.sessions - a.sessions),
     groups: [...groups].map(([group, sets]) => ({ group, sets })).sort((a, b) => b.sets - a.sets),
+  };
+}
+
+// ------------------------------------------------------ program review
+
+export const REVIEW_WEEKS = 8;
+const REVIEW_MIN_SESSIONS = 4; // fewer sessions say nothing about progress
+const REVIEW_GROWTH = 2; // %, one more rep is about +2.5% of the 1RM
+
+/** Working-set results of an exercise per workout, oldest first. */
+function sessionResults(list, exerciseId, ex) {
+  const out = [];
+  for (const w of list) {
+    const work = (w.exercises || []).filter((e) => e.exerciseId === exerciseId)
+      .flatMap((e) => (e.sets || []).filter((s) => s.completed && isWorkingSet(s)));
+    if (work.length) out.push(bestResult(work, ex));
+  }
+  return out;
+}
+
+const topResult = (results, key) => results.reduce((a, b) => (b[key] > a[key] ? b : a));
+
+/**
+ * How the active program works: which exercises grew since it was started (or last reviewed), which stand still.
+ * The best of the first two sessions is compared with the best of the last three.
+ * Returns null without workouts, or { since, weeks, left, due, items: [{ exerciseId, sessions, pct, state, from, to }] };
+ * state: 'up' | 'flat' | 'few' (not enough sessions).
+ */
+export function programReview(workouts, program, settings, getEx, todayKey) {
+  if (!program) return null;
+  const live = workouts.filter((w) => !w.deletedAt && w.finishedAt && w.date <= todayKey)
+    .sort((a, b) => (workoutSortKey(a) < workoutSortKey(b) ? -1 : 1));
+  const own = live.filter((w) => w.programId === program.id);
+  const mark = settings.programReview && settings.programReview.id === program.id ? settings.programReview.since : null;
+  let since = mark;
+  if (!since) {
+    // The start of the current run: a break longer than four weeks starts the count again.
+    for (let i = own.length - 1; i >= 0; i -= 1) {
+      if (since && addDays(own[i].date, 28) < since) break;
+      since = own[i].date;
+    }
+  }
+  if (!since) return null;
+  const days = Math.max(0, Math.round((parseDateKey(todayKey) - parseDateKey(since)) / 86400000));
+  const weeks = Math.floor(days / 7);
+  const list = live.filter((w) => w.date >= since);
+  const items = [];
+  for (const id of new Set(program.days.flatMap((d) => d.exercises.map((x) => x.exerciseId)))) {
+    const ex = getEx(id);
+    if (!ex || ex.measure === 'cardio') continue;
+    const results = sessionResults(list, id, ex);
+    const item = { exerciseId: id, sessions: results.length, pct: 0, state: 'few', from: null, to: null };
+    if (results.length >= REVIEW_MIN_SESSIONS) {
+      const early = results.slice(0, 2);
+      const late = results.slice(-3).filter((r) => !early.includes(r));
+      const key = early.some((r) => r.e1rm > 0) && late.some((r) => r.e1rm > 0) ? 'e1rm' : 'volume';
+      const a = topResult(early, key);
+      const b = topResult(late, key);
+      item.from = a.set;
+      item.to = b.set;
+      item.pct = a[key] > 0 ? Math.round(((b[key] - a[key]) / a[key]) * 100) : 0;
+      item.state = item.pct >= REVIEW_GROWTH ? 'up' : 'flat';
+    }
+    items.push(item);
+  }
+  const rank = { up: 0, flat: 1, few: 2 };
+  items.sort((a, b) => rank[a.state] - rank[b.state] || b.pct - a.pct);
+  return { since, weeks, left: Math.max(0, REVIEW_WEEKS - weeks), due: weeks >= REVIEW_WEEKS && items.some((i) => i.state !== 'few'), items };
+}
+
+/**
+ * Exercises that can take the place of `id` in the program: same muscle, same kind of set, equipment the
+ * program already uses, not in the program yet. Best match first.
+ */
+export function replacementsFor(id, program, getEx, all, limit = 3) {
+  const ex = getEx(id);
+  if (!ex || !program) return [];
+  const inside = new Set(program.days.flatMap((d) => d.exercises.map((x) => x.exerciseId)));
+  const equipment = new Set([...inside].map((x) => getEx(x)).filter(Boolean).map((e) => e.equipment));
+  const score = (e) => ((ex.alternatives || []).includes(e.id) ? 4 : 0)
+    + (e.equipment === ex.equipment ? 2 : 0)
+    + (Boolean(e.compound) === Boolean(ex.compound) ? 2 : 0)
+    + ((ex.focus || []).some((f) => (e.focus || []).includes(f)) ? 2 : 0)
+    + (e.primary.join() === ex.primary.join() ? 1 : 0)
+    + (Boolean(e.perSide) === Boolean(ex.perSide) ? 1 : 0)
+    - (e.anim === ex.anim ? 3 : 0); // the same movement would stand still as well
+  const notStrength = ['jump-squat', 'generic']; // jumps, burpees, rotator cuff work
+  return all.filter((e) => e.id !== id && !inside.has(e.id) && !notStrength.includes(e.anim) && equipment.has(e.equipment) && e.group === ex.group
+      && e.measure === ex.measure && e.primary[0] === ex.primary[0])
+    .map((e, i) => ({ e, i, s: score(e) }))
+    .sort((a, b) => b.s - a.s || a.i - b.i)
+    .slice(0, limit)
+    .map(({ e }) => e);
+}
+
+/** The program with some exercises swapped ({ oldId: newId }); sets, reps, supersets and day ids stay. */
+export function swapExercises(program, swaps) {
+  return {
+    ...program,
+    days: program.days.map((d) => ({ ...d, exercises: d.exercises.map((x) => (swaps[x.exerciseId] ? { ...x, exerciseId: swaps[x.exerciseId] } : { ...x })) })),
+  };
+}
+
+// -------------------------------------------------------- year summary
+
+/**
+ * One calendar year up to todayKey, or null without workouts.
+ *   records: how many times an exercise set a record in a workout
+ *   growth:  first session of the year → the best later one, 3+ sessions, best first
+ *   weeks:   the longest run of consecutive weeks with at least one workout
+ */
+export function yearSummary(workouts, getEx, year, todayKey) {
+  const live = workouts.filter((w) => !w.deletedAt && w.finishedAt && w.date <= todayKey)
+    .sort((a, b) => (workoutSortKey(a) < workoutSortKey(b) ? -1 : 1));
+  const list = live.filter((w) => w.date.startsWith(`${year}-`));
+  if (!list.length) return null;
+  const out = { year: Number(year), running: todayKey.startsWith(`${year}-`) && todayKey.slice(5) !== '12-31', workouts: list.length, sets: 0, reps: 0, tonnage: 0, minutes: 0, km: 0, records: 0 };
+  const months = new Array(12).fill(0);
+  const dows = new Array(7).fill(0);
+  const groups = new Map();
+  const results = new Map();
+  for (const w of list) {
+    const s = workoutStats(w, getEx);
+    out.sets += s.sets; out.reps += s.reps; out.tonnage += s.tonnage; out.minutes += s.minutes; out.km += s.km;
+    months[Number(w.date.slice(5, 7)) - 1] += 1;
+    dows[parseDateKey(w.date).getDay()] += 1;
+    const prs = detectPRs(w, live, getEx);
+    const seen = new Set();
+    for (const e of w.exercises || []) {
+      const ex = getEx(e.exerciseId);
+      if (!ex) continue;
+      const work = (e.sets || []).filter((x) => x.completed && isWorkingSet(x));
+      if (!work.length) continue;
+      if (!seen.has(ex.id) && work.some((x) => prs.has(x.id))) { out.records += 1; seen.add(ex.id); }
+      if (ex.measure === 'cardio') continue;
+      groups.set(ex.group, (groups.get(ex.group) || 0) + work.length);
+      if (!results.has(ex.id)) results.set(ex.id, []);
+      results.get(ex.id).push(bestResult(work, ex));
+    }
+  }
+  const growth = [];
+  for (const [exerciseId, sessions] of results) {
+    if (sessions.length < 3) continue;
+    const key = sessions[0].e1rm > 0 ? 'e1rm' : 'volume';
+    const best = topResult(sessions.slice(1), key);
+    if (!(sessions[0][key] > 0)) continue;
+    const pct = Math.round(((best[key] - sessions[0][key]) / sessions[0][key]) * 100);
+    if (pct >= 1) growth.push({ exerciseId, pct, from: sessions[0].set, to: best.set });
+  }
+  const weekSet = [...new Set(list.map((w) => weekStart(w.date)))].sort();
+  let weeks = 0;
+  let run = 0;
+  weekSet.forEach((ws, i) => { run = i && addDays(weekSet[i - 1], 7) === ws ? run + 1 : 1; weeks = Math.max(weeks, run); });
+  return {
+    ...out,
+    km: Math.round(out.km * 10) / 10,
+    first: list[0].date,
+    lastMonth: todayKey.startsWith(`${year}-`) ? Number(todayKey.slice(5, 7)) - 1 : 11, // the calendar ends here
+    dates: [...new Set(list.map((w) => w.date))],
+    months,
+    bestMonth: months.indexOf(Math.max(...months)),
+    favouriteDow: dows.indexOf(Math.max(...dows)),
+    weeks,
+    groups: [...groups].map(([group, sets]) => ({ group, sets })).sort((a, b) => b.sets - a.sets),
+    load: regionLoad(list, getEx, list[list.length - 1].date, 366),
+    growth: growth.sort((a, b) => b.pct - a.pct),
   };
 }
 

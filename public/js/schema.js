@@ -45,6 +45,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   schedule: Object.freeze([1, 3, 5]),
   dayPlan: Object.freeze({}),
   planOverrides: Object.freeze({}),
+  programReview: null, // { id, since }: when the active program was started or last reviewed
   activeProgramId: 'tpl-fullbody-db',
   serverToken: '',
 });
@@ -468,6 +469,8 @@ export function sanitizeSettings(s) {
     schedule,
     dayPlan,
     planOverrides,
+    programReview: isPlainObject(src.programReview) && idOk(src.programReview.id) && isDateKey(src.programReview.since)
+      ? { id: src.programReview.id, since: src.programReview.since } : null,
     activeProgramId: idOk(src.activeProgramId) ? src.activeProgramId : DEFAULT_SETTINGS.activeProgramId,
     serverToken: str(src.serverToken, 200),
   };

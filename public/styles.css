@@ -1210,3 +1210,10 @@ body, main#views { overflow-x: clip; }
 .share-preview { display: block; width: auto; height: auto; max-width: 100%; max-height: 56vh; margin: 0 auto; border-radius: 16px; box-shadow: 0 0 0 1px var(--line); }
 .share-preview.wait { display: grid; place-items: center; height: 56vh; aspect-ratio: 9 / 16; background: var(--card-2); }
 .modal-foot a.btn-primary { color: var(--accent-ink); }
+
+/* 2.13: перенесення, огляд програми */
+.hm-link { position: relative; z-index: 1; display: block; width: 100%; min-height: 44px; margin-top: 4px; border: 0; background: none; color: var(--muted); font: 500 14px/1.2 var(--font); }
+.hm-link:active { color: var(--text); }
+.review-item { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.review-item + .review-item { padding-top: 4px; }
+.review-line { margin-top: 12px; }

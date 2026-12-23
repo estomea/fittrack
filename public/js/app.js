@@ -11,7 +11,7 @@ import { phaseFrame, exerciseLoad, bodySprite } from './svg-anatomy.js';
 import { allMediaUrls, MEDIA_HOST } from './media.js';
 import { createBotClient } from './bot.js';
 import * as photos from './photos.js';
-import { cardData, makeCard } from './share.js';
+import { cardData, makeCard, yearCards } from './share.js';
 
 /** Static element ids of index.html (verified by the test suite). */
 export const VIEW_IDS = {
@@ -84,7 +84,11 @@ const state = {
   effort: null, // { uid, setId }: the finished set the effort bar asks about
   shortPlan: null, // { programId, dayId, minutes } of the «Мало часу» sheet
   photos: { list: null, pose: 'front', before: null, after: null, error: '' },
-  share: null, // { id, style, name, file, url, canShare } of the open workout picture
+  share: null, // { kind, id | year, page, pages, style, title, name, file, url, canShare } of the open picture
+  move: null, // { from, to }: the workout being moved to another day
+  review: null, // { offers, swaps } of the program review
+  missedSkip: null, // 'YYYY-MM-DD': the missed workout the user decided to skip
+  reviewSnooze: null, // 'YYYY-MM-DD': do not show the program review before this day
   photoForm: null, // { blob, w, h, url, pose, date }
   backupSnooze: null, // 'YYYY-MM-DD': do not show the backup reminder before this day
   folds: new Set(),
@@ -162,6 +166,8 @@ function ctx() {
     serverAvailable: state.serverAvailable,
     lastExport: state.lastExport,
     backupSnooze: state.backupSnooze,
+    missedSkip: state.missedSkip,
+    reviewSnooze: state.reviewSnooze,
     photos: state.photos,
     tg: state.bot ? state.bot.view() : null,
     today: todayKey(),
@@ -245,23 +251,45 @@ function dropShare() {
   state.share = null;
 }
 
-async function openShare(id, style) {
-  const w = state.workouts.find((x) => x.id === id);
-  if (!w) return;
+/** target: { kind: 'workout', id } or { kind: 'year', year, page }. */
+async function openShare(target, style) {
+  const share = { ...target, style, file: null, url: '', canShare: false };
+  let data;
+  let draw;
+  if (target.kind === 'year') {
+    const today = todayKey();
+    const s = calc.yearSummary(state.workouts, getEx, target.year, today);
+    if (!s) return;
+    const cards = yearCards(s, { getEx, units: state.settings.units, until: ui.fmtDayMonth(today) });
+    const card = cards.find((c) => c.id === target.page) || cards[0];
+    ({ data, draw } = card);
+    share.page = card.id;
+    share.pages = cards.map((c) => [c.id, c.label]);
+    share.title = `Підсумки ${target.year} року`;
+    share.name = `fittrack-${target.year}-${card.id}.png`;
+  } else {
+    const w = state.workouts.find((x) => x.id === target.id);
+    if (!w) return;
+    data = cardData(w, {
+      workouts: state.workouts, getEx, units: state.settings.units,
+      head: ui.heroTitle(ui.workoutTitle(w, allPrograms()).title), date: ui.fmtDateLong(w.date),
+    });
+    share.name = `fittrack-${w.date}.png`;
+  }
   dropShare();
-  const share = { id, style, name: `fittrack-${w.date}.png`, file: null, url: '', canShare: false };
   state.share = share;
   openModal(ui.modalShare(share), 'share');
-  const data = cardData(w, {
-    workouts: state.workouts, getEx, units: state.settings.units,
-    head: ui.heroTitle(ui.workoutTitle(w, allPrograms()).title), date: ui.fmtDateLong(w.date),
-  });
-  const file = await makeCard(data, style, share.name);
+  const file = await makeCard(data, style, share.name, draw);
   if (state.share !== share) return; // closed or another style meanwhile
   share.file = file;
   share.url = URL.createObjectURL(file);
   share.canShare = Boolean(navigator.canShare && navigator.canShare({ files: [file] }));
   openModal(ui.modalShare(share), 'share');
+}
+
+function shareTarget() {
+  const { kind, id, year, page } = state.share;
+  return { kind, id, year, page };
 }
 
 async function sendShare() {
@@ -355,6 +383,8 @@ function closeModal() {
   state.plate = null;
   state.techEx = null;
   state.confirmFn = null;
+  state.move = null;
+  state.review = null;
   dropPhotoForm();
   dropShare();
   cancelAnimationFrame(state.phaseRaf);
@@ -469,6 +499,59 @@ function saveDayPlan() {
   state.dayEdit = null;
   closeModal();
   renderView(state.tab);
+}
+
+function openMove(from) {
+  const program = activeProgramObj();
+  const targets = calc.moveTargets(from, state.settings, program, state.workouts, todayKey());
+  const best = targets.find((t) => t.free) || targets[0];
+  state.move = { from, to: best ? best.key : null };
+  openModal(ui.modalMove(ctx(), state.move), 'move');
+}
+
+function saveMove() {
+  const { from, to } = state.move || {};
+  const result = from && to ? calc.moveWorkout(from, to, state.settings, activeProgramObj(), state.workouts) : null;
+  if (!result) return;
+  saveSettings({ planOverrides: result.overrides });
+  state.move = null;
+  closeModal();
+  renderView(state.tab);
+  toast(to === todayKey() ? 'Перенесено на сьогодні' : `Перенесено на ${ui.fmtDayTo(to)}`, 3000);
+}
+
+function openReview() {
+  const offers = ui.reviewOffers(ctx());
+  // The first suggestion is already chosen: one tap applies everything.
+  const swaps = Object.fromEntries(Object.entries(offers).map(([id, list]) => [id, list.length ? list[0].id : '']));
+  state.review = { offers, swaps };
+  openModal(ui.modalReview(ctx(), state.review), 'review');
+}
+
+function keepProgram() {
+  const program = activeProgramObj();
+  if (program) saveSettings({ programReview: { id: program.id, since: todayKey() } });
+  closeModal();
+  renderView(state.tab);
+  toast('Програма без змін. Наступний огляд через 8 тижнів.', 3500);
+}
+
+/** Swap the chosen exercises. A template is never changed: the user gets an own copy with the same day ids. */
+async function applyReview() {
+  const program = activeProgramObj();
+  const swaps = Object.fromEntries(Object.entries((state.review || {}).swaps || {}).filter(([, to]) => to));
+  const chosen = Object.values(swaps);
+  if (!program || !chosen.length) return;
+  if (new Set(chosen).size !== chosen.length) { toast('Одну вправу вибрано двічі. Виберіть різні заміни.', 3500); return; }
+  const next = calc.swapExercises(program, swaps);
+  const own = state.customPrograms.some((p) => p.id === program.id);
+  const saved = { id: own ? program.id : `p-${uid()}`, name: own ? program.name : `${program.name} (оновлена)`.slice(0, 80), description: program.description || '', days: next.days, deletedAt: null };
+  await storage.saveRecord('programs', saved);
+  saveSettings({ activeProgramId: saved.id, programReview: { id: saved.id, since: todayKey() } });
+  await refreshData();
+  closeModal();
+  renderView(state.tab);
+  toast(`Замінено вправ: ${chosen.length}. Нова програма вже активна.`, 3500);
 }
 
 function resetDayPlan() {
@@ -1776,6 +1859,22 @@ async function onClick(e) {
     case 'plan-choice': state.dayEdit.choice = d.value; openModal(ui.modalDayPlan(ctx(), state.dayEdit), 'dayplan'); break;
     case 'plan-scope': state.dayEdit.scope = d.value; openModal(ui.modalDayPlan(ctx(), state.dayEdit), 'dayplan'); break;
     case 'plan-save': saveDayPlan(); break;
+    case 'move-open': openMove(d.date); break;
+    case 'move-choice': state.move.to = d.value; openModal(ui.modalMove(ctx(), state.move), 'move'); break;
+    case 'move-save': saveMove(); break;
+    case 'missed-skip':
+      state.missedSkip = d.date;
+      renderView('workout');
+      await storage.setMeta('missedSkip', d.date);
+      break;
+    case 'review-open': openReview(); break;
+    case 'review-later':
+      state.reviewSnooze = calc.addDays(todayKey(), 7);
+      renderView('workout');
+      await storage.setMeta('reviewSnooze', state.reviewSnooze);
+      break;
+    case 'review-keep': keepProgram(); break;
+    case 'review-apply': await applyReview(); break;
     case 'plan-reset': resetDayPlan(); break;
     case 'modal-close': closeModal(); break;
     case 'confirm-yes': {
@@ -1810,8 +1909,10 @@ async function onClick(e) {
       }
       break;
     }
-    case 'share-open': await openShare(d.id, state.settings.theme === 'dark' ? 'dark' : 'light'); break;
-    case 'share-style': if (state.share) await openShare(state.share.id, d.value === 'dark' ? 'dark' : 'light'); break;
+    case 'share-open': await openShare({ kind: 'workout', id: d.id }, state.settings.theme === 'dark' ? 'dark' : 'light'); break;
+    case 'year-open': await openShare({ kind: 'year', year: d.year, page: 'year' }, state.settings.theme === 'dark' ? 'dark' : 'light'); break;
+    case 'share-style': if (state.share) await openShare(shareTarget(), d.value === 'dark' ? 'dark' : 'light'); break;
+    case 'share-page': if (state.share) await openShare({ ...shareTarget(), page: d.value }, state.share.style); break;
     case 'share-send': await sendShare(); break;
     case 'photo-add': byId('file-photo').click(); break;
     case 'photo-pose': state.photos = { ...state.photos, pose: d.value, before: null, after: null }; renderView('profile'); break;
@@ -2341,6 +2442,11 @@ function onChange(e) {
     case 'token': saveSettings({ serverToken: el.value }); break;
     case 'progress-ex': state.progress.exerciseId = el.value; state.progress.point = null; renderView('progress'); break;
     case 'cx-group': state.cx.group = el.value; break;
+    case 'review-swap':
+      if (!state.review) break;
+      state.review.swaps[el.dataset.ex] = el.value;
+      openModal(ui.modalReview(ctx(), state.review), 'review');
+      break;
     case 'theme-dark': saveSettings({ theme: el.checked ? 'dark' : 'light', themeChosen: true }); break;
     case 'cx-bool': state.cx[el.dataset.key] = el.checked; break;
     case 'sleep-date': if (el.value && el.value <= todayKey()) { state.sleepForm = sleepFormFor(el.value); renderView('profile'); } break;
@@ -2437,6 +2543,8 @@ async function boot() {
     await refreshData();
     state.lastExport = await storage.getMeta('lastExport');
     state.backupSnooze = await storage.getMeta('backupSnooze');
+    state.missedSkip = await storage.getMeta('missedSkip');
+    state.reviewSnooze = await storage.getMeta('reviewSnooze');
   } catch (err) {
     toast(`Не вдалося відкрити базу даних: ${err.message}`, 8000);
     state.exMap = new Map(EXERCISES.map((e) => [e.id, e]));

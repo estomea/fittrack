@@ -6,13 +6,13 @@
 
 import {
   fmtNum, fmtWeight, fmtTonnage, toDisplay, unitLabel, dumbbellHint, weightInMode,
-  weightSteps, addMonths, monthSummary, workoutSortKey, shortenDay, dayMinutes, exerciseShares, backupReminder, exerciseDone, lastPerformance, matchPrevSet, progressionAdvice, workoutStats, weeklyStreak, dayStatus, monthGrid, regionLoad, heatColor, heatLevel,
+  weightSteps, addMonths, monthSummary, moveTargets, missedWorkout, programReview, replacementsFor, REVIEW_WEEKS, addDays, workoutSortKey, shortenDay, dayMinutes, exerciseShares, backupReminder, exerciseDone, lastPerformance, matchPrevSet, progressionAdvice, workoutStats, weeklyStreak, dayStatus, monthGrid, regionLoad, heatColor, heatLevel,
   personalRecords, exerciseSeries, calcPlates, parseDateKey, round, supersetInfo, fmtClock, gymStepKg,
   weekStrip, monthConsistency, nextPlannedDay, planForDate, fmtPace, fmtCardio, fmtPaceSpeed, cardioSeconds,
   cardioSummary, cardioSessions, fmtDuration, sleepMinutes, sleepSummary, supplementDay, supplementAdherence,
 } from './calc.js';
 import { POSES, PHOTO_EVERY_DAYS, comparePair } from './photos.js';
-import { CARD_STYLES } from './share.js';
+import { CARD_STYLES, YEAR_MIN_WORKOUTS } from './share.js';
 import { EQUIPMENT, GROUPS, MUSCLES, PARTS, REGIONS, SET_TYPES } from './data.js';
 import { renderBody, muscleView, exerciseThumb, exerciseBodies, groupIcon, phaseSVG, plateSVG, exerciseLoad } from './svg-anatomy.js';
 import { PLATE_SIZES, youtubeLink, isValidYoutubeInput } from './schema.js';
@@ -38,6 +38,12 @@ const DOW_LONG = ['неділя', 'понеділок', 'вівторок', 'с�
 export function fmtDateLong(key) {
   const d = parseDateKey(key);
   return `${d.getDate()} ${MONTHS_GEN[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+/** «23 грудня». */
+export function fmtDayMonth(key) {
+  const d = parseDateKey(key);
+  return `${d.getDate()} ${MONTHS_GEN[d.getMonth()]}`;
 }
 
 export function fmtDateShort(key) {
@@ -169,6 +175,11 @@ function capitalize(text) {
 export function fmtDayTitle(key) {
   const d = parseDateKey(key);
   return `${capitalize(DOW_LONG[d.getDay()])}, ${d.getDate()} ${MONTHS_GEN[d.getMonth()]}`;
+}
+
+/** «суботу, 26 грудня» — after «на». */
+export function fmtDayTo(key) {
+  return `${['неділю', 'понеділок', 'вівторок', 'середу', 'четвер', 'пʼятницю', 'суботу'][parseDateKey(key).getDay()]}, ${fmtDayMonth(key)}`;
 }
 
 /** «Програма: День A: груди» → day name as the title, program name as the subtitle. */
@@ -307,6 +318,7 @@ function renderHome(ctx) {
       when: `${when[0].toUpperCase()}${when.slice(1)}${t.lead ? `, ${t.lead}` : ''}`, title: t.title, body: groups(day.exercises, t.title), load: plannedLoad(day.exercises, getEx),
       meta: meta([['Вправи', day.exercises.length], ['Підходи', daySets(day)], ['Хвилини', dayMinutes(day.exercises, getEx, settings)]]),
       buttons: `<button type="button" class="hm-start" data-action="start-day" ${ids}>Почати</button><button type="button" class="hm-alt" data-action="short-open" ${ids}>Мало часу</button>`,
+      link: `<button type="button" class="hm-link" data-action="move-open" data-date="${next.key}">Перенести на інший день</button>`,
     };
   } else {
     const week = regionLoad(workouts, getEx, today, 7);
@@ -338,8 +350,9 @@ function renderHome(ctx) {
       ${heroFigure(hero.load, hero.title)}
       ${hero.meta}
       ${hero.pct === undefined ? '' : `<div class="hm-bar2"><i class="hero-fill w${pctWidth}"></i></div>`}
-      <div class="hm-go">${hero.buttons}</div>
+      <div class="hm-go">${hero.buttons}</div>${hero.link || ''}
     </section>
+    ${renderMissedCard(ctx, program)}
     <section class="hm-week" aria-label="Тиждень">${days}</section>
     <section class="hm-stats" aria-label="Стабільність">
       <div><b>${streak.streak}<i>тиж.</i></b><span>без пропусків</span></div>
@@ -347,6 +360,8 @@ function renderHome(ctx) {
       ${body ? `<div><b>${esc(fmtNum(body.bodyweight, 1))}<i>кг</i></b><span>вага тіла</span></div>` : `<div><b>${workouts.length}</b><span>${plural(workouts.length, 'тренування', 'тренування', 'тренувань')} усього</span></div>`}
     </section>
     ${renderBackupCard(ctx)}
+    ${renderReviewCard(ctx, program)}
+    ${renderYearCard(ctx)}
     ${renderMonthCard(ctx)}
     ${renderTodayCard(ctx)}
     <details class="card fold" data-fold="start-other"${ctx.folds && ctx.folds.has('start-other') ? ' open' : ''}>
@@ -358,6 +373,99 @@ function renderHome(ctx) {
         <button type="button" class="btn btn-block btn-ghost" data-action="tab" data-tab="library" data-sub="programs">Змінити програму</button>
       </div>
     </details>`;
+}
+
+/** Home: the workout planned for one of the last days that was not done. */
+function renderMissedCard(ctx, program) {
+  if (ctx.draft) return '';
+  const missed = missedWorkout(ctx.workouts, ctx.settings, program, ctx.today);
+  if (!missed || missed.key === ctx.missedSkip) return '';
+  const t = heroTitle(missed.day.name);
+  return `<section class="card stack" aria-label="Пропущене тренування"><h2>Пропущено: ${esc(t.title)}</h2>
+      <p class="muted small">${esc(fmtDayTitle(missed.key))}${t.lead ? `, ${esc(t.lead)}` : ''}. Його можна зробити іншого дня.</p>
+      <div class="row"><button type="button" class="btn btn-primary grow" data-action="move-open" data-date="${missed.key}">Перенести</button><button type="button" class="btn grow" data-action="missed-skip" data-date="${missed.key}">Пропустити</button></div></section>`;
+}
+
+/** Bottom sheet: which day the workout goes to and what else moves because of it. */
+export function modalMove(ctx, move) {
+  const program = activeProgram(ctx);
+  const { day } = planForDate(move.from, ctx.settings, program);
+  const list = moveTargets(move.from, ctx.settings, program, ctx.workouts, ctx.today);
+  if (!day || !list.length) return modalShell('Перенести тренування', '<p class="muted">Немає дня, на який можна перенести.</p>');
+  const short = (d) => { const t = heroTitle(d.name); return t.lead ? capitalize(t.lead) : t.title; };
+  const options = list.map((o) => {
+    const on = move.to === o.key;
+    const hint = o.free ? 'Вільний день' : `${o.moved.map((m) => `${short(m.day)} перейде на ${fmtDayTo(m.key)}`).join(', ')}`;
+    const name = o.key === ctx.today ? 'Сьогодні' : fmtDayTitle(o.key);
+    return `<button type="button" class="menu-item plan-opt${on ? ' selected' : ''}" data-action="move-choice" data-value="${o.key}" aria-pressed="${on}">
+      <span class="menu-ic" aria-hidden="true">${on ? '●' : '○'}</span><span>${esc(name)}<small>${esc(hint)}</small></span></button>`;
+  }).join('');
+  return modalShell('Перенести тренування', `
+    <p class="small"><b>${esc(day.name)}</b><br><span class="muted">${esc(fmtDayTitle(move.from))}</span></p>
+    <div class="menu-list">${options}</div>
+    <p class="muted small">Зміна разова: розклад на інші тижні не зміниться.</p>`,
+  `<button type="button" class="btn" data-action="modal-close">Скасувати</button><button type="button" class="btn btn-primary" data-action="move-save"${move.to ? '' : ' disabled'}>Перенести</button>`);
+}
+
+// ------------------------------------------------------- program review
+
+/** Home: eight weeks of the program have passed. */
+function renderReviewCard(ctx, program) {
+  if (ctx.draft || (ctx.reviewSnooze && ctx.today < ctx.reviewSnooze)) return '';
+  const r = programReview(ctx.workouts, program, ctx.settings, ctx.getEx, ctx.today);
+  if (!r || !r.due) return '';
+  const up = r.items.filter((i) => i.state === 'up').length;
+  const flat = r.items.filter((i) => i.state === 'flat').length;
+  return `<section class="card stack" aria-label="Огляд програми"><h2>Програмі ${r.weeks} ${plural(r.weeks, 'тиждень', 'тижні', 'тижнів')}</h2>
+      <p class="muted small">Зростає ${up} ${plural(up, 'вправа', 'вправи', 'вправ')}${flat ? `, стоїть ${flat}. Можна замінити лише ті, що стоять.` : '. Міняти нічого не треба.'}</p>
+      <div class="row"><button type="button" class="btn btn-primary grow" data-action="review-open">Подивитися</button><button type="button" class="btn grow" data-action="review-later">Пізніше</button></div></section>`;
+}
+
+/** What to offer for every exercise that stands still: { exerciseId: [replacement, …] }, first choices never repeat. */
+export function reviewOffers(ctx) {
+  const program = activeProgram(ctx);
+  const r = programReview(ctx.workouts, program, ctx.settings, ctx.getEx, ctx.today);
+  const offers = {};
+  const taken = new Set();
+  for (const i of r ? r.items.filter((x) => x.state === 'flat') : []) {
+    const list = replacementsFor(i.exerciseId, program, ctx.getEx, ctx.allExercises, 6).filter((e) => !taken.has(e.id)).slice(0, 3);
+    if (list.length) taken.add(list[0].id);
+    offers[i.exerciseId] = list;
+  }
+  return offers;
+}
+
+/** «Огляд програми»: what grew, what stands still; after eight weeks — replacements for the latter. */
+export function modalReview(ctx, review) {
+  const program = activeProgram(ctx);
+  const r = programReview(ctx.workouts, program, ctx.settings, ctx.getEx, ctx.today);
+  if (!r) return modalShell('Огляд програми', '<p class="muted">Огляд з’явиться після першого тренування за цією програмою.</p>');
+  const units = ctx.settings.units;
+  const name = (id) => (ctx.getEx(id) || { name: id }).name;
+  const by = (state) => r.items.filter((i) => i.state === state);
+  const change = (i) => `${fmtSetValue(i.from, ctx.getEx(i.exerciseId), units)} → ${fmtSetValue(i.to, ctx.getEx(i.exerciseId), units)}`;
+  const row = (i) => `<li><span>${esc(name(i.exerciseId))}<small>${change(i)}</small></span><b${i.state === 'up' ? '' : ' class="muted"'}>${i.pct > 0 ? '+' : i.pct < 0 ? '−' : ''}${Math.abs(i.pct)}%</b></li>`;
+  const [up, flat, few] = [by('up'), by('flat'), by('few')];
+  const flatRows = flat.map((i) => {
+    const offers = r.due ? review.offers[i.exerciseId] || [] : [];
+    const pick = offers.length ? `<select class="input" data-change="review-swap" data-ex="${esc(i.exerciseId)}" aria-label="Заміна: ${esc(name(i.exerciseId))}"><option value="">Залишити</option>${offers.map((e) => `<option value="${esc(e.id)}"${review.swaps[i.exerciseId] === e.id ? ' selected' : ''}>${esc(e.name)}</option>`).join('')}</select>` : '';
+    return pick ? `<div class="review-item"><ul class="mo-list">${row(i)}</ul>${pick}</div>` : `<ul class="mo-list">${row(i)}</ul>`;
+  }).join('');
+  const judged = up.length + flat.length;
+  const many = flat.length > 2 && flat.length > judged / 2;
+  const swaps = Object.values(review.swaps).filter(Boolean).length;
+  const body = `
+    <p class="muted small">${esc(program.name)}. З ${esc(fmtDateLong(r.since))}, ${r.weeks ? `${r.weeks} ${plural(r.weeks, 'повний тиждень', 'повні тижні', 'повних тижнів')}` : 'перший тиждень'}.</p>
+    ${r.due ? '' : `<p class="small">${r.left ? `Міняти вправи ще рано: дайте програмі ${REVIEW_WEEKS} тижнів, залишилося ${r.left}.` : 'Замало тренувань, щоб судити. Потрібно хоча б 4 на вправу.'}</p>`}
+    ${many ? '<p class="small">Стоїть більшість вправ. Тоді причина частіше не у вправах, а у відпочинку, сні чи їжі, тож почніть із них.</p>' : ''}
+    ${up.length ? `<div><h3>Зростає</h3><ul class="mo-list">${up.map(row).join('')}</ul></div>` : ''}
+    ${flat.length ? `<div><h3>Стоїть</h3>${flatRows}</div>` : ''}
+    ${few.length ? `<div><h3>Ще рано судити</h3><p class="muted small">${esc(few.map((i) => name(i.exerciseId)).join(', '))}</p></div>` : ''}
+    ${r.due && flat.length ? '<p class="muted small">Підходи й повтори залишаться тими самими. Історія старих вправ збережеться.</p>' : ''}`;
+  const foot = r.due
+    ? `<button type="button" class="btn" data-action="review-keep">Нічого не міняти</button><button type="button" class="btn btn-primary" data-action="review-apply"${swaps ? '' : ' disabled'}>${swaps ? `Замінити ${swaps}` : 'Замінити'}</button>`
+    : '<button type="button" class="btn btn-primary" data-action="modal-close">Зрозуміло</button>';
+  return modalShell('Огляд програми', body, foot);
 }
 
 export const SHORT_MINUTES = Object.freeze([30, 40]);
@@ -448,6 +556,11 @@ export function modalPhoto(ctx, p) {
     `<a class="btn" href="${esc(p.url)}" download="fittrack-${esc(p.date)}-${esc(p.pose)}.jpg">Зберегти у файл</a><button type="button" class="btn btn-danger" data-action="photo-del" data-id="${esc(p.id)}">Видалити</button>`);
 }
 
+/** A planned workout can be moved when it is not done and not older than a week. */
+function canMove(ctx, key, plan) {
+  return Boolean(plan.train && plan.day && key >= addDays(ctx.today, -6) && !ctx.workouts.some((w) => w.date === key));
+}
+
 /** Bottom sheet: change what is planned for a day — once or for that weekday. */
 export function modalDayPlan(ctx, edit) {
   const program = activeProgram(ctx);
@@ -463,6 +576,7 @@ export function modalDayPlan(ctx, edit) {
   const body = `
     <p class="muted small">Зараз: <b>${plan.train ? esc(plan.day ? plan.day.name : 'Тренування') : 'Відпочинок'}</b>${plan.source === 'override' ? ' (разова зміна)' : ''}</p>
     ${workout ? `<p class="small ok">✓ Виконано: ${esc(workout.name)}</p>` : ''}
+    ${canMove(ctx, key, plan) ? `<button type="button" class="btn btn-block" data-action="move-open" data-date="${key}">Перенести на інший день</button>` : ''}
     <div class="menu-list">${options}</div>
     <div class="field"><span>Застосувати</span>${seg([['once', 'Лише цей день'], ['always', everyLabel]], edit.scope, 'plan-scope')}</div>`;
   const foot = `
@@ -877,7 +991,7 @@ export function renderCalendar(ctx) {
   const firstKey = workouts.length ? workouts[workouts.length - 1].date : null;
   const cells = monthGrid(calendar.year, calendar.month).map((key) => {
     if (!key) return '<span class="cal-day pad"></span>';
-    const status = dayStatus(key, dates, settings.schedule, today, firstKey);
+    const status = dayStatus(key, dates, settings.schedule, today, firstKey, settings.planOverrides);
     const cls = ['cal-day', status, key === today ? 'today' : '', key === calendar.selected ? 'selected' : ''].filter(Boolean).join(' ');
     return `<button type="button" class="${cls}" data-action="cal-day" data-date="${key}" aria-label="${esc(fmtDateLong(key))}">${Number(key.slice(8))}</button>`;
   }).join('');
@@ -906,10 +1020,12 @@ export function renderCalendar(ctx) {
 
 function renderDayDetails(ctx, key, dates, firstKey) {
   const list = ctx.workouts.filter((w) => w.date === key);
-  const status = dayStatus(key, dates, ctx.settings.schedule, ctx.today, firstKey);
+  const status = dayStatus(key, dates, ctx.settings.schedule, ctx.today, firstKey, ctx.settings.planOverrides);
   if (!list.length) {
-    const note = status === 'missed' ? 'Заплановане тренування пропущено.' : status === 'planned' ? 'Заплановане тренування.' : 'День відпочинку.';
-    return `<div class="card"><h2>${esc(fmtDateLong(key))}</h2><p class="muted">${note}</p></div>`;
+    const plan = planForDate(key, ctx.settings, activeProgram(ctx));
+    const what = plan.train && plan.day ? `: ${plan.day.name}` : '';
+    const note = status === 'missed' ? 'Заплановане тренування пропущено.' : status === 'planned' ? `Заплановано${what || ' тренування'}.` : 'День відпочинку.';
+    return `<div class="card stack"><h2>${esc(fmtDateLong(key))}</h2><p class="muted">${esc(note)}</p>${['missed', 'planned'].includes(status) && canMove(ctx, key, plan) ? `<button type="button" class="btn btn-block" data-action="move-open" data-date="${key}">Перенести на інший день</button>` : ''}</div>`;
   }
   return list.map((w) => renderWorkoutDetail(ctx, w)).join('');
 }
@@ -1006,6 +1122,13 @@ export function renderLibraryResults(ctx) {
   }).join('')}</div>`;
 }
 
+function reviewLine(ctx, program) {
+  const r = programReview(ctx.workouts, program, ctx.settings, ctx.getEx, ctx.today);
+  if (!r) return '';
+  const text = r.left ? `Тиждень ${r.weeks + 1} з ${REVIEW_WEEKS}` : `Програмі ${r.weeks} ${plural(r.weeks, 'тиждень', 'тижні', 'тижнів')}`;
+  return `<div class="row-between review-line"><span class="muted small">${text}</span><button type="button" class="btn btn-sm" data-action="review-open">Огляд програми</button></div>`;
+}
+
 function renderPrograms(ctx) {
   const active = ctx.settings.activeProgramId;
   const cards = ctx.programs.map((p) => `
@@ -1013,6 +1136,7 @@ function renderPrograms(ctx) {
       <div class="row-between"><h2>${esc(p.name)}</h2>${p.id === active ? '<span class="active-tag">● Активна</span>' : ''}</div>
       ${p.description ? `<p class="muted small">${esc(p.description)}</p>` : ''}
       <div class="prog-days">${p.days.map((d) => `<span class="chip">${esc(d.name)} <span class="badge">${d.exercises.length}</span></span>`).join('')}</div>
+      ${p.id === active ? reviewLine(ctx, p) : ''}
       <div class="prog-actions">
         ${p.id !== active ? `<button type="button" class="btn btn-sm accent-btn" data-action="prog-activate" data-id="${esc(p.id)}">Зробити активною</button>` : ''}
         <button type="button" class="btn btn-sm" data-action="prog-dup" data-id="${esc(p.id)}">${icon('copy')} Дублювати</button>
@@ -1097,7 +1221,8 @@ export function renderMonth(ctx) {
   const nav = (dir, off) => `<button type="button" class="icon-btn plain" data-action="month-go" data-month="${addMonths(month, dir)}" aria-label="${dir < 0 ? 'Попередній' : 'Наступний'} місяць"${off ? ' disabled' : ''}>${icon(dir < 0 ? 'chevL' : 'chevR')}</button>`;
   const head = `<h2>Підсумки місяця</h2>
       <div class="cal-head">${nav(-1, month <= first)}<span>${monthName(month)} ${month.slice(0, 4)}</span>${nav(1, month >= current)}</div>`;
-  if (!s.workouts) return `<div class="card stack" id="month">${head}<p class="muted small">${s.running ? 'Цього місяця тренувань ще не було.' : 'Цього місяця тренувань не було.'}</p></div>`;
+  const year = yearButton(finished, month.slice(0, 4));
+  if (!s.workouts) return `<div class="card stack" id="month">${head}<p class="muted small">${s.running ? 'Цього місяця тренувань ще не було.' : 'Цього місяця тренувань не було.'}</p>${year}</div>`;
 
   const max = Math.max(...s.groups.map((g) => g.sets), 1);
   const bars = s.groups.map((g) => `<div class="mload"><span class="mload-name">${esc((GROUPS[g.group] || { name: g.group }).name)}</span><span class="mload-bar"><i class="hero-fill w${Math.round((g.sets / max) * 20) * 5} hl-3"></i></span><b>${g.sets}</b></div>`).join('');
@@ -1128,7 +1253,24 @@ export function renderMonth(ctx) {
       ${bars ? `<h3>Підходи за місяць</h3><div class="mo-bars">${bars}</div>` : ''}
       ${missing.length ? `<p class="muted small">Без підходів: ${esc(missing.join(', '))}.</p>` : ''}
       ${body}
+      ${year}
     </div>`;
+}
+
+function yearButton(workouts, year) {
+  return workouts.filter((w) => w.date.startsWith(`${year}-`)).length >= YEAR_MIN_WORKOUTS
+    ? `<button type="button" class="btn btn-block" data-action="year-open" data-year="${year}">${icon('share')} Підсумки ${year} року</button>` : '';
+}
+
+/** Home screen, 25 December – 7 January: the year on cards. */
+function renderYearCard(ctx) {
+  const [y, m, d] = ctx.today.split('-').map(Number);
+  if (ctx.draft || !((m === 12 && d >= 25) || (m === 1 && d <= 7))) return '';
+  const year = m === 12 ? y : y - 1;
+  const button = yearButton(ctx.workouts.filter((w) => w.finishedAt), String(year));
+  if (!button) return '';
+  return `<section class="card stack" aria-label="Підсумки року"><h2>Ваш ${year} рік</h2>
+      <p class="muted small">Скільки піднято, що виросло і всі дні тренувань. Картками, які можна надіслати друзям.</p>${button}</section>`;
 }
 
 /** Home screen, 1st–3rd: the month that has just ended. */
@@ -1464,7 +1606,7 @@ function renderTodayCard(input) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '2.12.0';
+export const APP_VERSION = '2.13.0';
 
 // ------------------------------------------------------ Telegram bot (2.1.0)
 
@@ -1818,11 +1960,13 @@ export function modalFinish(ctx, w, prs) {
 
 /** The workout as a picture: preview, two styles, share or save. */
 export function modalShare(share) {
+  const title = share.title || 'Картка тренування';
   const preview = share.url
-    ? `<img class="share-preview" src="${esc(share.url)}" alt="Картка тренування" width="1080" height="1920">`
+    ? `<img class="share-preview" src="${esc(share.url)}" alt="${esc(title)}" width="1080" height="1920">`
     : '<div class="share-preview wait"><span class="muted small">Малюємо…</span></div>';
   const save = share.url ? `<a class="btn${share.canShare ? '' : ' btn-primary'}" href="${esc(share.url)}" download="${esc(share.name)}">Зберегти</a>` : '';
-  return modalShell('Картка тренування', `${seg(CARD_STYLES, share.style, 'share-style')}${preview}`,
+  const pages = share.pages && share.pages.length > 1 ? seg(share.pages, share.page, 'share-page') : '';
+  return modalShell(title, `${pages}${preview}${seg(CARD_STYLES, share.style, 'share-style')}`,
     `${save}${share.canShare && share.url ? `<button type="button" class="btn btn-primary" data-action="share-send">${icon('share')} Поділитися</button>` : ''}`);
 }
 
