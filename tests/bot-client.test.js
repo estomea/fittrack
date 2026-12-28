@@ -8,7 +8,7 @@ import path from 'node:path';
 import { D1Sqlite } from './helpers/d1-sqlite.js';
 import worker from '../worker/src/index.js';
 import {
-  createBotClient, normalizeApiUrl, sanitizeNotify, sanitizeMarks, DEFAULT_NOTIFY, META_ACCOUNT, META_PREFS, META_STATUS,
+  createBotClient, normalizeApiUrl, sanitizeNotify, sanitizeMarks, sanitizeSleepMarks, DEFAULT_NOTIFY, META_ACCOUNT, META_PREFS, META_STATUS,
 } from '../public/js/bot.js';
 import { DEFAULT_NOTIFY as SERVER_DEFAULT_NOTIFY } from '../worker/src/validate.js';
 import * as calc from '../public/js/calc.js';
@@ -215,23 +215,46 @@ describe('Telegram-bot client (PWA)', () => {
     assert.equal(t.env.DB.rows('SELECT * FROM users').length, 1);
   });
 
-  test('«✅ Прийняв» marks from Telegram are handed to the app (onMarks), validated', async () => {
+  test('«✅ Прийняв» marks and sleep from Telegram are handed to the app (onMarks, onSleep), validated', async () => {
     const got = [];
     const url = await t.client.connect();
     await pressStart(t.env, url);
     const userId = t.store.meta.get(META_ACCOUNT).userId;
     t.env.DB.db.prepare('INSERT INTO supplement_marks (user_id, date, supplement_id, slot, taken_at) VALUES (?, ?, ?, ?, ?)')
       .run(userId, new Date().toISOString().slice(0, 10), 'sp-crea', 0, new Date().toISOString());
+    const day = new Date().toISOString().slice(0, 10);
+    t.env.DB.db.prepare('INSERT INTO sleep_marks (user_id, date, bedtime, wake_time, quality, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(userId, day, '23:40', '07:10', 4, new Date().toISOString());
+    const nights = [];
     const c2 = createBotClient({
       apiUrl: API, store: t.store, timers: fakeTimers(), getSnapshot: snapshot, isOnline: () => true,
       fetchImpl: async (u, i) => worker.fetch(new Request(u, { method: i.method, headers: { ...i.headers, Origin: ORIGIN }, body: i.body }), t.env, {}),
       onMarks: async (marks) => { got.push(...marks); },
+      onSleep: async (list) => { nights.push(...list); },
     });
     await c2.init();
     assert.equal(got.length >= 1, true);
     assert.equal(got[0].supplementId, 'sp-crea');
     assert.equal(got[0].slot, 0);
+    assert.deepEqual([nights[0].date, nights[0].bedtime, nights[0].wakeTime, nights[0].quality], [day, '23:40', '07:10', 4]);
     assert.deepEqual(sanitizeMarks([{ date: 'x', supplementId: 'a', slot: 0, takenAt: 'now' }, { date: '2026-12-14', supplementId: '<b>', slot: 0, takenAt: '2026-12-14T00:00:00Z' }, { date: '2026-12-14', supplementId: 'ok', slot: 9, takenAt: '2026-12-14T00:00:00Z' }]), []);
+  });
+
+  test('nights from the server are validated', () => {
+    const ok = { date: '2026-12-14', bedtime: '23:00', wakeTime: '07:00', quality: 9, updatedAt: '2026-12-14T06:00:00Z' };
+    assert.equal(sanitizeSleepMarks([ok])[0].quality, null);
+    assert.deepEqual(sanitizeSleepMarks([{ ...ok, bedtime: '25:00' }, { ...ok, date: 'x' }, { ...ok, updatedAt: 'now' }, null]), []);
+    assert.deepEqual(sanitizeSleepMarks(undefined), [], 'an older server');
+  });
+
+  test('sleepFromTelegram: the newest version of a night wins, the note stays', () => {
+    const mark = { date: '2026-12-14', bedtime: '23:40', wakeTime: '07:10', quality: null, updatedAt: '2026-12-14T08:00:00.000Z' };
+    const rec = (over) => ({ ...schema.cleanSleep({ date: '2026-12-14', bedtime: '22:00', wakeTime: '06:00', quality: 3, notes: 'кава' }), ...over });
+    assert.equal(schema.cleanSleep(calc.sleepFromTelegram(undefined, mark)).minutes, 450);
+    const merged = calc.sleepFromTelegram(rec({ updatedAt: '2026-12-14T07:00:00.000Z' }), mark);
+    assert.deepEqual([merged.bedtime, merged.quality, merged.notes], ['23:40', 3, 'кава']);
+    assert.equal(calc.sleepFromTelegram(rec({ updatedAt: '2026-12-14T09:00:00.000Z' }), mark), null, 'edited later in the app');
+    assert.equal(calc.sleepFromTelegram(rec({ updatedAt: '2026-12-14T09:00:00.000Z', deletedAt: '2026-12-14T09:00:00.000Z' }), mark), null, 'deleted later in the app');
   });
 
   test('client and server share the same reminder defaults; API URLs are validated', () => {

@@ -2,7 +2,7 @@
 // Precaches the whole app shell so it works fully offline. Bump VERSION on
 // every release so clients pick up the new files.
 
-const VERSION = 'fittrack-v2.17.0'; // блини для гантелей, окремі налаштування
+const VERSION = 'fittrack-v2.18.0'; // сон із Telegram
 
 // Exercise animations (third-party host) live in their own cache that survives app updates.
 const MEDIA_CACHE = 'fittrack-media-v1';

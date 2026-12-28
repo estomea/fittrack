@@ -11,6 +11,10 @@ import {
 } from './accounts.js';
 import * as T from './messages.js';
 import { marksSince, addMarkStatements, parseMarkCallback, supplementButtons } from './marks.js';
+import {
+  parseSleepText, parseSleepCallback, sleepProblem, sleepSince, saveNight, rateNight, withTelegramSleep,
+  sleepButtons, bedtimeRows, wakeRows, qualityRows,
+} from './sleep.js';
 
 const MAX_UPDATE_BYTES = 64 * 1024;
 
@@ -97,7 +101,13 @@ async function onMessage(env, msg) {
 
   const tz = userTimeZone(user);
   const date = localParts(now, tz).date;
-  const snap = snapshotFromJSON(user.snapshot_json);
+  const night = parseSleepText(msg.text);
+  if (night) { await onSleepText(env, chatId, user, night, now); return; }
+
+  let snap = snapshotFromJSON(user.snapshot_json);
+  if (cmd && ['today', 'stats', 'sleep'].includes(cmd.command)) {
+    snap = withTelegramSleep(snap, await sleepSince(env, user.id, addDaysKey(date, -6)), user.snapshot_at, date);
+  }
   const reply = (html, extra = {}) => sendMessage(env, chatId, html, { reply_markup: menuKeyboard(), ...extra });
   const needsMarks = cmd && (cmd.command === 'today' || cmd.command === 'supplements');
   const marks = needsMarks ? await marksSince(env, user.id, date) : [];
@@ -111,7 +121,11 @@ async function onMessage(env, msg) {
       await reply(T.supplementsText(snap, date, marks), buttons.length ? { reply_markup: { inline_keyboard: buttons } } : {});
       break;
     }
-    case 'sleep': await reply(T.sleepText(snap, date)); break;
+    case 'sleep': {
+      const rows = sleepButtons(now, tz, (d) => T.sleepLoggedFor(snap, d) === true);
+      await reply(`${T.sleepText(snap, date)}\n\n${T.SLEEP_HINT}`, rows.length ? { reply_markup: { inline_keyboard: rows } } : {});
+      break;
+    }
     case 'settings': await reply(T.settingsText(notifyFromJSON(user.settings_json), tz)); break;
     case 'disconnect':
       await sendMessage(env, chatId, T.DISCONNECT_ASK, {
@@ -136,6 +150,8 @@ async function onCallback(env, cq) {
   });
   const mark = parseMarkCallback(data);
   if (mark) { await onMarkPressed(env, chatId, mark, edit); return; }
+  const sleep = parseSleepCallback(data);
+  if (sleep) { await onSleepPressed(env, chatId, sleep, edit); return; }
   if (data === 'disc:no') { await edit(T.DISCONNECT_CANCELLED); return; }
   if (data === 'relink:no') { await edit(T.RELINK_CANCELLED); return; }
   if (data.startsWith('relink:')) {
@@ -150,6 +166,46 @@ async function onCallback(env, cq) {
   if (user) await env.DB.batch(unlinkStatements(env.DB, user.id));
   await edit(T.DISCONNECT_DONE);
   await sendMessage(env, chatId, 'Меню прибрано. Гарних тренувань! 💪', { reply_markup: { remove_keyboard: true } });
+}
+
+/** «23:40 7:10» typed in the chat. */
+async function onSleepText(env, chatId, user, input, now) {
+  const tz = userTimeZone(user);
+  const today = localParts(now, tz).date;
+  const date = input.yesterday ? addDaysKey(today, -1) : today;
+  const problem = sleepProblem(date, input.bedtime, input.wakeTime, now, tz);
+  if (problem) {
+    await sendMessage(env, chatId, T.sleepProblemText(problem, input), { reply_markup: menuKeyboard() });
+    return;
+  }
+  const saved = await saveNight(env, user.id, date, input, now);
+  await sendMessage(env, chatId, T.sleepSavedText(saved), { reply_markup: { inline_keyboard: qualityRows(saved) } });
+}
+
+/** Sleep buttons: bedtime → wake-up time → saved → quality. */
+async function onSleepPressed(env, chatId, press, edit) {
+  const user = await userByChat(env, chatId);
+  if (!user) { await edit(T.notLinkedText()); return; }
+  const now = Date.now();
+  const tz = userTimeZone(user);
+  const { date } = press;
+  const today = localParts(now, tz).date;
+  if (date !== today && date !== addDaysKey(today, -1)) { await edit(T.sleepProblemText('old')); return; }
+  if (press.step === 'bedtime') { await edit(T.sleepAskBedtime(date), { inline_keyboard: bedtimeRows(date) }); return; }
+  if (press.step === 'wake') {
+    await edit(T.sleepAskWake(date, press.bedtime), { inline_keyboard: wakeRows(date, press.bedtime, now, tz) });
+    return;
+  }
+  let saved;
+  if (press.step === 'save') {
+    const problem = sleepProblem(date, press.bedtime, press.wakeTime, now, tz);
+    if (problem) { await edit(T.sleepProblemText(problem, press)); return; }
+    saved = await saveNight(env, user.id, date, press, now);
+  } else {
+    saved = await rateNight(env, user.id, date, press.quality, now);
+    if (!saved) { await edit(T.sleepProblemText('old')); return; }
+  }
+  await edit(T.sleepSavedText(saved), { inline_keyboard: qualityRows(saved) });
 }
 
 /** «✅ Прийняв» under a supplement reminder or /supplements. */

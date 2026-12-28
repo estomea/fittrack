@@ -62,6 +62,18 @@ export function sanitizeMarks(raw) {
     .map((m) => ({ date: m.date, supplementId: m.supplementId, slot: m.slot, takenAt: new Date(m.takenAt).toISOString() }));
 }
 
+/** Nights logged in Telegram, validated: [{ date, bedtime, wakeTime, quality, updatedAt }]. */
+export function sanitizeSleepMarks(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, 60).filter((m) => isObj(m) && DATE_RE.test(m.date) && TIME_RE.test(m.bedtime) && TIME_RE.test(m.wakeTime)
+    && typeof m.updatedAt === 'string' && !Number.isNaN(Date.parse(m.updatedAt)))
+    .map((m) => ({
+      date: m.date, bedtime: m.bedtime, wakeTime: m.wakeTime,
+      quality: Number.isInteger(m.quality) && m.quality >= 1 && m.quality <= 5 ? m.quality : null,
+      updatedAt: new Date(m.updatedAt).toISOString(),
+    }));
+}
+
 export function detectTimeZone() {
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Kyiv'; } catch { return 'Europe/Kyiv'; }
 }
@@ -135,6 +147,7 @@ async function sha256(text) {
  * getBackup: async () => ({ backup, workouts, records }) — the same object as the .json export.
  * onChange(event): called after every state change ('linked' when Telegram was just connected).
  * onMarks(marks): «✅ Прийняв» pressed in Telegram — the app saves them as supplement intakes.
+ * onSleep(nights): sleep logged in Telegram — the app saves it as sleep records.
  */
 export function createBotClient({
   apiUrl = BOT_API_URL,
@@ -144,6 +157,7 @@ export function createBotClient({
   getBackup = null,
   onChange = () => {},
   onMarks = async () => {},
+  onSleep = async () => {},
   isOnline = () => !globalThis.navigator || globalThis.navigator.onLine !== false,
   timers = globalThis,
   debounceMs = 4000,
@@ -206,8 +220,10 @@ export function createBotClient({
 
   async function handleMarks(data) {
     const marks = sanitizeMarks(data && data.supplementMarks);
-    if (!marks.length) return;
-    try { await onMarks(marks); } catch { /* a failed save is retried on the next status check */ }
+    const nights = sanitizeSleepMarks(data && data.sleepMarks);
+    // A failed save is retried on the next status check.
+    if (marks.length) try { await onMarks(marks); } catch { /* retried */ }
+    if (nights.length) try { await onSleep(nights); } catch { /* retried */ }
   }
 
   async function saveStatus() {

@@ -13,6 +13,8 @@ import { randomToken, sha256Hex, timingSafeEqual, secretEquals, TOKEN_RE, UUID_R
 import { localParts, zonedToUtc, nextOccurrence, isValidTimeZone } from '../worker/src/time.js';
 import { sanitizeSnapshot, sanitizeNotify, DEFAULT_NOTIFY, MAX_SYNC_BYTES } from '../worker/src/validate.js';
 import { parseCommand } from '../worker/src/bot.js';
+import { parseSleepText, parseSleepCallback, sleepProblem, withTelegramSleep, sleepButtons, wakeRows, bedtimeRows } from '../worker/src/sleep.js';
+import { addDaysKey } from '../worker/src/time.js';
 import * as T from '../worker/src/messages.js';
 import * as calc from '../public/js/calc.js';
 import * as schema from '../public/js/schema.js';
@@ -199,7 +201,7 @@ describe('Registration and device authentication', () => {
     const r = await call(ctx.env, 'GET', '/api/health');
     assert.equal(r.status, 200);
     assert.equal(r.json.ok, true);
-    assert.equal(r.json.version, '2.3.0');
+    assert.equal(r.json.version, '2.4.0');
   });
 });
 
@@ -716,3 +718,118 @@ describe('Supplement marks from Telegram', () => {
   });
 });
 
+
+describe('Sleep from Telegram', () => {
+  const TZ = 'Europe/Kyiv';
+  const day = '2026-12-14';
+  const noon = Date.UTC(2026, 11, 14, 10, 0); // 12:00 in Kyiv
+  const press = (env, chatId, data, from = chatId) => webhook(env, { update_id: 1, callback_query: { id: 'cb', from: { id: from }, data, message: { message_id: 77, chat: { id: chatId, type: 'private' } } } });
+  const rows = (env) => env.DB.rows('SELECT * FROM sleep_marks ORDER BY user_id, date');
+  const yesterday = () => addDaysKey(localParts(Date.now(), TZ).date, -1);
+
+  test('text formats', () => {
+    const p = (s) => { const r = parseSleepText(s); return r && [r.bedtime, r.wakeTime, r.quality, r.yesterday]; };
+    for (const s of ['23:40 7:10', '23.40-07.10', '23:40 – 7:10', 'Сон 23:40 7:10', 'сон: 23:40 до 7:10', '/sleep 23:40 7:10', '/sleep@FitBot 23:40 7:10']) assert.deepEqual(p(s), ['23:40', '07:10', null, false], s);
+    assert.deepEqual(p('вчора 00:15 8:00 4'), ['00:15', '08:00', 4, true]);
+    for (const s of ['25:00 7:10', '23:40', '/sleep', '80 10', '23:40 7:10 9', 'привіт', '23:407:10', undefined]) assert.equal(p(s), null, String(s));
+  });
+
+  test('refuses old dates, times still ahead and swapped times', () => {
+    assert.equal(sleepProblem(day, '23:40', '07:10', noon, TZ), null);
+    assert.equal(sleepProblem('2026-12-13', '23:40', '13:10', noon, TZ), null, 'yesterday may end later than now');
+    assert.equal(sleepProblem(day, '23:40', '12:30', noon, TZ), 'future');
+    assert.equal(sleepProblem(day, '07:10', '23:40', noon, TZ), 'long');
+    assert.equal(sleepProblem('2026-12-12', '23:40', '07:10', noon, TZ), 'old');
+    assert.equal(sleepProblem('2026-12-15', '23:40', '07:10', noon, TZ), 'old');
+  });
+
+  test('buttons: valid callback data, future wake times hidden, nothing for today before 05:00', () => {
+    const all = [...bedtimeRows(day), ...wakeRows(day, '23:30', noon, TZ)].flat();
+    for (const b of all) assert.ok(parseSleepCallback(b.callback_data), b.callback_data);
+    assert.equal(bedtimeRows(day).flat().at(-1).text, '04:00');
+    assert.ok(!all.some((b) => b.text === '12:30'));
+    assert.ok(all.some((b) => b.text === '12:00'));
+    const night = Date.UTC(2026, 11, 14, 0, 0); // 02:00 in Kyiv
+    assert.deepEqual(sleepButtons(night, TZ, () => false).flat().map((b) => b.callback_data), ['sl:2026-12-13']);
+    assert.deepEqual(sleepButtons(night, TZ, () => true), []);
+    for (const bad of ['sw:2026-12-14:2330', 'sb:2026-12-14:2560', 'sq:2026-12-14:6', 'sq:2026-12-14', 'sl:x', 'sl:2026-12-14:2330']) assert.equal(parseSleepCallback(bad), null, bad);
+  });
+
+  test('typed times are saved, rated, corrected and reach the PWA', async () => {
+    const { env, sent } = makeEnv();
+    const acc = await linked(env, 6001);
+    sent.length = 0;
+    await webhook(env, startUpdate(6001, 'вчора 23:40 7:10'));
+    assert.match(sent[0].body.text, /Сон записано: 7 год 30 хв/);
+    assert.equal(sent[0].body.reply_markup.inline_keyboard.flat().filter((b) => b.callback_data.startsWith('sq:')).length, 5);
+    await press(env, 6001, `sq:${yesterday()}:4`);
+    await webhook(env, startUpdate(6001, 'вчора 23:40 7:40'));
+    const st = await call(env, 'GET', '/api/status', { headers: auth(acc) });
+    assert.deepEqual(st.json.sleepMarks.map((n) => [n.date, n.bedtime, n.wakeTime, n.quality]), [[yesterday(), '23:40', '07:40', 4]], 'one night, quality kept');
+  });
+
+  test('buttons walk from bedtime to a saved night', async () => {
+    const { env, sent } = makeEnv();
+    await linked(env, 6002);
+    sent.length = 0;
+    const last = () => sent.filter((m) => m.method === 'editMessageText').at(-1).body;
+    await press(env, 6002, `sl:${yesterday()}`);
+    assert.match(last().text, /Коли лягли/);
+    await press(env, 6002, last().reply_markup.inline_keyboard.flat().find((b) => b.text === '23:30').callback_data);
+    assert.match(last().text, /Коли прокинулися/);
+    await press(env, 6002, last().reply_markup.inline_keyboard.flat().find((b) => b.text === '07:00').callback_data);
+    assert.match(last().text, /7 год 30 хв/);
+    assert.equal(rows(env).length, 1);
+  });
+
+  test('bad input and other chats save nothing', async () => {
+    const { env, sent } = makeEnv();
+    await linked(env, 6003);
+    await linked(env, 6004);
+    await webhook(env, startUpdate(6003, 'вчора 7:10 23:40'));
+    assert.match(sent.at(-1).body.text, /16 год 30 хв/);
+    await press(env, 6003, 'sw:2020-01-01:2330:0700');
+    await press(env, 6003, `sw:${yesterday()}:2330:0700`, 6004);
+    await press(env, 6003, `sq:${yesterday()}:4`); // nothing to rate
+    await webhook(env, startUpdate(9999, 'вчора 23:40 7:10')); // not linked
+    assert.equal(rows(env).length, 0);
+  });
+
+  test('a night counts until the app syncs a newer snapshot', () => {
+    const snap = snapshotFor(day, { sleep: [schema.cleanSleep({ date: '2026-12-13', bedtime: '23:00', wakeTime: '07:00', quality: 5 })] });
+    const n = { date: day, bedtime: '23:40', wakeTime: '05:40', quality: 3, updatedAt: '2026-12-14T08:00:00.000Z' };
+    const out = withTelegramSleep(snap, [n], '2026-12-14T07:00:00.000Z', day);
+    assert.equal(out.sleep.last7.at(-1).minutes, 360);
+    assert.deepEqual([out.sleep.avgMinutes, out.sleep.avgQuality, out.sleep.lastDate], [420, 4, day]);
+    assert.equal(T.sleepLoggedFor(out, day), true);
+    assert.equal(withTelegramSleep(snap, [n], '2026-12-14T09:00:00.000Z', day), snap);
+    const next = withTelegramSleep(snap, [{ ...n, date: '2026-12-16' }], '2026-12-14T07:00:00.000Z', '2026-12-16');
+    assert.deepEqual(next.sleep.last7.map((x) => x.date).slice(-2), ['2026-12-15', '2026-12-16'], 'the app was closed for two days');
+  });
+
+  test('the reminder has a button and is skipped once the night is logged in Telegram', async () => {
+    const { env, sent } = makeEnv();
+    const acc = await linked(env, 6005);
+    await sync(env, acc, snapshotFor(day));
+    env.DB.db.prepare("UPDATE user_snapshots SET updated_at = '2026-12-14T05:00:00.000Z'").run();
+    const due = Date.UTC(2026, 11, 14, 20, 0);
+    const setDue = () => env.DB.db.prepare("UPDATE reminder_schedule SET due_at = CASE notif_type WHEN 'sleep' THEN ? ELSE ? END").run(due, due + 9e9);
+    setDue();
+    sent.length = 0;
+    assert.equal((await runCron(env, due + 60000)).sent, 1);
+    assert.equal(sent[0].body.reply_markup.inline_keyboard[0][0].callback_data, `sl:${day}`);
+    env.DB.db.prepare('DELETE FROM notification_logs').run();
+    env.DB.db.prepare('INSERT INTO sleep_marks VALUES (?, ?, ?, ?, ?, ?)').run(acc.userId, day, '23:40', '07:10', null, '2026-12-14T06:00:00.000Z');
+    setDue();
+    assert.equal((await runCron(env, due + 60000)).sent, 0);
+  });
+
+  test('nights are removed with the account', async () => {
+    const { env } = makeEnv();
+    const acc = await linked(env, 6006);
+    await webhook(env, startUpdate(6006, 'вчора 23:40 7:10'));
+    assert.equal(rows(env).length, 1);
+    await call(env, 'DELETE', '/api/account', { headers: auth(acc) });
+    assert.equal(rows(env).length, 0);
+  });
+});

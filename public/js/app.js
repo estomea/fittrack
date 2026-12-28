@@ -1811,12 +1811,29 @@ async function applyBotMarks(marks) {
   toast(`Відмічено з Telegram: ${added}`);
 }
 
+/** Sleep logged in Telegram → normal sleep records. The newest version of a night wins. */
+async function applyBotSleep(nights) {
+  const saved = [];
+  for (const n of nights) {
+    const rec = calc.sleepFromTelegram(state.raw.sleep.find((s) => s.id === n.date), n);
+    if (!rec) continue;
+    await storage.saveRecord('sleep', rec);
+    saved.push(n.date);
+  }
+  if (!saved.length) return;
+  await refreshData();
+  if (state.sleepForm && saved.includes(state.sleepForm.date)) state.sleepForm = sleepFormFor(state.sleepForm.date);
+  render();
+  toast(saved.length === 1 ? 'Сон записано з Telegram' : `Сон записано з Telegram: ${saved.length}`);
+}
+
 function initBot() {
   state.bot = createBotClient({
     store: storage,
     getSnapshot: botSnapshot,
     getBackup: cloudBackup,
     onMarks: applyBotMarks,
+    onSleep: applyBotSleep,
     onChange: (event) => {
       if (event === 'linked') toast('Telegram підключено ✅', 3500);
       if (event === 'cloud' && !state.draft) renderView('workout'); // «Знайдено вашу копію» / reminder

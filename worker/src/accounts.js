@@ -69,6 +69,7 @@ export function deleteAccountStatements(db, userId) {
     db.prepare('DELETE FROM telegram_link_tokens WHERE user_id = ?').bind(userId),
     db.prepare('DELETE FROM user_snapshots WHERE user_id = ?').bind(userId),
     db.prepare('DELETE FROM supplement_marks WHERE user_id = ?').bind(userId),
+    db.prepare('DELETE FROM sleep_marks WHERE user_id = ?').bind(userId),
     db.prepare('DELETE FROM cloud_backups WHERE user_id = ?').bind(userId),
     db.prepare('DELETE FROM users WHERE id = ?').bind(userId),
   ];
@@ -77,7 +78,7 @@ export function deleteAccountStatements(db, userId) {
 /** Find the user linked to a Telegram chat, with their snapshot. */
 export function userByChat(env, chatId) {
   return env.DB.prepare(
-    `SELECT u.*, s.snapshot_json AS snapshot_json
+    `SELECT u.*, s.snapshot_json AS snapshot_json, s.updated_at AS snapshot_at
        FROM users u LEFT JOIN user_snapshots s ON s.user_id = u.id
       WHERE u.telegram_chat_id = ?`,
   ).bind(String(chatId)).first();
@@ -119,6 +120,7 @@ export async function linkTelegram(env, token, chatId, name, now = Date.now(), {
     stmts.push(
       ...unlinkStatements(db, previous.id, now),
       db.prepare('UPDATE OR REPLACE cloud_backups SET user_id = ? WHERE user_id = ?').bind(user.id, previous.id),
+      db.prepare('UPDATE OR REPLACE sleep_marks SET user_id = ? WHERE user_id = ?').bind(user.id, previous.id),
     );
   }
   stmts.push(

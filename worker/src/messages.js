@@ -5,6 +5,7 @@
 import { escapeHtml as e } from './telegram.js';
 import { addDaysKey, dowOfKey } from './time.js';
 import { NOTIF_TYPES } from './validate.js';
+import { QUALITY, nightMinutes } from './sleep.js';
 
 const DOW = ['неділя', 'понеділок', 'вівторок', 'середа', 'четвер', 'пʼятниця', 'субота'];
 const DOW_SHORT = ['Нд', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
@@ -128,7 +129,7 @@ export function welcomeText(name) {
     '📅 /today — план на сьогодні',
     '📊 /stats — статистика та рекорди',
     '💊 /supplements — добавки',
-    '😴 /sleep — сон за тиждень',
+    '😴 /sleep — записати сон і подивитися тиждень',
     '⚙️ /settings — нагадування',
     '🔌 /disconnect — відключити бота',
     '',
@@ -231,8 +232,34 @@ export function sleepText(snap, date) {
     lines.push(`${e(fmtDateShort(n.date))} ${'▇'.repeat(blocks)} ${e(fmtDuration(n.minutes))}${n.quality ? ` · ${'⭐'.repeat(n.quality)}` : ''}`);
   }
   lines.push('');
-  lines.push(snap.sleep.avgMinutes !== null ? `Середнє: <b>${e(fmtDuration(snap.sleep.avgMinutes))}</b> (ціль — 7–9 год)` : 'Записів сну ще немає. Додайте їх у FitTrack → «Заміри» → «Сон».');
+  lines.push(snap.sleep.avgMinutes !== null ? `Середнє: <b>${e(fmtDuration(snap.sleep.avgMinutes))}</b> (ціль — 7–9 год)` : 'Записів сну ще немає.');
   return lines.join('\n') + staleNote(snap, date);
+}
+
+export const SLEEP_HINT = 'Щоб записати точний час, просто надішліть, коли лягли і прокинулися: <code>23:40 7:10</code>';
+
+export function sleepAskBedtime(date) {
+  return `😴 <b>Ніч на ${e(fmtDateLong(date))}</b>\n\nКоли лягли спати?`;
+}
+
+export function sleepAskWake(date, bedtime) {
+  return `😴 <b>Ніч на ${e(fmtDateLong(date))}</b>\nЛягли: <b>${e(bedtime)}</b>\n\nКоли прокинулися?`;
+}
+
+export function sleepSavedText(n) {
+  return [
+    `✅ <b>Сон записано: ${e(fmtDuration(nightMinutes(n.bedtime, n.wakeTime)))}</b>`,
+    `Ніч на ${e(fmtDateLong(n.date))}: ${e(n.bedtime)} → ${e(n.wakeTime)}`,
+    n.quality ? `Якість: ${QUALITY[n.quality]}` : '',
+    '',
+    `${n.quality ? '' : 'Як спалося? '}Запис зʼявиться у FitTrack, коли відкриєте застосунок.`,
+  ].filter((line, i) => line || i === 3).join('\n');
+}
+
+export function sleepProblemText(problem, night = {}) {
+  if (problem === 'long') return `🤔 З ${e(night.bedtime)} до ${e(night.wakeTime)} виходить ${e(fmtDuration(nightMinutes(night.bedtime, night.wakeTime)))} сну. Спершу напишіть, коли лягли, потім — коли прокинулися: <code>23:40 7:10</code>`;
+  if (problem === 'future') return `⏰ ${e(night.wakeTime)} сьогодні ще не настало. Якщо це попередня ніч, напишіть: <code>вчора ${e(night.bedtime)} ${e(night.wakeTime)}</code>`;
+  return '⌛ Тут можна записати лише сьогоднішню або вчорашню ніч. Давніші — у FitTrack → «Заміри» → «Сон».';
 }
 
 const NOTIF_LABEL = {
@@ -283,7 +310,7 @@ export function reminderText(type, snap, date, marks = []) {
   }
   if (type === 'sleep') {
     if (sleepLoggedFor(snap, date) !== false) return null; // logged, or the snapshot cannot tell
-    return '😴 <b>Не забудьте записати сон</b>\n\nМинулу ніч ще не записано. Це займе 10 секунд: FitTrack → «Заміри» → «Сон».';
+    return '😴 <b>Не забудьте записати сон</b>\n\nМинулу ніч ще не записано. Натисніть кнопку нижче або надішліть, коли лягли і прокинулися: <code>23:40 7:10</code>';
   }
   if (type === 'weekly') {
     const fresh = snap.today >= addDaysKey(date, -6);

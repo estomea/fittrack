@@ -11,9 +11,10 @@ import {
 } from './accounts.js';
 import { ACCOUNT_DELETED } from './messages.js';
 import { recentMarks } from './marks.js';
+import { recentSleep } from './sleep.js';
 import { latestBackup, listBackups, readBackup, saveBackup, MAX_BACKUP_BODY } from './backups.js';
 
-export const API_VERSION = '2.3.0';
+export const API_VERSION = '2.4.0';
 const LOCAL_ORIGIN_RE = /^http:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/;
 
 // ------------------------------------------------------------------ CORS
@@ -102,10 +103,15 @@ export function registrationAllowed(ip, now = Date.now()) {
 
 // ---------------------------------------------------------------- routes
 
-/** status + «✅ Прийняв» marks from Telegram that the PWA should save as intakes. */
+/** status + «✅ Прийняв» marks and nights from Telegram that the PWA should save. */
 async function statusWithMarks(user, env) {
   const date = localParts(Date.now(), userTimeZone(user)).date;
-  const body = { ...statusBody(user, env), supplementMarks: user.telegram_chat_id ? await recentMarks(env, user.id, date) : [] };
+  const linked = Boolean(user.telegram_chat_id);
+  const body = {
+    ...statusBody(user, env),
+    supplementMarks: linked ? await recentMarks(env, user.id, date) : [],
+    sleepMarks: linked ? await recentSleep(env, user.id, date) : [],
+  };
   // No "backup" key at all = this server has no backup table yet; null = no backup saved yet.
   try { body.backup = await latestBackup(env, user.id); } catch (err) { console.error('backup status:', err && err.message); }
   return body;

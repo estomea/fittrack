@@ -1495,6 +1495,19 @@ export function sleepSummary(sleep, todayKey, days = 7) {
   };
 }
 
+/**
+ * Record to save for a night logged in Telegram, or null when the app already has a newer
+ * version of that night (edited or deleted). A note written in the app is kept.
+ */
+export function sleepFromTelegram(existing, mark) {
+  if (existing && Date.parse(existing.updatedAt) >= Date.parse(mark.updatedAt)) return null;
+  const old = existing && !existing.deletedAt ? existing : null;
+  return {
+    id: mark.date, date: mark.date, bedtime: mark.bedtime, wakeTime: mark.wakeTime,
+    quality: mark.quality || (old ? old.quality : null), notes: old ? old.notes : '', deletedAt: null,
+  };
+}
+
 /** Active supplements scheduled on a date, one item per intake time, sorted by time. */
 export function supplementsForDay(supplements, key) {
   const dow = parseDateKey(key).getDay();

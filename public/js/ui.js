@@ -1731,7 +1731,7 @@ function renderTodayCard(input) {
 
 // ============================================================ PROFILE
 
-export const APP_VERSION = '2.17.0';
+export const APP_VERSION = '2.18.0';
 
 // ------------------------------------------------------ Telegram bot (2.1.0)
 
